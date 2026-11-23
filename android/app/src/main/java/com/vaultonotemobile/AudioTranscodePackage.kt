@@ -17,6 +17,8 @@ class AudioTranscodePackage : ReactPackage {
             AudioConcatModule(reactContext),
             KeyBackupModule(reactContext),
             ModelDownloadModule(reactContext),
+            KdfModule(reactContext),
+            ThemePreferenceModule(reactContext),
         )
     }
 

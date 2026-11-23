@@ -6,6 +6,7 @@ import { colors } from '../theme/colors';
 import { createStyles } from '../theme/createStyles';
 import { ColorPicker } from './ColorPicker';
 import { INK_COLORS } from './ink';
+import { colorNameParts } from './colorName';
 
 type Props = {
     color: string;
@@ -15,19 +16,33 @@ type Props = {
     display?: (color: string) => string;
 };
 
-const Swatch: React.FC<{ value: string; active: boolean; onPress: () => void; shown: string }> = ({ value, active, onPress, shown }) => (
+/** "Dark blue" rather than "#3949AB" for screen readers. */
+const useColorLabel = () => {
+    const { t } = useTranslation();
+    return (value: string): string => {
+        const parts = colorNameParts(value);
+        if (!parts) return value;
+        const name = t(`drawing.color.names.${parts.family}`, parts.family);
+        return parts.shade ? t(`drawing.color.${parts.shade}`, { color: name, defaultValue: `${parts.shade} ${name}` }) : name;
+    };
+};
+
+const Swatch: React.FC<{ value: string; active: boolean; onPress: () => void; shown: string }> = ({ value, active, onPress, shown }) => {
+    const label = useColorLabel()(value);
+    return (
     <TouchableOpacity
         onPress={onPress}
         style={[styles.ring, active && styles.ringActive]}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
-        accessibilityLabel={value}
+        accessibilityLabel={label}
     >
         <View style={[styles.swatch, { backgroundColor: shown }]}>
             {active && <MaterialIcons name="check" size={16} color={isLight(shown) ? '#1D1D1F' : '#FFFFFF'} />}
         </View>
     </TouchableOpacity>
-);
+    );
+};
 
 const isLight = (hex: string) => {
     const value = parseInt(hex.slice(1), 16) || 0;

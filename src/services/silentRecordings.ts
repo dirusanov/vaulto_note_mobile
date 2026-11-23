@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useState } from 'react';
 
 /**
  * Recordings the microphone heard (almost) only silence in, kept anyway by
@@ -13,14 +14,54 @@ const MAX_ENTRIES = 200;
 
 const fileName = (path: string | null | undefined): string => (path || '').split('/').pop() || '';
 
+// In-memory copy for the notes list: every card asks, and AsyncStorage is read once.
+let cachedNames: Set<string> | null = null;
+let loading: Promise<Set<string>> | null = null;
+const listeners = new Set<() => void>();
+const publish = (names: string[]) => {
+    cachedNames = new Set(names);
+    listeners.forEach((listener) => listener());
+};
+
 const read = async (): Promise<string[]> => {
     try {
         const raw = await AsyncStorage.getItem(KEY);
         const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+        const names = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+        cachedNames = new Set(names);
+        return names;
     } catch {
         return [];
     }
+};
+
+const loadOnce = (): Promise<Set<string>> => {
+    if (cachedNames) return Promise.resolve(cachedNames);
+    if (!loading) loading = read().then((names) => new Set(names));
+    return loading;
+};
+
+/** True once known that the recording at `path` holds only silence (the list card draws a flat line). */
+export const useIsRecordingSilent = (path: string | null | undefined): boolean => {
+    const name = fileName(path);
+    const [silent, setSilent] = useState(() => !!name && !!cachedNames?.has(name));
+    useEffect(() => {
+        if (!name) {
+            setSilent(false);
+            return undefined;
+        }
+        let active = true;
+        const update = () => {
+            if (active) setSilent(!!cachedNames?.has(name));
+        };
+        listeners.add(update);
+        void loadOnce().then(update);
+        return () => {
+            active = false;
+            listeners.delete(update);
+        };
+    }, [name]);
+    return silent;
 };
 
 export const markRecordingSilent = async (path: string): Promise<void> => {
@@ -29,7 +70,9 @@ export const markRecordingSilent = async (path: string): Promise<void> => {
     const names = await read();
     if (names.includes(name)) return;
     try {
-        await AsyncStorage.setItem(KEY, JSON.stringify([...names, name].slice(-MAX_ENTRIES)));
+        const next = [...names, name].slice(-MAX_ENTRIES);
+        await AsyncStorage.setItem(KEY, JSON.stringify(next));
+        publish(next);
     } catch {
         // Only an explanation is lost; the recording itself is saved.
     }
@@ -40,7 +83,9 @@ export const forgetSilentRecording = async (path: string): Promise<void> => {
     const names = await read();
     if (!names.includes(name)) return;
     try {
-        await AsyncStorage.setItem(KEY, JSON.stringify(names.filter((item) => item !== name)));
+        const next = names.filter((item) => item !== name);
+        await AsyncStorage.setItem(KEY, JSON.stringify(next));
+        publish(next);
     } catch {
         // Harmless: the name is not reused.
     }

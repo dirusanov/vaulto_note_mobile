@@ -1421,7 +1421,26 @@
     "color": {
       "palette": "Palette",
       "custom": "Custom",
-      "recent": "Recent"
+      "recent": "Recent",
+      "names": {
+        "black": "Black",
+        "gray": "Gray",
+        "white": "White",
+        "brown": "Brown",
+        "red": "Red",
+        "orange": "Orange",
+        "yellow": "Yellow",
+        "lime": "Lime",
+        "green": "Green",
+        "teal": "Teal",
+        "cyan": "Cyan",
+        "blue": "Blue",
+        "indigo": "Indigo",
+        "purple": "Purple",
+        "pink": "Pink"
+      },
+      "light": "Light {{color}}",
+      "dark": "Dark {{color}}"
     },
     "paper": {
       "title": "Paper",

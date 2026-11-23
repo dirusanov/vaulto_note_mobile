@@ -1,8 +1,12 @@
 import React, { createContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
+import { AppState } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { clearSyncLockBannerDismissed, storage } from '../utils/storage';
 import { authApi, UserProfile } from '../api/auth';
 import { syncService } from '../services/SyncService';
-import { wipeLocalDatabase } from '../services/DatabaseService';
+import { migrateGuestData, wipeLocalDatabase } from '../services/DatabaseService';
+import { generateUUID } from '../utils/uuid';
+import { noteLocalOwnerAdopted } from '../utils/localOwner';
 import { getDeviceId, getPlatformName } from '../utils/deviceIdentity';
 import { onUnauthorized } from '../utils/authEvents';
 import { noteAccountPlan, noteAiTokensRemaining } from '../utils/aiLimitState';
@@ -62,9 +66,21 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
             console.log('[AuthContext] Guest session created:', guestData.user_id);
 
             await storage.setToken(guestData.access_token);
-            if (!shouldPreserveLocalUserId) {
+            // Notes written before the server answered (first launch offline, or
+            // while Google Play was slow) live under a provisional local id:
+            // they move to the guest, as a guest's notes move into an account.
+            const provisionalUserId = await storage.getProvisionalUserId();
+            const adoptProvisional = !!provisionalUserId
+                && existingLocalUserId === provisionalUserId
+                && provisionalUserId !== guestData.user_id;
+            if (adoptProvisional) {
+                await migrateGuestData(provisionalUserId as string, guestData.user_id);
+                noteLocalOwnerAdopted(provisionalUserId as string, guestData.user_id);
+            }
+            if (!shouldPreserveLocalUserId || adoptProvisional) {
                 await storage.setUserId(guestData.user_id);
             }
+            if (provisionalUserId) await storage.setProvisionalUserId(null);
 
             // Build a UserProfile-like object from GuestProfile
             const legacyGuestData = guestData as unknown as {
@@ -96,10 +112,17 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
             setIsGuest(true);
             setUser(guestUser);
-            if (!shouldPreserveLocalUserId) {
+            if (!shouldPreserveLocalUserId || adoptProvisional) {
                 setUserId(guestData.user_id);
             }
             setToken(guestData.access_token);
+            if (adoptProvisional) {
+                // A save already in flight under the old id lands just after the
+                // move: move once more, so nothing is left behind.
+                setTimeout(() => {
+                    void migrateGuestData(provisionalUserId as string, guestData.user_id);
+                }, 3000);
+            }
         } catch (err) {
             console.error('[AuthContext] Failed to create guest session', err);
             // App will still work locally, just without trial tracking
@@ -117,6 +140,34 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         if (user.is_pro || (user.plan || '').trim().toLowerCase() === 'pro') return;
         noteAiTokensRemaining(user.llm_remaining_tokens, user.current_usage_period_end_at ?? null);
     }, [user, isGuest]);
+
+    // No session yet (first launch offline, or the server was unreachable):
+    // try again when the network comes back or the app returns to the front,
+    // not only at the next launch. Until then notes save under the local id.
+    const tokenRef = useRef(token);
+    tokenRef.current = token;
+    useEffect(() => {
+        const retry = () => {
+            if (tokenRef.current || isRecreatingSessionRef.current) return;
+            void (async () => {
+                if (await storage.getToken()) return;
+                await createGuestSession({ preserveLocalUserId: await storage.getKeepLocalNotes() });
+            })();
+        };
+        let wasConnected: boolean | null = null;
+        const unsubscribeNet = NetInfo.addEventListener((state) => {
+            const connected = state.isConnected !== false && state.isInternetReachable !== false;
+            if (connected && wasConnected === false) retry();
+            wasConnected = connected;
+        });
+        const appStateSub = AppState.addEventListener('change', (next) => {
+            if (next === 'active') retry();
+        });
+        return () => {
+            unsubscribeNet();
+            appStateSub.remove();
+        };
+    }, [createGuestSession]);
 
     // Subscribe to 401 unauthorized events
     useEffect(() => {
@@ -225,10 +276,17 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
                 }
             } else {
                 console.log('[AuthContext] No token, creating guest session');
-                if (keepLocalNotes && storedUserId) {
-                    setUserId(storedUserId);
+                if (storedUserId) {
+                    // Kept notes, or a provisional id from an earlier launch that
+                    // never reached the server: notes stay where they are.
+                    setUserId(keepLocalNotes || storedUserId === await storage.getProvisionalUserId() ? storedUserId : null);
                 } else {
-                    setUserId(null);
+                    // First launch: notes must save at once, before (or without)
+                    // the server; the guest session adopts them when it arrives.
+                    const provisionalUserId = await generateUUID();
+                    await storage.setProvisionalUserId(provisionalUserId);
+                    await storage.setUserId(provisionalUserId);
+                    setUserId(provisionalUserId);
                 }
                 setIsLoading(false);
                 // Don't block UI on guest session creation (may fail offline)
@@ -310,14 +368,18 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         }
         await storage.removeToken();
         await storage.removeRefreshToken();
-        if (!keepLocalNotes) {
-            await storage.removeUserId();
+        // A fresh provisional id, so notes save at once even if the new guest
+        // session is slow or offline (it adopts them when it arrives).
+        const provisionalUserId = keepLocalNotes ? null : await generateUUID();
+        if (provisionalUserId) {
+            await storage.setProvisionalUserId(provisionalUserId);
+            await storage.setUserId(provisionalUserId);
         }
         await storage.removeUserProfile();
         setToken(null);
         setRefreshToken(null);
-        if (!keepLocalNotes) {
-            setUserId(null);
+        if (provisionalUserId) {
+            setUserId(provisionalUserId);
         }
         setUser(null);
         setIsGuest(false);

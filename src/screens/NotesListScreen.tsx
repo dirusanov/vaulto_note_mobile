@@ -11,6 +11,7 @@ import { UNDO_WINDOW_MS, UndoSnackbar } from '../components/UndoSnackbar';
 import { notesPendingDelete } from '../utils/notesPendingDelete';
 import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
+import { notesGridLayout } from '../utils/notesGridLayout';
 import { typography } from '../theme/typography';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useAuth } from '../hooks/useAuth';
@@ -63,10 +64,8 @@ export const NotesListScreen = () => {
     // on large screens), so nothing may be measured once at import time.
     const { width: windowWidth, height: screenHeight, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
-    // Large text gets room: one column on a phone, one fewer on a tablet
-    // (UX review 2026-11-20, P2-16: two squeezed columns at 200%).
+    // Large text (130%+) drops secondary copy; the grid takes fewer columns (notesGridLayout).
     const largeText = fontScale >= 1.3;
-    const columnCount = Math.max(1, (windowWidth >= 1100 ? 4 : windowWidth >= 700 ? 3 : 2) - (largeText ? 1 : 0));
     const netInfo = useNetInfo();
     // `null` means not known yet; only a definite "no" shows the offline note.
     const isOffline = netInfo.isConnected === false;
@@ -612,11 +611,20 @@ export const NotesListScreen = () => {
     }
     prevListKeyRef.current = listKey;
 
-    // Masonry columns: two on phones, three or four on tablets.
+    // Masonry columns: two on phones, three or four on tablets. The grid width
+    // is computed from the window, not left to '100%' + maxWidth + centring,
+    // so the first frame already has the final, centred layout.
+    const grid = notesGridLayout({
+        windowWidth,
+        horizontalChrome: insets.left + insets.right + spacing.m * 2,
+        fontScale,
+        noteCount: orderedNotes.length,
+    });
+    const gridWidthStyle = { width: grid.width };
     const toColumns = (list: typeof sortedNotes) => {
-        const columns: (typeof sortedNotes)[] = Array.from({ length: columnCount }, () => []);
+        const columns: (typeof sortedNotes)[] = Array.from({ length: grid.usedColumns }, () => []);
         list.forEach((note, index) => {
-            columns[index % columnCount].push(note);
+            columns[index % grid.usedColumns].push(note);
         });
         return columns;
     };
@@ -1030,14 +1038,14 @@ export const NotesListScreen = () => {
                         <React.Fragment key={section.key}>
                             {section.title && (
                                 <Text
-                                    style={[styles.sectionTitle, sectionIndex > 0 && styles.sectionTitleFollowing]}
+                                    style={[styles.sectionTitle, gridWidthStyle, sectionIndex > 0 && styles.sectionTitleFollowing]}
                                     accessibilityRole="header"
                                     numberOfLines={1}
                                 >
                                     {section.title}
                                 </Text>
                             )}
-                            <View style={styles.masonryContainer}>
+                            <View style={[styles.masonryContainer, gridWidthStyle]}>
                                 {section.columns.map((columnNotes, columnIndex) => (
                                     <View key={columnIndex} style={styles.column}>
                                         {columnNotes.map(note => (
@@ -1436,8 +1444,7 @@ const styles = createStyles(() => ({
         // Lined up with the card edges. Padding, not margin: with width 100% a margin would push it off-centre.
         paddingHorizontal: spacing.xs,
         marginBottom: spacing.s,
-        width: '100%',
-        maxWidth: 1200,
+        // Width comes from notesGridLayout, so it lines up with the grid.
         alignSelf: 'center',
     },
     sectionTitleFollowing: {
@@ -1471,8 +1478,7 @@ const styles = createStyles(() => ({
     masonryContainer: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        width: '100%',
-        maxWidth: 1200,
+        // Width comes from notesGridLayout (window-based, known on the first frame).
         alignSelf: 'center',
     },
     tagRow: {

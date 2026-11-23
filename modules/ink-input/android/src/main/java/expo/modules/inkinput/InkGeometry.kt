@@ -663,3 +663,36 @@ fun grainChecksum(bytes: ByteArray): Long {
   }
   return h.toLong() and 0xFFFFFFFFL
 }
+
+// ------------------------------------------------------------ highlighter
+
+const val BLEND_NONE = 0
+const val BLEND_MULTIPLY = 1
+const val BLEND_SCREEN = 2
+
+/**
+ * The canvas's highlighter blend (Skia Multiply, or Screen in dark mode) at the
+ * stroke's opacity a, per channel c of its colour, as out = under * mul + add:
+ * multiply  under * (1 - a + a * c);  screen  under * (1 - a * c) + a * c.
+ * Returns [mul, add] as 0xRRGGBB (a LightingColorFilter's arguments), or null
+ * for a stroke that is simply painted over what is under it.
+ */
+fun highlighterBlend(blend: Int, color: Int, opacity: Float): IntArray? {
+  if (blend != BLEND_MULTIPLY && blend != BLEND_SCREEN) {
+    return null
+  }
+  val a = opacity.coerceIn(0f, 1f)
+  fun rgb(value: (Float) -> Float): Int {
+    var out = 0
+    for (shift in intArrayOf(16, 8, 0)) {
+      val c = ((color shr shift) and 0xFF) / 255f
+      out = out or (Math.round(value(c) * 255f).coerceIn(0, 255) shl shift)
+    }
+    return out
+  }
+  return if (blend == BLEND_MULTIPLY) {
+    intArrayOf(rgb { c -> 1 - a + a * c }, 0)
+  } else {
+    intArrayOf(rgb { c -> 1 - a * c }, rgb { c -> a * c })
+  }
+}

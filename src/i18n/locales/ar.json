@@ -1451,7 +1451,26 @@
     "color": {
       "palette": "لوحة الألوان",
       "custom": "مخصص",
-      "recent": "الأخيرة"
+      "recent": "الأخيرة",
+      "names": {
+        "black": "أسود",
+        "gray": "رمادي",
+        "white": "أبيض",
+        "brown": "بني",
+        "red": "أحمر",
+        "orange": "برتقالي",
+        "yellow": "أصفر",
+        "lime": "أخضر ليموني",
+        "green": "أخضر",
+        "teal": "أزرق مخضر",
+        "cyan": "سماوي",
+        "blue": "أزرق",
+        "indigo": "نيلي",
+        "purple": "بنفسجي",
+        "pink": "وردي"
+      },
+      "light": "{{color}} فاتح",
+      "dark": "{{color}} داكن"
     },
     "paper": {
       "title": "الورق",

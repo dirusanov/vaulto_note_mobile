@@ -44,6 +44,7 @@ const {
     unwrapMasterKey,
     unwrapMasterKeyAsync,
     wrapMasterKey,
+    setNativePbkdf2,
 } = require('../.test-build/crypto/e2ee.js');
 
 const PASSPHRASE = 'correct horse battery staple';
@@ -84,6 +85,30 @@ test('a mnemonic with a broken checksum is rejected, not silently accepted', () 
 test('a wrapped master key unwraps back to the same bytes', async () => {
     const bundle = await wrapMasterKey(masterKey, PASSPHRASE, 'passphrase');
     assert.ok(sameBytes(await unwrapMasterKeyAsync(bundle, PASSPHRASE), masterKey));
+});
+
+test('a native PBKDF2 is used when registered, and a failing one falls back to JS', async () => {
+    const bundle = await wrapMasterKey(masterKey, PASSPHRASE, 'passphrase');
+    let calls = 0;
+    // Stand-in for the Android module: same bytes, from node's own PBKDF2.
+    setNativePbkdf2(async (password, salt, iterations, dkLen) => {
+        calls += 1;
+        return new Uint8Array(nodeCrypto.pbkdf2Sync(Buffer.from(password), Buffer.from(salt), iterations, dkLen, 'sha256'));
+    });
+    const progress = [];
+    try {
+        assert.ok(sameBytes(await unwrapMasterKeyAsync(bundle, PASSPHRASE, (value) => progress.push(value)), masterKey));
+        assert.ok(calls >= 1);
+        assert.equal(progress[progress.length - 1], 1);
+        setNativePbkdf2(async () => { throw new Error('module gone'); });
+        assert.ok(sameBytes(await unwrapMasterKeyAsync(bundle, PASSPHRASE), masterKey));
+        // A wrong secret still fails with the native path.
+        setNativePbkdf2(async (password, salt, iterations, dkLen) =>
+            new Uint8Array(nodeCrypto.pbkdf2Sync(Buffer.from(password), Buffer.from(salt), iterations, dkLen, 'sha256')));
+        await assert.rejects(unwrapMasterKeyAsync(bundle, 'wrong horse battery staple'));
+    } finally {
+        setNativePbkdf2(null);
+    }
 });
 
 test('the bundle advertises the parameters the app promises', async () => {

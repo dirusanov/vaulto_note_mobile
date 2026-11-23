@@ -56,6 +56,9 @@ import {
     InkTrace,
     SMART_INVERT_MATRIX,
     createTrace,
+    inkBlend,
+    inkOpacity,
+    invertsInDark,
     liveTailStart,
     nextFrozenPiece,
     recognizeShape,
@@ -112,9 +115,14 @@ export type TextTap = {
     scale: number;
 };
 
+/** Where the view is scrolled and zoomed to (screen pixels; zoom relative to the fitted width). */
+export type CanvasView = { zoom: number; tx: number; ty: number };
+
 export type DrawingCanvasHandle = {
     /** Scrolls the page by `dy` screen pixels (negative = content up); returns the distance applied. */
     panBy: (dy: number) => number;
+    /** The scroll and zoom now, to come back to them in a new canvas (see initialView). */
+    getView: () => CanvasView;
     /**
      * Takes a newly picked tool at once, from the button's handler, so a touch
      * that follows quickly uses it even while the editor is still re-rendering.
@@ -131,6 +139,8 @@ type Props = {
     paper: PaperStyle;
     /** Width of the drawing's coordinate space; 0 for a new drawing (see onMeasure). */
     docWidth: number;
+    /** Scroll and zoom to open at, read once on mount (the canvas of a drawing reopened after a theme switch). */
+    initialView?: CanvasView | null;
     onMeasure: (canvasWidth: number) => void;
     mode: CanvasMode;
     tool: InkTool;
@@ -204,6 +214,8 @@ type SceneSource = {
     sheet: SkPicture;
     pattern: SkPicture | null;
     ink: SkPicture;
+    /** Highlighters drawn over the inverted ink in dark mode, not inverted (see invertsInDark). */
+    marks: SkPicture | null;
     clip: SkPath | null;
     invert: boolean;
     desk: string;
@@ -412,8 +424,12 @@ const pathFor = (stroke: InkStroke): SkPath => {
     return path;
 };
 
-/** Paint of a finished stroke; built on either thread (see the pending strokes). */
-const makeInkPaint = (stroke: InkStroke): SkPaint => {
+/**
+ * Paint of a finished stroke; built on either thread (see the pending strokes).
+ * `darkSheet`: drawn in dark mode on the theme paper, outside the invert (only
+ * highlighters are, see DARK_MARKER_OPACITY).
+ */
+const makeInkPaint = (stroke: InkStroke, darkSheet = false): SkPaint => {
     'worklet';
     const spec = INK_TOOLS[stroke.tool] || INK_TOOLS.fountain;
     const paint = Skia.Paint();
@@ -428,21 +444,23 @@ const makeInkPaint = (stroke: InkStroke): SkPaint => {
             paint.setColorFilter(Skia.ColorFilter.MakeBlend(Skia.Color(stroke.color), BlendMode.SrcIn));
         }
     }
-    paint.setAlphaf(spec.opacity);
-    if (stroke.tool === 'marker') {
+    paint.setAlphaf(inkOpacity(stroke.tool, darkSheet));
+    const blend = inkBlend(stroke.tool, darkSheet);
+    if (blend) {
         // A highlighter darkens what is under it, as on paper, instead of washing
-        // the ink out: black text stays black under yellow.
-        paint.setBlendMode(BlendMode.Multiply);
+        // the ink out: black text stays black under yellow. On dark paper it
+        // lightens instead, and white ink stays white.
+        paint.setBlendMode(blend === 'screen' ? BlendMode.Screen : BlendMode.Multiply);
     }
     return paint;
 };
 
 const paintCache = new Map<string, SkPaint>();
-const paintFor = (stroke: InkStroke): SkPaint => {
-    const key = `${stroke.tool}|${stroke.color}`;
+const paintFor = (stroke: InkStroke, darkSheet: boolean): SkPaint => {
+    const key = `${stroke.tool}|${stroke.color}|${darkSheet ? 'd' : ''}`;
     let paint = paintCache.get(key);
     if (!paint) {
-        paint = makeInkPaint(stroke);
+        paint = makeInkPaint(stroke, darkSheet);
         paintCache.set(key, paint);
     }
     return paint;
@@ -453,7 +471,7 @@ type PendingStroke = { id: number; stroke: InkStroke };
 
 type InkCache = { chunks: InkChunk<InkStroke, SkPicture>[]; picture: SkPicture | null };
 
-const buildInkChunk = (strokes: InkStroke[]): SkPicture => {
+const buildInkChunk = (strokes: InkStroke[], darkSheet: boolean): SkPicture => {
     const recorder = Skia.PictureRecorder();
     const box = strokeBounds(strokes);
     // Bounded pictures let Skia skip groups outside the erased region, before
@@ -462,7 +480,7 @@ const buildInkChunk = (strokes: InkStroke[]): SkPicture => {
         ? Skia.XYWHRect(box.minX, box.minY, box.maxX - box.minX, box.maxY - box.minY)
         : pictureBounds);
     for (const stroke of strokes) {
-        canvas.drawPath(pathFor(stroke), paintFor(stroke));
+        canvas.drawPath(pathFor(stroke), paintFor(stroke, darkSheet));
     }
     return recorder.finishRecordingAsPicture();
 };
@@ -472,10 +490,10 @@ const buildInkChunk = (strokes: InkStroke[]): SkPicture => {
  * per stroke for React to diff. Erasing only records the small groups it changed;
  * the rest retain their pictures, including when cuts shift the stroke indices.
  */
-const buildInkPicture = (cache: InkCache, strokes: InkStroke[]): InkCache => {
+const buildInkPicture = (cache: InkCache, strokes: InkStroke[], darkSheet = false): InkCache => {
     const recorder = Skia.PictureRecorder();
     const canvas = recorder.beginRecording(pictureBounds);
-    const chunks = updateInkChunks(cache.chunks, strokes, buildInkChunk);
+    const chunks = updateInkChunks(cache.chunks, strokes, (group) => buildInkChunk(group, darkSheet));
     for (const chunk of chunks) {
         canvas.drawPicture(chunk.picture);
     }
@@ -487,7 +505,7 @@ const Label: React.FC<{ item: InkText }> = ({ item }) => (
 );
 
 export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
-    bottomInset, strokes, texts, textBoxes, paper, docWidth: docWidthProp, onMeasure, mode: canvasMode, tool, color, size, stylusOnly, eraserRadius, snapShapes,
+    bottomInset, strokes, texts, textBoxes, paper, docWidth: docWidthProp, initialView, onMeasure, mode: canvasMode, tool, color, size, stylusOnly, eraserRadius, snapShapes,
     editingText, inkBlocked = false, touchesBlocked = false, onBlockedTouch, dark, themePaperColor, themeLineColor, deskColor,
     onCommit, onErase, onEraseEnd, onTextTap, onTextMove, onStylus, onUndo, onRedo,
     selection, onLasso, onSelectionMove,
@@ -531,9 +549,9 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         }));
     }, [isPages, pageCount, pitch, docWidth]);
 
-    const zoom = useSharedValue(1);
-    const tx = useSharedValue(0);
-    const ty = useSharedValue(PAGE_MARGIN);
+    const zoom = useSharedValue(initialView?.zoom ?? 1);
+    const tx = useSharedValue(initialView?.tx ?? 0);
+    const ty = useSharedValue(initialView?.ty ?? PAGE_MARGIN);
     const scaleSV = useSharedValue(baseScale);
     const docW = useSharedValue(docWidth);
     const viewW = useSharedValue(0);
@@ -628,11 +646,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             streamline: spec.streamline,
             taper: spec.taper,
             nib: spec.nib,
-            opacity: spec.opacity,
+            // A highlighter keeps its colour in dark mode (see invertsInDark).
+            opacity: inkOpacity(cfg.tool, extras.invert),
             grain: spec.grain,
             snapShapes: cfg.snapShapes,
-            invert: extras.invert,
-            hoverColor: extras.invert ? '#FFFFFF' : cfg.color,
+            invert: extras.invert && invertsInDark(cfg.tool),
+            blend: inkBlend(cfg.tool, extras.invert),
+            hoverColor: extras.invert && invertsInDark(cfg.tool) ? '#FFFFFF' : cfg.color,
             pages: extras.pages,
         }).catch(() => undefined);
     }, []);
@@ -716,6 +736,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             return next - before;
         },
         applyTool: (next) => setTool({ ...toolNow.current, ...next }),
+        getView: () => ({ zoom: zoom.value, tx: tx.value, ty: ty.value }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }), []);
 
@@ -1443,16 +1464,26 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         return path;
     });
 
+    // The theme's own paper flips with dark mode, and so does the ink on it; a
+    // sheet with its own colour keeps true colours, as it will in the note.
+    const invertInk = dark && !paper.color;
+
     // Strokes are pending only for a frame or two, so rebuilding this on each
-    // change costs little; with none pending it is an empty picture.
-    const pendingPicture = useDerivedValue(() => {
+    // change costs little; with none pending it is an empty picture. In dark
+    // mode highlighters go apart, over the inverted ink (see invertsInDark).
+    const pendingPictureOf = (marks: boolean) => {
+        'worklet';
         const recorder = Skia.PictureRecorder();
         const canvas = recorder.beginRecording(Skia.XYWHRect(-CANVAS_EXTENT, -CANVAS_EXTENT, CANVAS_EXTENT * 2, CANVAS_EXTENT * 2));
         pending.value.forEach(({ stroke }) => {
-            canvas.drawPath(inkSkPath(stroke), makeInkPaint(stroke));
+            if ((invertInk && !invertsInDark(stroke.tool)) === marks) {
+                canvas.drawPath(inkSkPath(stroke), makeInkPaint(stroke, marks));
+            }
         });
         return recorder.finishRecordingAsPicture();
-    });
+    };
+    const pendingPicture = useDerivedValue(() => pendingPictureOf(false), [invertInk]);
+    const pendingMarks = useDerivedValue(() => pendingPictureOf(true), [invertInk]);
 
     const eraserX = useDerivedValue(() => eraser.value.x);
     const eraserY = useDerivedValue(() => eraser.value.y);
@@ -1472,9 +1503,6 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
 
     const sheetColor = paper.color || themePaperColor;
     const lineColor = paperLineColor(paper.color, themeLineColor);
-    // The theme's own paper flips with dark mode, and so does the ink on it; a
-    // sheet with its own colour keeps true colours, as it will in the note.
-    const invertInk = dark && !paper.color;
     const nativePages = isPages ? `${docWidth}|${pitch}|${pageCount}` : '';
     useLayoutEffect(() => {
         nativeExtras.current = {
@@ -1513,17 +1541,29 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         () => (selectedStrokes.size ? strokes.filter((_stroke, index) => !selectedStrokes.has(index)) : strokes),
         [strokes, selectedStrokes]
     );
+    // In dark mode on the theme paper highlighters are drawn apart, over the
+    // inverted ink and not inverted themselves (see invertsInDark).
+    const splitMarks = useCallback((list: InkStroke[]): [InkStroke[], InkStroke[]] => (invertInk
+        ? [list.filter((stroke) => invertsInDark(stroke.tool)), list.filter((stroke) => !invertsInDark(stroke.tool))]
+        : [list, []]), [invertInk]);
     const inkCache = useRef<InkCache>({ chunks: [], picture: null });
-    const inkPicture = useMemo(() => {
-        inkCache.current = buildInkPicture(inkCache.current, baseStrokes);
-        return inkCache.current.picture as SkPicture;
-    }, [baseStrokes]);
-    const selectionPicture = useMemo(() => {
+    const markCache = useRef<InkCache>({ chunks: [], picture: null });
+    const [inkPicture, markPicture] = useMemo(() => {
+        const [ink, marks] = splitMarks(baseStrokes);
+        inkCache.current = buildInkPicture(inkCache.current, ink);
+        markCache.current = marks.length ? buildInkPicture(markCache.current, marks, true) : { chunks: [], picture: null };
+        return [inkCache.current.picture as SkPicture, markCache.current.picture];
+    }, [baseStrokes, splitMarks]);
+    const [selectionPicture, selectionMarks] = useMemo(() => {
         if (!selectedStrokes.size) {
-            return null;
+            return [null, null];
         }
-        return buildInkPicture({ chunks: [], picture: null }, strokes.filter((_stroke, index) => selectedStrokes.has(index))).picture;
-    }, [strokes, selectedStrokes]);
+        const [ink, marks] = splitMarks(strokes.filter((_stroke, index) => selectedStrokes.has(index)));
+        return [
+            ink.length ? buildInkPicture({ chunks: [], picture: null }, ink).picture : null,
+            marks.length ? buildInkPicture({ chunks: [], picture: null }, marks, true).picture : null,
+        ];
+    }, [strokes, selectedStrokes, splitMarks]);
 
     // The scene (desk, paper, finished ink) as it was last drawn into the cache,
     // and what changed since: the UI thread redraws only the changed part.
@@ -1554,13 +1594,14 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             sheet: paperPictures.sheet,
             pattern: paperPictures.pattern,
             ink: inkPicture,
+            marks: markPicture,
             clip: pageClip ?? null,
             invert: invertInk,
             desk: deskColor,
             generation: surfaceKey,
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [inkPicture, paperPictures, pageClip, invertInk, deskColor, surfaceKey]);
+    }, [inkPicture, markPicture, paperPictures, pageClip, invertInk, deskColor, surfaceKey]);
 
     // Desk, paper and finished ink drawn once into an offscreen image, which is
     // all a frame then draws of them. Without it every frame replayed every
@@ -1651,6 +1692,9 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         } else {
             canvas.drawPicture(scene.ink);
         }
+        if (scene.marks) {
+            canvas.drawPicture(scene.marks);
+        }
         canvas.restore();
         canvas.restore();
         cache.surface.flush();
@@ -1720,8 +1764,12 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
 
     // The live stroke shows in the pen it started with, as it will be committed.
     const liveColor = useDerivedValue(() => strokeCfg.value.color);
-    const liveOpacity = useDerivedValue(() => INK_TOOLS[strokeCfg.value.tool]?.opacity ?? 1);
-    const liveBlend = useDerivedValue(() => (strokeCfg.value.tool === 'marker' ? 'multiply' : 'srcOver'));
+    // A highlighter in dark mode is drawn by the second live path, over the
+    // inverted ink (see invertsInDark); each path is blank while the other draws.
+    const liveMarks = useDerivedValue(() => invertInk && !invertsInDark(strokeCfg.value.tool), [invertInk]);
+    const liveOpacity = useDerivedValue(() => (liveMarks.value ? 0 : inkOpacity(strokeCfg.value.tool, false)));
+    const liveBlend = useDerivedValue(() => inkBlend(strokeCfg.value.tool, false) || 'srcOver');
+    const liveMarkOpacity = useDerivedValue(() => (liveMarks.value ? inkOpacity(strokeCfg.value.tool, true) : 0));
     const liveGrain = canvasMode === 'ink' && INK_TOOLS[tool]?.grain;
     const inkLayer = useMemo(() => invertInk ? (
         <Paint>
@@ -1733,6 +1781,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     // the element stable avoids rebuilding Skia's recorder and synchronously
     // reading all UI shared values on every eraser edit.
     const directInkPicture = SCENE_CACHE ? null : inkPicture;
+    const directMarkPicture = SCENE_CACHE ? null : markPicture;
     const canvasElement = useMemo(() => view.width > 0 ? (
         <Canvas key={surfaceKey} style={styles.fill} opaque>
             {SCENE_CACHE ? (
@@ -1762,6 +1811,18 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         </Group>
                     )}
                 </Group>
+                {invertInk && (
+                    <Group clip={pageClip}>
+                        {directMarkPicture && <Picture picture={directMarkPicture} />}
+                        <Picture picture={pendingMarks} />
+                        <Path path={livePath} color={liveColor} opacity={liveMarkOpacity} blendMode="screen" />
+                        {selectionMarks && (
+                            <Group transform={selectionTransform}>
+                                <Picture picture={selectionMarks} />
+                            </Group>
+                        )}
+                    </Group>
+                )}
                 {(selectionPicture || selectedLabels.length > 0) && (
                     <Group transform={selectionTransform}>
                         <Rect rect={selectionRect} color="rgba(30,136,229,0.06)" />
@@ -1776,16 +1837,17 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 </Path>
             </Group>
             <Circle cx={eraserX} cy={eraserY} r={eraserR} color={lineColor} style="stroke" strokeWidth={1.5} opacity={eraserOpacity} />
-            <Circle cx={hoverX} cy={hoverY} r={hoverRadius} color={invertInk ? '#FFFFFF' : color} opacity={hoverOpacity} />
+            <Circle cx={hoverX} cy={hoverY} r={hoverRadius} color={invertInk && invertsInDark(tool) ? '#FFFFFF' : color} opacity={hoverOpacity} />
         </Canvas>
     ) : null, [
         surfaceKey, view.width, view.height, sceneImage, deskColor, transform,
         paperPictures, patternOpacity, inkLayer, pageClip, directInkPicture,
         pendingPicture, livePath, liveColor, liveOpacity, liveBlend, liveGrain,
+        directMarkPicture, pendingMarks, liveMarkOpacity, selectionMarks,
         labels, dragIndex, texts, dragTransform, selectionPicture,
         selectedLabels, selectionTransform, selectionRect, selectionStroke, dash,
         lassoPath, eraserX, eraserY, eraserR, lineColor, eraserOpacity,
-        hoverX, hoverY, hoverRadius, invertInk, color, hoverOpacity,
+        hoverX, hoverY, hoverRadius, invertInk, tool, color, hoverOpacity,
     ]);
 
     const handleLayout = (event: LayoutChangeEvent) => {

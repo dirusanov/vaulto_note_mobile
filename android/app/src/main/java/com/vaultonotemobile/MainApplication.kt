@@ -27,6 +27,9 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // The theme chosen in the app, before the first activity resolves its
+    // splash and window colours (see ThemePreferenceStore).
+    ThemePreferenceStore.applyStored(this)
     DefaultNewArchitectureEntryPoint.releaseLevel = try {
       ReleaseLevel.valueOf(BuildConfig.REACT_NATIVE_RELEASE_LEVEL.uppercase())
     } catch (e: IllegalArgumentException) {

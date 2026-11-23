@@ -20,11 +20,11 @@ import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-
 import { useTranslation } from 'react-i18next';
 import { colors, getColorScheme, isDarkScheme } from '../theme/colors';
 import { createStyles } from '../theme/createStyles';
-import { CanvasMode, DrawingCanvas, DrawingCanvasHandle, TextTap } from './DrawingCanvas';
+import { CanvasMode, CanvasView, DrawingCanvas, DrawingCanvasHandle, TextTap } from './DrawingCanvas';
 import { ColorPanel } from './ColorPanel';
 import { DrawingDocument } from './drawingFormat';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
-import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor } from './ink';
+import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
 import { StoredDrawingPrefs, loadDrawingPrefs, saveDrawingPrefs } from './drawingPrefs';
 import { PaperPicker } from './PaperPicker';
@@ -106,7 +106,17 @@ let rememberedSnapShapes = true;
  * The session is parked here on unmount and the editor that mounts next takes it
  * back and reopens itself, so a theme switch never loses a drawing.
  */
-type ParkedDrawing = { document: DrawingDocument; state: DrawingState; docWidth: number; at: number };
+type ParkedDrawing = {
+    document: DrawingDocument;
+    state: DrawingState;
+    docWidth: number;
+    /** Where the page was scrolled and zoomed to: the new canvas opens there, not at the top. */
+    view: CanvasView | null;
+    /** The pen seen and fingers off: the hand toggle and palm rejection stay as they were. */
+    stylusSeen: boolean;
+    stylusOnly: boolean;
+    at: number;
+};
 let parkedDrawing: ParkedDrawing | null = null;
 /** The remount happens at once; an older parked drawing belongs to something else. */
 const PARKED_TTL_MS = 10_000;
@@ -247,7 +257,16 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const [docWidth, setDocWidth] = useState(0);
     const [textEdit, setTextEdit] = useState<TextEdit | null>(null);
     const customColorUsed = useRef(false);
-    const canvasRef = useRef<DrawingCanvasHandle>(null);
+    const canvasRef = useRef<DrawingCanvasHandle | null>(null);
+    // The canvas's handle is gone by the time the editor's unmount effect parks
+    // the session (refs detach first); its last one still reads the scroll.
+    const lastCanvas = useRef<DrawingCanvasHandle | null>(null);
+    const attachCanvas = useCallback((handle: DrawingCanvasHandle | null) => {
+        canvasRef.current = handle;
+        if (handle) {
+            lastCanvas.current = handle;
+        }
+    }, []);
     const canvasAreaRef = useRef<View>(null);
     /** Screen y of the keyboard's top edge while it is open. */
     const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
@@ -263,6 +282,8 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         if (parked) {
             dispatch({ type: 'restore', state: parked.state });
             setDocWidth(parked.docWidth);
+            setStylusSeen(parked.stylusSeen);
+            setStylusOnly(parked.stylusOnly);
             setRestored(parked);
         }
     }, []);
@@ -572,10 +593,19 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             return;
         }
         const action = textEditAction(textEdit);
+        let view: CanvasView | null = null;
+        try {
+            view = lastCanvas.current?.getView() ?? null;
+        } catch {
+            // The UI runtime is already gone: the page opens at the top.
+        }
         parkedDrawing = {
             document: currentDocument(),
             state: action ? drawingReducer(stateRef.current, action) : stateRef.current,
             docWidth,
+            view,
+            stylusSeen,
+            stylusOnly,
             at: Date.now(),
         };
     };
@@ -702,12 +732,16 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
 
     const editingTextSize = TEXT_SIZES[settings.text.sizeIndex] ?? 18;
     // The canvas shows ink inverted in dark mode on the theme paper: the toolbar
-    // shows each colour the same way, so black reads as the white it draws.
-    const shown = useCallback((value: string) => (dark && !paper.color ? invertedInkColor(value) : value), [dark, paper.color]);
+    // shows each colour the same way, so black reads as the white it draws. A
+    // highlighter keeps its own colour there (see invertsInDark).
+    const shownAs = useCallback((value: string, tool: string) => (
+        dark && !paper.color && invertsInDark(tool) ? invertedInkColor(value) : value
+    ), [dark, paper.color]);
+    const shown = useCallback((value: string) => shownAs(value, settingsKey), [shownAs, settingsKey]);
     // A colour as dark (or as light) as the bar behind it would vanish there, as
     // black does on a coloured sheet in dark mode: such a swatch gets a clear ring.
     const barColor = inlineTools ? colors.background : colors.surface;
-    const outlineOf = (value: string) => (contrast(shown(value), barColor) < 1.6 ? colors.textSecondary : colors.border);
+    const outlineOf = (value: string, tool: string = settingsKey) => (contrast(shownAs(value, tool), barColor) < 1.6 ? colors.textSecondary : colors.border);
     const quickBase = isDarkPaper(paper.color) ? QUICK_COLORS_DARK_PAPER : QUICK_COLORS;
 
     // Swatches always at hand in the bar, each in a fixed place (a colour picked
@@ -728,7 +762,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                         accessibilityLabel={t(`drawing.tool.${inkToolOption}`, inkToolOption)}
                     >
                         <MaterialCommunityIcons name={TOOL_ICONS[inkToolOption]} size={22} color={active ? colors.primary : colors.textSecondary} />
-                        <View style={[styles.toolInk, { backgroundColor: shown(settings[inkToolOption].color), borderColor: outlineOf(settings[inkToolOption].color) }]} />
+                        <View style={[styles.toolInk, { backgroundColor: shownAs(settings[inkToolOption].color, inkToolOption), borderColor: outlineOf(settings[inkToolOption].color, inkToolOption) }]} />
                     </TouchableOpacity>
                 );
             })}
@@ -740,7 +774,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                 accessibilityLabel={t('drawing.tool.text', 'Text')}
             >
                 <MaterialCommunityIcons name="format-text" size={22} color={activeTool === 'text' ? colors.primary : colors.textSecondary} />
-                <View style={[styles.toolInk, { backgroundColor: shown(settings.text.color), borderColor: outlineOf(settings.text.color) }]} />
+                <View style={[styles.toolInk, { backgroundColor: shownAs(settings.text.color, 'text'), borderColor: outlineOf(settings.text.color, 'text') }]} />
             </TouchableOpacity>
             <TouchableOpacity
                 onPress={() => selectTool('eraser')}
@@ -1037,7 +1071,8 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                         )}
                         <View ref={canvasAreaRef} style={styles.root} collapsable={false}>
                             <DrawingCanvas
-                                ref={canvasRef}
+                                ref={attachCanvas}
+                                initialView={restored?.view}
                                 bottomInset={textEdit && keyboardTop !== null ? height - keyboardTop : 0}
                                 strokes={strokes}
                                 texts={texts}

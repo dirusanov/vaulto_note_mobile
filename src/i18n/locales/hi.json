@@ -1419,7 +1419,26 @@
     "color": {
       "palette": "पैलेट",
       "custom": "कस्टम",
-      "recent": "हाल के"
+      "recent": "हाल के",
+      "names": {
+        "black": "काला",
+        "gray": "धूसर",
+        "white": "सफ़ेद",
+        "brown": "भूरा",
+        "red": "लाल",
+        "orange": "नारंगी",
+        "yellow": "पीला",
+        "lime": "हल्का हरा",
+        "green": "हरा",
+        "teal": "हरा-नीला",
+        "cyan": "आसमानी",
+        "blue": "नीला",
+        "indigo": "जामुनी",
+        "purple": "बैंगनी",
+        "pink": "गुलाबी"
+      },
+      "light": "हल्का {{color}}",
+      "dark": "गहरा {{color}}"
     },
     "paper": {
       "title": "काग़ज़",

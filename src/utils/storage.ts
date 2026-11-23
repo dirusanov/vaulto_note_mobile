@@ -15,6 +15,8 @@ export type TranscriptionLanguage = string;
 const TOKEN_KEY = 'vaulto_auth_token';
 const REFRESH_TOKEN_KEY = 'vaulto_refresh_token';
 const USER_ID_KEY = 'vaulto_user_id';
+/** A local id given on first launch before the server answered (see AuthContext). */
+const PROVISIONAL_USER_ID_KEY = 'vaulto_provisional_user_id';
 const USER_PROFILE_KEY = 'vaulto_user_profile';
 const KEEP_LOCAL_NOTES_KEY = 'vaulto_keep_local_notes';
 const OPENAI_API_KEY = 'vaulto_openai_api_key';
@@ -151,6 +153,21 @@ export const storage = {
             await AsyncStorage.setItem(USER_ID_KEY, userId);
         } catch (e) {
             console.error('Failed to set user id', e);
+        }
+    },
+    getProvisionalUserId: async (): Promise<string | null> => {
+        try {
+            return await AsyncStorage.getItem(PROVISIONAL_USER_ID_KEY);
+        } catch {
+            return null;
+        }
+    },
+    setProvisionalUserId: async (userId: string | null): Promise<void> => {
+        try {
+            if (userId) await AsyncStorage.setItem(PROVISIONAL_USER_ID_KEY, userId);
+            else await AsyncStorage.removeItem(PROVISIONAL_USER_ID_KEY);
+        } catch (e) {
+            console.error('Failed to store provisional user id', e);
         }
     },
     removeUserId: async (): Promise<void> => {

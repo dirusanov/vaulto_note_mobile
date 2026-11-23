@@ -339,3 +339,68 @@ test('a straightened shape keeps its mark and is drawn as an even line with roun
     assert.match(svg, /fill='none' stroke='#000' stroke-width='[\d.]+' stroke-linejoin='round'/);
     assert.match(svg, /z' fill='none'/, 'a closed figure is closed, not capped twice');
 });
+
+test('dark mode keeps a highlighter luminous and leaves the stored colours alone', () => {
+    const { buildDrawingSvg, darkDrawingSvg } = require('../.test-build/drawing/drawing/drawingFormat');
+    const { inkBlend, inkOpacity, invertsInDark, invertedInkColor, INK_TOOLS, DARK_MARKER_OPACITY } = require('../.test-build/drawing/drawing/ink');
+    const line = [10, 10, 0.5, 60, 12, 0.5, 120, 14, 0.5];
+    const doc = {
+        id: 'd',
+        width: 400,
+        strokes: [
+            { tool: 'fountain', color: '#1D1D1F', size: 3, points: line },
+            { tool: 'marker', color: '#FDD835', size: 14, points: line },
+            { tool: 'marker', color: '#FDD835', size: 14, points: line, shape: true, cut: true },
+        ],
+    };
+    const light = buildDrawingSvg(doc);
+    const dark = darkDrawingSvg(light);
+    // Pen ink and the paper invert; the highlighter keeps its yellow and lightens instead of darkening.
+    assert.ok(dark.includes(`fill='${invertedInkColor('#1D1D1F')}'`));
+    assert.ok(!dark.includes("fill='#1D1D1F'"));
+    assert.equal((dark.match(/mix-blend-mode:screen/g) || []).length, 2);
+    assert.ok(!dark.includes('mix-blend-mode:multiply'));
+    assert.ok(dark.includes(`fill='#FDD835' fill-opacity='${DARK_MARKER_OPACITY}'`));
+    assert.ok(dark.includes("stroke='#FDD835'") && dark.includes(`stroke-opacity='${DARK_MARKER_OPACITY}'`));
+    // Inverted, the yellow is the dark brown the highlighter used to turn into.
+    assert.ok(parseInt(invertedInkColor('#FDD835').slice(1, 3), 16) < 100);
+    // Light mode is unchanged, and so is what is stored.
+    assert.equal((light.match(/mix-blend-mode:multiply/g) || []).length, 2);
+    const parsed = parseDrawingSrc(buildDrawingSrc(doc));
+    assert.deepEqual(parsed.strokes.map((stroke) => stroke.color), ['#1D1D1F', '#FDD835', '#FDD835']);
+
+    assert.equal(invertsInDark('marker'), false);
+    assert.equal(invertsInDark('pencil'), true);
+    assert.equal(inkBlend('marker', false), 'multiply');
+    assert.equal(inkBlend('marker', true), 'screen');
+    assert.equal(inkBlend('fountain', true), null);
+    assert.equal(inkOpacity('marker', false), INK_TOOLS.marker.opacity);
+    assert.equal(inkOpacity('marker', true), DARK_MARKER_OPACITY);
+    assert.equal(inkOpacity('pencil', true), INK_TOOLS.pencil.opacity);
+    assert.equal(inkOpacity('unknown', false), INK_TOOLS.fountain.opacity);
+});
+
+test('editor dark-mode CSS swaps in the dark picture for each drawing, safely escaped', () => {
+    const { buildDrawingSrc, darkDrawingCssRule, drawingSrcsIn } = require('../.test-build/drawing/drawing/drawingFormat.js');
+    const line = [10, 10, 0.5, 60, 12, 0.5, 120, 14, 0.5];
+    const doc = (id, extra = {}) => ({
+        id, width: 300,
+        strokes: [{ tool: 'marker', color: '#FDD835', size: 14, points: line }],
+        texts: [{ x: 5, y: 40, size: 18, color: '#1D1D1F', text: 'a `b` ${c} \\d' }],
+        ...extra,
+    });
+    const a = buildDrawingSrc(doc('drawA'));
+    const b = buildDrawingSrc(doc('drawB'));
+    const html = `<p>x</p><img src="${a}"><p>y</p><img src="${b}">`;
+    assert.deepEqual(drawingSrcsIn(html), [a, b]);
+    const rule = darkDrawingCssRule(a);
+    assert.ok(rule.includes('[src*="drawA"]') && rule.includes('filter: none') && rule.includes('content: url('));
+    assert.ok(rule.includes('mix-blend-mode:screen'));
+    // Nothing that would end tentap's template literal or the CSS string.
+    const body = rule.slice(rule.indexOf('content:'));
+    assert.ok(!/[`$\\\n]/.test(body), body);
+    assert.ok(!body.slice(body.indexOf('"') + 1, body.lastIndexOf('"')).includes('"'));
+    // A sheet with its own colour is never inverted, so it needs no rule.
+    assert.equal(darkDrawingCssRule(buildDrawingSrc(doc('drawC', { paper: { pattern: 'lines', color: '#FFF3C4', layout: 'canvas' } }))), null);
+    assert.equal(darkDrawingCssRule('not a drawing'), null);
+});

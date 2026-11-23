@@ -18,9 +18,10 @@ import { getAudioEmbedAttributesFromHtml } from '../utils/audioEmbeds';
 import { DRAWING_MARKER, firstDrawingSvg } from '../drawing/drawingFormat';
 import { DrawingThumbnail } from '../drawing/DrawingThumbnail';
 import { CHECKED_LINE, layoutCardPreview, uncheckedFirst } from '../utils/cardPreview';
-import { splitSearchHighlights } from '../utils/noteSearch';
+import { searchSnippet, splitSearchHighlights } from '../utils/noteSearch';
 import { isUnreadableNote } from '../utils/unreadableNote';
 import { appAlert } from './AppAlert';
+import { useIsRecordingSilent } from '../services/silentRecordings';
 
 const VOICE_WAVE = [6, 12, 8, 16, 10, 14, 6, 18, 9, 13, 7, 15, 8, 11, 5, 12, 9, 6];
 
@@ -160,6 +161,15 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
         ? hiddenLines.length
         : 0;
     const shownPreviewLines = foldedChecked ? previewLines.slice(0, previewLineBudget - 1) : previewLines;
+    // Found further down than the card shows: the matching line is added, so a
+    // result says why it was found (as in Notes and Bear).
+    const matchSnippet = useMemo(() => {
+        if (!highlightTerms || highlightTerms.length === 0) return null;
+        // Roughly what fits on a card: the bold line and the first ~120 characters after it.
+        const visible = [titleIsCutFirstLine ? leadLine : title, shownPreviewLines.join('\n').slice(0, 120)].join('\n');
+        return searchSnippet(plainContent, highlightTerms, visible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [highlightTerms, plainContent, title, leadLine, titleIsCutFirstLine, previewString]);
 
     /** A preview line with its #tags coloured; a ticked item is struck through and muted. */
     // What the search found is marked, as in Notes and Bear (P3-13).
@@ -195,6 +205,8 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
 
     const isEmpty = !title && !hasMeaningfulRichContent(content);
     const isVoiceOnly = !title && !!hasAudio;
+    // A recording kept although only silence was heard: a flat line, not a made-up waveform.
+    const isSilentRecording = useIsRecordingSilent(isVoiceOnly ? (note.audio_file_path || embeddedAudio?.path) : null);
     // A handwritten note has no text to show: say what it is instead of an empty card.
     const hasDrawing = content.includes(DRAWING_MARKER);
     const isDrawingOnly = !isVoiceOnly && hasDrawing && !title && !fullPreview.trim();
@@ -204,7 +216,11 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
 
     // When the text last changed, not when it was last pinned or switched.
     const dateLabel = formatDate(contentDateOf(note));
-    const voiceLabel = [t('notes.voiceRecording'), voiceDuration].filter(Boolean).join(', ');
+    const voiceLabel = [
+        t('notes.voiceRecording'),
+        voiceDuration,
+        isSilentRecording ? t('voice.noSpeechInRecording', 'No speech in this recording') : '',
+    ].filter(Boolean).join(', ');
     // Read aloud without the box glyphs; a ticked item says so.
     const spokenLine = (line: string) => {
         const text = line.replace(/^\s*[☐☑]\s*/, '').trim();
@@ -273,9 +289,11 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
                             <MaterialIcons name="mic" size={18} color={colors.primary} />
                         </View>
                         <View style={styles.voiceWave}>
-                            {VOICE_WAVE.map((height, index) => (
-                                <View key={index} style={[styles.voiceBar, { height }]} />
-                            ))}
+                            {isSilentRecording
+                                ? <View style={styles.voiceFlatLine} />
+                                : VOICE_WAVE.map((height, index) => (
+                                    <View key={index} style={[styles.voiceBar, { height }]} />
+                                ))}
                         </View>
                         {voiceDuration ? <Text style={styles.voiceDuration}>{voiceDuration}</Text> : null}
                     </View>
@@ -321,6 +339,11 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
                         )}
                     </>
                 )}
+                {!unreadable && matchSnippet ? (
+                    <Text style={[styles.preview, styles.matchSnippet, textAlignFor(matchSnippet)]} numberOfLines={2}>
+                        {highlighted(matchSnippet, 'match')}
+                    </Text>
+                ) : null}
                 {drawingSvg && !isDrawingOnly && <DrawingThumbnail svg={drawingSvg} />}
             </View>
             <View style={styles.footer}>
@@ -503,6 +526,16 @@ const styles = createStyles(() => ({
         gap: 2,
         height: 22,
         overflow: 'hidden',
+    },
+    matchSnippet: {
+        marginTop: 4,
+        color: colors.textSecondary,
+    },
+    voiceFlatLine: {
+        flex: 1,
+        height: 2,
+        borderRadius: 1,
+        backgroundColor: colors.textTertiary,
     },
     voiceBar: {
         width: 2.5,

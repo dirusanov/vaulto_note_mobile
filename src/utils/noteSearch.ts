@@ -267,3 +267,45 @@ export const matchesListQuery = (haystack: string, terms: string[]): boolean => 
     const text = normalizeForMatch(haystack);
     return terms.every((term) => text.includes(term));
 };
+
+/**
+ * The line a search word was found on, cut around the first match, for a note
+ * card whose visible lines do not show it ("…ask Anna about the invoice…").
+ * Null when nothing matches or the visible text already shows a match.
+ */
+export const searchSnippet = (
+    text: string,
+    terms: string[],
+    visibleText: string,
+    { before = 28, maxChars = 110 }: { before?: number; maxChars?: number } = {},
+): string | null => {
+    const wanted = terms.filter((term) => term.length > 0);
+    if (!text || wanted.length === 0) return null;
+    const visible = normalizeForMatch(visibleText);
+    if (wanted.some((term) => visible.includes(term))) return null;
+    const lower = normalizeForMatch(text);
+    if (lower.length !== text.length) return null;
+    let at = -1;
+    for (const term of wanted) {
+        const index = lower.indexOf(term);
+        if (index >= 0 && (at < 0 || index < at)) at = index;
+    }
+    if (at < 0) return null;
+    const lineStart = text.lastIndexOf('\n', at) + 1;
+    const nextBreak = text.indexOf('\n', at);
+    const lineEnd = nextBreak < 0 ? text.length : nextBreak;
+    let start = Math.max(lineStart, at - before);
+    if (start > lineStart) {
+        // Start on a word, not in the middle of one.
+        const space = text.indexOf(' ', start);
+        if (space >= 0 && space < at) start = space + 1;
+    }
+    let end = Math.min(lineEnd, start + maxChars);
+    if (end < lineEnd) {
+        const space = text.lastIndexOf(' ', end);
+        if (space > at) end = space;
+    }
+    const body = text.slice(start, end).trim();
+    if (!body) return null;
+    return `${start > lineStart ? '…' : ''}${body}${end < lineEnd ? '…' : ''}`;
+};

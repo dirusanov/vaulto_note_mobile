@@ -82,6 +82,7 @@ import { notesPendingDelete } from '../utils/notesPendingDelete';
 
 import { AudioService, AudioRecording } from '../services/AudioService';
 import { forgetSilentRecording, markRecordingSilent, silentRecordingPaths } from '../services/silentRecordings';
+import { currentLocalOwner } from '../utils/localOwner';
 import { enqueuePendingTranscription, getPendingTranscriptions, removePendingTranscription } from '../services/pendingTranscriptions';
 import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionResult } from '../services/meetingTranscription';
 import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, ON_DEVICE_MODEL_REQUIRED } from '../services/TranscriptionService';
@@ -4660,9 +4661,16 @@ export const NoteEditScreen = () => {
                         }
                     }
                 }
-                saveNote({ skipEditorFlush: true }).catch(error => {
-                    console.error('Error during background auto-save:', error);
-                });
+                // The page pushes its HTML after every change (editorSnapshot.ts),
+                // so the text above already has the last keystrokes. Then a normal
+                // save that asks the WebView too: a still-running WebView answers
+                // at once, a paused one once the app is back (unchanged text is
+                // skipped by saveNote).
+                saveNote({ skipEditorFlush: true })
+                    .then(() => (editMode === 'visual' ? saveNote() : undefined))
+                    .catch(error => {
+                        console.error('Error during background auto-save:', error);
+                    });
             }
         });
 
@@ -6008,18 +6016,21 @@ export const NoteEditScreen = () => {
                 setTrackedIsTranscribing(false);
             }
 
+            // The note may have moved from a provisional id to the guest while the
+            // transcription waited for the session (first launch): finish there.
+            const ownerId = userId ? currentLocalOwner(userId) : userId;
             // Sign-out with deletion must not resurrect an old account's note.
-            if (userId && await storage.getUserId() !== userId) return;
+            if (ownerId && await storage.getUserId() !== ownerId) return;
             await FileSystem.deleteAsync(recording.uri, { idempotent: true }).catch(() => undefined);
-            if (userId && !(await getVoiceRecordingsLocal(userId, currentNoteId)).some((item) => item.id === voiceId)) return;
+            if (ownerId && !(await getVoiceRecordingsLocal(ownerId, currentNoteId)).some((item) => item.id === voiceId)) return;
 
             isTranscriptionSuccess = transcription.success && !!transcription.text.trim();
             transcribedText = isTranscriptionSuccess ? transcription.text : '';
             const noSpeech = transcription.success && !transcription.text.trim();
-            if (noSpeech && userId) {
+            if (noSpeech && ownerId) {
                 // An empty successful answer is terminal, not a network failure.
                 // Keep the audio, but never bill automatic silence retries on reopen.
-                await removePendingTranscription(userId, currentNoteId, voiceId);
+                await removePendingTranscription(ownerId, currentNoteId, voiceId);
             }
 
             // Refresh profile to update balance in UI after deduction
@@ -6093,16 +6104,16 @@ export const NoteEditScreen = () => {
                 }
             }
 
-            if (userId && isTranscriptionSuccess) {
-                await saveVoiceRecordingLocal(userId, {
+            if (ownerId && isTranscriptionSuccess) {
+                await saveVoiceRecordingLocal(ownerId, {
                     ...voiceRecording,
                     transcription: transcribedText,
                     timings: timingsFromTranscription(transcribedText, transcription),
                 });
-                setVoiceRecordings(await getVoiceRecordingsLocal(userId, currentNoteId));
+                setVoiceRecordings(await getVoiceRecordingsLocal(ownerId, currentNoteId));
                 await updateNote(currentNoteId, { encrypted_transcription: transcribedText, has_audio: true });
                 await removeAudioEmbedsForRecording(savedPath);
-                await removePendingTranscription(userId, currentNoteId, voiceId);
+                await removePendingTranscription(ownerId, currentNoteId, voiceId);
             }
             // Keep meeting parts for a restart until every attempted segment returned.
             if (meetingParts && (isTranscriptionSuccess || noSpeech || (!shouldTranscribe && !skippedOffline))) {
@@ -9295,6 +9306,9 @@ const styles = createStyles(() => ({
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: spacing.s,
+        // As tall as the ▶ / Tasks pills, so the text below does not jump down
+        // when they appear once the recordings have loaded.
+        minHeight: 22,
     },
     recordingPill: {
         flexDirection: 'row',

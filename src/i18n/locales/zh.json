@@ -1410,7 +1410,26 @@
     "color": {
       "palette": "调色板",
       "custom": "自定义",
-      "recent": "最近"
+      "recent": "最近",
+      "names": {
+        "black": "黑色",
+        "gray": "灰色",
+        "white": "白色",
+        "brown": "棕色",
+        "red": "红色",
+        "orange": "橙色",
+        "yellow": "黄色",
+        "lime": "黄绿色",
+        "green": "绿色",
+        "teal": "青绿色",
+        "cyan": "青色",
+        "blue": "蓝色",
+        "indigo": "靛蓝色",
+        "purple": "紫色",
+        "pink": "粉色"
+      },
+      "light": "浅{{color}}",
+      "dark": "深{{color}}"
     },
     "paper": {
       "title": "纸张",

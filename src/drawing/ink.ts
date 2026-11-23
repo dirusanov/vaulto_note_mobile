@@ -96,6 +96,41 @@ export const invertedInkColor = (hex: string): string => {
     return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 };
 
+/**
+ * A highlighter has no inverted twin: smart-invert turns a bright yellow into
+ * dark brown, and the inverted layer cannot show bright yellow at all (its
+ * preimage is out of gamut). So in dark mode on the theme paper marker strokes
+ * skip the invert and keep their own colour; they lighten what is under them
+ * (screen, multiply's mirror image: white ink stays white under them as black
+ * stays black on light paper), a little more opaque to stand out on dark paper.
+ * Only the look changes; the stored colour stays the one authored for light paper.
+ */
+export const DARK_MARKER_OPACITY = 0.5;
+
+/** True when a stroke of this tool shows through the dark-mode invert (see DARK_MARKER_OPACITY). */
+export const invertsInDark = (tool: string): boolean => {
+    'worklet';
+    return tool !== 'marker';
+};
+
+/** How a stroke blends with what is under it: a highlighter darkens it, or in dark mode lightens it. */
+export const inkBlend = (tool: string, darkSheet: boolean): 'multiply' | 'screen' | null => {
+    'worklet';
+    if (tool !== 'marker') {
+        return null;
+    }
+    return darkSheet ? 'screen' : 'multiply';
+};
+
+/** Opacity a stroke is drawn with; `darkSheet`: dark mode on the theme paper, where the ink is inverted. */
+export const inkOpacity = (tool: string, darkSheet: boolean): number => {
+    'worklet';
+    if (darkSheet && !invertsInDark(tool)) {
+        return DARK_MARKER_OPACITY;
+    }
+    return (INK_TOOLS[tool as InkTool] || INK_TOOLS.fountain).opacity;
+};
+
 const CAP_STEPS = 8;
 
 /**

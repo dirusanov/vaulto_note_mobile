@@ -21,6 +21,7 @@ function app() {
     const sqlite = {
         runAsync: async (sql, params = []) => database.prepare(sql).run(...params),
         getAllAsync: async (sql, params = []) => database.prepare(sql).all(...params),
+        withTransactionAsync: async (fn) => fn(),
     };
     const storage = {
         getDeviceKey: async () => secrets.get('device') ?? null,
@@ -30,6 +31,8 @@ function app() {
         getUserId: async () => values.get('userId') ?? null,
         setUserId: async (user) => { values.set('userId', user); },
         removeUserId: async () => { values.delete('userId'); },
+        getProvisionalUserId: async () => values.get('provisionalUserId') ?? null,
+        setProvisionalUserId: async (user) => { if (user) values.set('provisionalUserId', user); else values.delete('provisionalUserId'); },
         setKeepLocalNotes: async (keep) => { values.set('keep', keep); },
         getKeepLocalNotes: async () => values.get('keep') ?? false,
         getSyncEnabled: async () => false,
@@ -193,6 +196,38 @@ test('delete-on-device sign-out removes the local key and data', async () => {
         assert.equal(a.values.has('seq:alice'), false, 'the next sign-in must pull the full server history');
         assert.equal(a.values.get('seq:bob'), 93);
         assert.equal((await db.getNotesLocal('bob'))[0].content, 'Keep another account');
+    } finally { a.database.close(); }
+});
+
+test('notes saved before the guest session exists move to the guest when it arrives', async () => {
+    const a = app();
+    try {
+        let answer;
+        const pending = new Promise((resolve) => { answer = resolve; });
+        a.overrides[path.join(root, 'src/api/auth.ts')] = { authApi: { anonymousAuth: () => pending } };
+        a.values.set('userId', 'alice');
+        const db = a.load('src/services/DatabaseService.ts');
+        // Sign-out starts a new guest session; the server (or Google Play) is slow.
+        const signingOut = a.auth().signOut({ keepLocalNotes: false, wipeLocal: true });
+        let provisional = null;
+        for (let i = 0; i < 200 && !provisional; i++) {
+            await new Promise(setImmediate);
+            provisional = a.values.get('provisionalUserId') ?? null;
+        }
+        assert.ok(provisional, 'a provisional id is given at once');
+        assert.equal(a.values.get('userId'), provisional, 'notes can be saved right away');
+        await db.saveNoteLocal(provisional, { id: 'early', title: 'Written while offline', content: 'milk', synced: 0 });
+        answer({ user_id: 'guest-1', access_token: 'token' });
+        await signingOut;
+        assert.equal(a.values.get('userId'), 'guest-1');
+        assert.equal(a.values.has('provisionalUserId'), false);
+        assert.equal((await db.getNotesLocal('guest-1'))[0]?.title, 'Written while offline');
+        assert.equal(a.database.prepare('SELECT COUNT(*) AS n FROM notes WHERE user_id = ?').get(provisional).n, 0);
+        // A save still holding the old id (an editor opened before the move)
+        // lands on the guest, not back under the provisional id.
+        await db.saveNoteLocal(provisional, { id: 'early', title: 'Edited after the move', content: 'milk, bread', synced: 0 });
+        assert.equal(a.database.prepare('SELECT COUNT(*) AS n FROM notes WHERE user_id = ?').get(provisional).n, 0);
+        assert.equal((await db.getNotesLocal('guest-1'))[0]?.title, 'Edited after the move');
     } finally { a.database.close(); }
 });
 

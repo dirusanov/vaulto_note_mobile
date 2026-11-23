@@ -181,6 +181,25 @@ const renewGuestAccessToken = async (): Promise<string | null> => {
     }
 };
 
+/**
+ * The access token, waiting briefly while the first guest session is still
+ * being created (first launch: the server asks the app to confirm itself with
+ * Google Play, which can take seconds). A recording finished in that window
+ * used to fail with "Sign in" although the session was a moment away.
+ */
+const GUEST_SESSION_WAIT_MS = 30000;
+const waitForAccessToken = async (): Promise<string | null> => {
+    const startedAt = Date.now();
+    for (;;) {
+        const token = await storage.getToken();
+        if (token) return token;
+        // Only while no session exists at all; a signed-out profile does not wait.
+        if (await storage.getUserProfile()) return null;
+        if (Date.now() - startedAt >= GUEST_SESSION_WAIT_MS) return null;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+};
+
 const refreshTranscriptionAccessToken = async (): Promise<string | null> => {
     // Shared with the API clients: refresh tokens are single-use.
     const result = await refreshSession();
@@ -282,7 +301,7 @@ async function fetchBackendTranscriptionWithAuth(
     idempotencyKey: string,
     language?: string,
 ): Promise<Response> {
-    const accessToken = await storage.getToken();
+    const accessToken = await waitForAccessToken();
     if (!accessToken) {
         await emitTranscriptionUnauthorizedOnce();
         throw new Error('Sign in required to use Vaulto AI.');
@@ -390,7 +409,7 @@ async function fetchBackendAgentWithAuth(
     recentMessages: string[] = [],
     existingTags: string[] = [],
 ): Promise<Response> {
-    const accessToken = await storage.getToken();
+    const accessToken = await waitForAccessToken();
     if (!accessToken) {
         await emitTranscriptionUnauthorizedOnce();
         throw new Error('Sign in required to use Vaulto AI.');

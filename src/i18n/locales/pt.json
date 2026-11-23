@@ -1426,7 +1426,26 @@
     "color": {
       "palette": "Paleta",
       "custom": "Personalizada",
-      "recent": "Recentes"
+      "recent": "Recentes",
+      "names": {
+        "black": "Preto",
+        "gray": "Cinza",
+        "white": "Branco",
+        "brown": "Marrom",
+        "red": "Vermelho",
+        "orange": "Laranja",
+        "yellow": "Amarelo",
+        "lime": "Lima",
+        "green": "Verde",
+        "teal": "Azul-petróleo",
+        "cyan": "Ciano",
+        "blue": "Azul",
+        "indigo": "Índigo",
+        "purple": "Roxo",
+        "pink": "Rosa"
+      },
+      "light": "{{color}} claro",
+      "dark": "{{color}} escuro"
     },
     "paper": {
       "title": "Papel",

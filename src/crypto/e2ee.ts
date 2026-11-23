@@ -173,19 +173,40 @@ const yieldToUi = () => new Promise<void>((resolve) => {
     setTimeout(resolve, 0);
 });
 
-const deriveKeyAsync = (
+/** PBKDF2-HMAC-SHA256 done natively (src/crypto/nativeKdf.ts registers it on Android). */
+export type NativePbkdf2 = (password: Uint8Array, salt: Uint8Array, iterations: number, dkLen: number) => Promise<Uint8Array>;
+let nativePbkdf2: NativePbkdf2 | null = null;
+export const setNativePbkdf2 = (implementation: NativePbkdf2 | null): void => {
+    nativePbkdf2 = implementation;
+};
+
+const deriveKeyAsync = async (
     material: string,
     salt: Uint8Array,
     iterations: number,
     onProgress?: KdfProgressCallback,
-): Promise<Uint8Array> =>
+): Promise<Uint8Array> => {
+    const password = utf8ToBytes(material);
+    if (nativePbkdf2) {
+        // Native: well under a second instead of tens of seconds in JS.
+        try {
+            const key = await nativePbkdf2(password, salt, iterations, 32);
+            if (key.length === 32) {
+                onProgress?.(1);
+                return key;
+            }
+        } catch {
+            // Fall back to the JS implementation below.
+        }
+    }
     // Specialised PBKDF2 (the same bytes as noble's pbkdf2, about 3x faster without
     // a JIT), run in slices so the UI keeps drawing while it works.
-    pbkdf2Sha256Async(utf8ToBytes(material), salt, iterations, 32, {
+    return pbkdf2Sha256Async(password, salt, iterations, 32, {
         onProgress,
         pause: yieldToUi,
         sliceMs: KDF_ASYNC_TICK_MS,
     });
+};
 
 
 export const createKeyBundle = async (

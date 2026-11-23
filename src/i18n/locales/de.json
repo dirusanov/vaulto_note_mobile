@@ -1419,7 +1419,26 @@
     "color": {
       "palette": "Palette",
       "custom": "Eigene",
-      "recent": "Zuletzt"
+      "recent": "Zuletzt",
+      "names": {
+        "black": "Schwarz",
+        "gray": "Grau",
+        "white": "Weiß",
+        "brown": "Braun",
+        "red": "Rot",
+        "orange": "Orange",
+        "yellow": "Gelb",
+        "lime": "Hellgrün",
+        "green": "Grün",
+        "teal": "Petrol",
+        "cyan": "Cyan",
+        "blue": "Blau",
+        "indigo": "Indigo",
+        "purple": "Lila",
+        "pink": "Rosa"
+      },
+      "light": "Hell-{{color}}",
+      "dark": "Dunkel-{{color}}"
     },
     "paper": {
       "title": "Papier",

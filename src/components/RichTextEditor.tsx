@@ -20,7 +20,10 @@ import {
     useEditorBridge,
     useEditorContent,
 } from '@10play/tentap-editor';
-import { colors } from '../theme/colors';
+import { colors, isDarkScheme } from '../theme/colors';
+import { darkDrawingCssRule, drawingSrcsIn } from '../drawing/drawingFormat';
+import { getTagHighlightJs } from './editorTagHighlight';
+import { EDITOR_SNAPSHOT_MESSAGE_TYPE, getEditorSnapshotJs } from './editorSnapshot';
 import { MarkdownFormatType, MarkdownToolbar } from './MarkdownToolbar';
 import {
     AudioEmbedControlPayload,
@@ -880,10 +883,21 @@ const RichTextEditorComponent = forwardRef<RichTextEditorHandle, RichTextEditorP
     onChecklistToggledWhileIdleRef.current = onChecklistToggledWhileIdle;
     const onHorizontalSwipeRef = useRef(onHorizontalSwipe);
     onHorizontalSwipeRef.current = onHorizontalSwipe;
+    // The page's own copy of its HTML, pushed after every change (editorSnapshot.ts).
+    const onEditorSnapshotRef = useRef<((html: string) => void) | null>(null);
+    /** Newest pushed copy; null until the next edit after a programmatic load. */
+    const snapshotHtmlRef = useRef<string | null>(null);
+    // Dark-mode drawing pictures (see darkDrawingCssRule), cached per drawing src.
+    const darkDrawingRulesRef = useRef(new Map<string, string | null>());
+    const lastDarkDrawingCssRef = useRef('');
     const taskItemRefocusBridge = useMemo(() => (
         new BridgeExtension({
             forceName: 'vaultoTaskItemRefocusBridge',
             onEditorMessage: (message: { type?: string; payload?: unknown }, editorBridge) => {
+                if (message.type === EDITOR_SNAPSHOT_MESSAGE_TYPE) {
+                    if (typeof message.payload === 'string') onEditorSnapshotRef.current?.(message.payload);
+                    return true;
+                }
                 if (message.type === HORIZONTAL_SWIPE_MESSAGE_TYPE) {
                     const direction = message.payload === 1 ? 1 : -1;
                     onHorizontalSwipeRef.current?.(direction);
@@ -932,10 +946,17 @@ const RichTextEditorComponent = forwardRef<RichTextEditorHandle, RichTextEditorP
     // once the bridge reports ready, seconds after open, and a checkbox tapped
     // before that still switched the note into edit mode. Its install flag
     // keeps the later injectJS call from adding the listeners twice.
-    const editorSourceHtml = useMemo(() => (
-        injectEditorCssIntoSource(tentapEditorHtml, initialEditorCssRef.current || '')
-            .replace('</head>', `<script>${getTaskItemRefocusJs()}</script><script>${getAudioEmbedRuntimeJs()}</script><script>${getDrawingRuntimeJs()}</script></head>`)
-    ), []);
+    const editorSourceHtml = useMemo(() => {
+        // Dark pictures for the drawings already in the note, in the page itself:
+        // the bridge reports ready only after the first edit (same tag as injectCSS).
+        const darkDrawingCss = isDarkScheme()
+            ? darkDrawingRulesFor(drawingSrcsIn(bridgeInitialContent), darkDrawingRulesRef.current)
+            : '';
+        lastDarkDrawingCssRef.current = darkDrawingCss;
+        return injectEditorCssIntoSource(tentapEditorHtml, initialEditorCssRef.current || '')
+            .replace('</head>', `${darkDrawingCss ? `<style data-tag="vaulto-dark-drawings">${darkDrawingCss}</style>` : ''}<script>${getTaskItemRefocusJs()}</script><script>${getAudioEmbedRuntimeJs()}</script><script>${getDrawingRuntimeJs()}</script><script>${getTagHighlightJs(colors.primary)}</script><script>${getEditorSnapshotJs()}</script></head>`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     // The placeholder must be part of the initial extension config: tentap's
     // runtime setPlaceholder only swaps the option without redrawing, so a
     // fresh note kept showing tentap's built-in English "Write something ...".
@@ -1008,9 +1029,35 @@ const RichTextEditorComponent = forwardRef<RichTextEditorHandle, RichTextEditorP
 
         return normalizeRichHighlightColors(stripTransientAudioEmbedState(trimmed));
     }, []);
+    // Only the latest copy is kept (what a background save reads); the normal
+    // pull below still drives onChange. A late copy of the text shown before
+    // a programmatic load is not an edit.
+    // Kept apart from latestHtmlRef: a slower pull can land after it and is older.
+    onEditorSnapshotRef.current = (html: string) => {
+        const nextHtml = normalizeEditorHtml(html);
+        if (pendingProgrammaticHtmlRef.current !== null && nextHtml === htmlBeforeProgrammaticRef.current) return;
+        snapshotHtmlRef.current = nextHtml;
+    };
     const currentEditorHtml = useMemo(() => (
         editorHtml ? normalizeEditorHtml(editorHtml) : bridgeInitialContent
     ), [bridgeInitialContent, editorHtml, normalizeEditorHtml]);
+    // Dark mode: drawings get their dark picture (highlighters keep their
+    // colour) from a stylesheet; rules are cached per drawing src, so typing
+    // does not rebuild SVGs (see darkDrawingCssRule).
+    useEffect(() => {
+        if (!editorState.isReady || !isDarkScheme() || typeof currentEditorHtml !== 'string') return;
+        const cache = darkDrawingRulesRef.current;
+        const srcs = drawingSrcsIn(currentEditorHtml);
+        const rules = darkDrawingRulesFor(srcs, cache);
+        if (cache.size > srcs.length + 20) {
+            const keep = new Set(srcs);
+            Array.from(cache.keys()).forEach((key) => { if (!keep.has(key)) cache.delete(key); });
+        }
+        if (rules === lastDarkDrawingCssRef.current) return;
+        lastDarkDrawingCssRef.current = rules;
+        editorApi.injectCSS?.(rules, 'vaulto-dark-drawings');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentEditorHtml, editorState.isReady]);
     const checklistSourceHtml = typeof currentEditorHtml === 'string'
         ? currentEditorHtml
         : bridgeInitialContent;
@@ -1043,6 +1090,7 @@ const RichTextEditorComponent = forwardRef<RichTextEditorHandle, RichTextEditorP
         }
         pendingProgrammaticHtmlRef.current = nextHtml;
         latestHtmlRef.current = nextHtml;
+        snapshotHtmlRef.current = null;
         lastHtmlRef.current = nextHtml;
         lastExternalContentRef.current = content;
         editor.setContent(nextHtml);
@@ -1476,7 +1524,7 @@ const RichTextEditorComponent = forwardRef<RichTextEditorHandle, RichTextEditorP
             editorApi.injectJS?.(buildDrawingCommandJs(command));
         },
         flushPendingChanges: () => flushPendingContent(),
-        latestReportedContent: () => latestHtmlRef.current,
+        latestReportedContent: () => snapshotHtmlRef.current ?? latestHtmlRef.current,
         getMarkdown: async () => tiptapDocumentToMarkdown(await editor.getJSON()),
         blur: () => {
             editor.blur();
@@ -1537,6 +1585,12 @@ const RichTextEditorComponent = forwardRef<RichTextEditorHandle, RichTextEditorP
 // were reported to a stale closure (and `showToolbar` never toggled) whenever the
 // parent re-created its handlers. The screen passes stable useCallback handlers,
 // so comparing them costs nothing.
+/** Dark-mode CSS for the drawings in `srcs`, reusing cached rules (darkDrawingCssRule). */
+const darkDrawingRulesFor = (srcs: string[], cache: Map<string, string | null>): string => srcs.map((src) => {
+    if (!cache.has(src)) cache.set(src, darkDrawingCssRule(src));
+    return cache.get(src);
+}).filter(Boolean).join('\n');
+
 export const RichTextEditor = memo(RichTextEditorComponent, (prev, next) => (
     prev.reparseTrigger === next.reparseTrigger &&
     prev.baseFontSize === next.baseFontSize &&

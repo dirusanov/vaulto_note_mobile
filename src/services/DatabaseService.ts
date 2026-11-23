@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { currentLocalOwner } from '../utils/localOwner';
 import * as SQLite from 'expo-sqlite';
 import { Note, NoteImprovement, VoiceRecording } from '../api/notes';
 import { decrypt, encrypt, encryptForDevice, getCryptoMode, isMasterCiphertext, isDeviceCiphertext } from '../crypto/encryption';
@@ -365,6 +366,7 @@ export const initDatabase = async (): Promise<void> => {
 };
 
 export const rescueAllNotes = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     try {
         return await withDbRetry('rescue notes', async (database) => {
@@ -557,6 +559,7 @@ export const saveNoteLocal = async (
         throwOnError?: boolean;
     } = {},
 ): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || !note || !note.id) return;
 
     if (Platform.OS === 'web') {
@@ -721,6 +724,7 @@ export const setNoteAudioSyncState = async (
 };
 
 export const deleteNoteLocal = async (userId: string, id: string): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || !id) return;
     if (Platform.OS === 'web') {
         let notes = getWebStore(userId);
@@ -747,6 +751,7 @@ export const deleteNoteLocal = async (userId: string, id: string): Promise<void>
 };
 
 export const hardDeleteNoteLocal = async (userId: string, id: string): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || !id) return;
     if (Platform.OS === 'web') return;
     try {
@@ -759,6 +764,7 @@ export const hardDeleteNoteLocal = async (userId: string, id: string): Promise<v
 };
 
 export const hardDeleteImprovementLocal = async (userId: string, id: string): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || !id) return;
     if (Platform.OS === 'web') return;
     try {
@@ -771,6 +777,7 @@ export const hardDeleteImprovementLocal = async (userId: string, id: string): Pr
 };
 
 export const saveImprovementLocal = async (userId: string, improvement: NoteImprovement): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || !improvement || !improvement.id) return;
     if (Platform.OS === 'web') {
         const notes = getWebStore(userId);
@@ -825,6 +832,7 @@ export const saveImprovementLocal = async (userId: string, improvement: NoteImpr
 };
 
 export const getNotesLocal = async (userId: string): Promise<Note[]> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return [];
     if (Platform.OS === 'web') {
         const allNotes = getWebStore(userId);
@@ -874,6 +882,7 @@ export const getNotesLocal = async (userId: string): Promise<Note[]> => {
 };
 
 export const getAllImprovementsLocal = async (userId: string): Promise<NoteImprovement[]> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return [];
     if (Platform.OS === 'web') {
         const allNotes = getWebStore(userId);
@@ -993,6 +1002,7 @@ const processNotes = async (
 };
 
 export const getNoteById = async (userId: string, id: string): Promise<Note | null> => {
+    userId = currentLocalOwner(userId);
     if (Platform.OS === 'web') {
         const allNotes = await getNotesLocal(userId);
         return allNotes.find(n => n.id === id) || null;
@@ -1018,6 +1028,7 @@ export const getNoteById = async (userId: string, id: string): Promise<Note | nu
  * sync does not make unsent changes or local-only notes safe to erase.
  */
 export const getSignOutDataAtRiskCount = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     if (Platform.OS === 'web') {
         return getWebStore(userId).filter((note) => !note.deleted && !note.pending_delete && (
@@ -1093,6 +1104,7 @@ export const wipeLocalDatabase = async (userId?: string): Promise<void> => {
  * uploaded by normal sync, even if the user later enables the sync toggle.
  */
 export const archiveSyncedNotesAfterReset = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     if (Platform.OS === 'web') {
         const notes = getWebStore(userId);
@@ -1145,6 +1157,7 @@ export const archiveSyncedNotesAfterReset = async (userId: string): Promise<numb
 
 /** Promote only the reset archive back into sync after explicit consent. */
 export const promoteResetArchiveToSync = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     if (Platform.OS === 'web') {
         let promoted = 0;
@@ -1186,6 +1199,7 @@ export const promoteResetArchiveToSync = async (userId: string): Promise<number>
 
 /** Keep recovered rows local permanently and dismiss the recovery marker. */
 export const finalizeResetArchiveAsLocal = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     if (Platform.OS === 'web') {
         let finalized = 0;
@@ -1209,6 +1223,7 @@ export const finalizeResetArchiveAsLocal = async (userId: string): Promise<numbe
 
 /** Delete only sync-scoped rows for one account; preserve local-only notes. */
 export const purgeSyncedNotesForUser = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     if (Platform.OS === 'web') {
         const notes = getWebStore(userId);
@@ -1260,6 +1275,7 @@ export const purgeSyncedNotesForUser = async (userId: string): Promise<number> =
  * Device-key local-only rows are preserved.
  */
 export const purgeUnreadableLocalOnlyNotesForUser = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return 0;
     if (Platform.OS === 'web') {
         const notes = getWebStore(userId);
@@ -1317,6 +1333,7 @@ export const purgeUnreadableLocalOnlyNotesForUser = async (userId: string): Prom
 };
 
 export const markAllDirty = async (userId: string): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId) return;
     if (Platform.OS === 'web') {
         const updated = getWebStore(userId).map(n => ({ ...n, dirty: normalizeStorageScope(n.storage_scope) === 'sync', synced: 0 }));
@@ -1335,6 +1352,7 @@ export const markAllDirty = async (userId: string): Promise<void> => {
 };
 
 export const getVoiceRecordingsLocal = async (userId: string, noteId: string): Promise<VoiceRecording[]> => {
+    userId = currentLocalOwner(userId);
     if (Platform.OS === 'web') return [];
     try {
         const rows = await withDbRetry('get voice', (database) => (
@@ -1345,6 +1363,7 @@ export const getVoiceRecordingsLocal = async (userId: string, noteId: string): P
 };
 
 export const saveVoiceRecordingLocal = async (userId: string, recording: VoiceRecording): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (Platform.OS === 'web') return;
     try {
         const transcript = recording.transcription ? await encryptForDevice(recording.transcription) : null;
@@ -1385,6 +1404,7 @@ export const deleteVoiceRecordingLocal = async (
  * same rule, so nothing is marked dirty and no timestamps move. Idempotent.
  */
 export const sanitizeLocalImprovementLabels = async (userId: string): Promise<number> => {
+    userId = currentLocalOwner(userId);
     if (!userId || Platform.OS === 'web') return 0;
     try {
         return await withDbRetry('sanitize improvement labels', async (database) => {
@@ -1408,6 +1428,7 @@ export const sanitizeLocalImprovementLabels = async (userId: string): Promise<nu
 };
 
 export const setActiveVariant = async (userId: string, parentNoteId: string, activeChildId: string | null): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (Platform.OS === 'web') {
         const notes = getWebStore(userId);
         const parent = notes.find(n => n.id === parentNoteId);
@@ -1489,6 +1510,10 @@ export interface TrashEntry {
     recordings: TrashedRecording[];
     /** AI versions (meeting notes, rewrites), restored with the note. */
     improvements?: Array<{ title?: string; content: string; label?: string; option_id?: string; is_active?: boolean }>;
+    /** The note's own dates, so a restored note goes back to its place in the list (absent in older entries). */
+    created_at?: string;
+    updated_at?: string;
+    content_updated_at?: string;
     deleted_at: string;
 }
 
@@ -1498,6 +1523,7 @@ const trashAudioPaths = (entry: TrashEntry): string[] => getUniqueAudioPaths([
 ]);
 
 export const saveTrashEntry = async (userId: string, entry: TrashEntry): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || Platform.OS === 'web') return;
     const payload = await encrypt(JSON.stringify(entry));
     await withDbRetry('save trash entry', (database) => database.runAsync(
@@ -1508,6 +1534,7 @@ export const saveTrashEntry = async (userId: string, entry: TrashEntry): Promise
 
 /** Newest first. Entries that no longer decrypt (e.g. after an encryption reset) are skipped. */
 export const getTrashEntries = async (userId: string): Promise<TrashEntry[]> => {
+    userId = currentLocalOwner(userId);
     if (!userId || Platform.OS === 'web') return [];
     const rows = await withDbRetry('read trash', (database) => database.getAllAsync<{ payload: string }>(
         'SELECT payload FROM trash WHERE user_id = ? ORDER BY deleted_at DESC',
@@ -1526,6 +1553,7 @@ export const getTrashEntries = async (userId: string): Promise<TrashEntry[]> => 
 
 /** Removes the entry; its audio files stay (a restored note now owns them). */
 export const removeTrashEntry = async (userId: string, id: string): Promise<void> => {
+    userId = currentLocalOwner(userId);
     if (!userId || Platform.OS === 'web') return;
     await withDbRetry('remove trash entry', (database) => database.runAsync(
         'DELETE FROM trash WHERE id = ? AND user_id = ?', [id, userId],

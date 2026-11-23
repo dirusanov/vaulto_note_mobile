@@ -118,6 +118,11 @@ client.interceptors.response.use(
             if (status === 401) {
                 return Promise.reject(error);
             }
+            // 428 on /auth/anonymous is the Play Integrity handshake, answered
+            // by the caller (api/auth.ts), not a failure.
+            if (status === 428) {
+                return Promise.reject(error);
+            }
             console.error('[client] Axios Error:', {
                 message: error.message,
                 code: error.code,

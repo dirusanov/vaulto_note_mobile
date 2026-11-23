@@ -95,4 +95,27 @@ class InkGeometryTest {
     // Same checksum as tests/grain.test.cjs: the canvas and this layer draw identical graphite.
     assertEquals(599074111L, grainChecksum(grainAlpha()))
   }
+
+  @Test
+  fun highlighterBlendsLikeTheCanvas() {
+    assertNull(highlighterBlend(BLEND_NONE, 0xFDD835, 0.38f))
+    // Yellow at 0.38, multiplied: paper (white) takes the pale tint, black stays black (add 0).
+    val multiply = highlighterBlend(BLEND_MULTIPLY, 0xFDD835, 0.38f)!!
+    assertRgb(intArrayOf(254, 240, 178), multiply[0])
+    assertEquals(0, multiply[1])
+    // Screen at 0.5: white stays white (mul + add = 255 per channel), black takes half the colour.
+    val screen = highlighterBlend(BLEND_SCREEN, 0xFDD835, 0.5f)!!
+    for (shift in intArrayOf(16, 8, 0)) {
+      val sum = ((screen[0] shr shift) and 0xFF) + ((screen[1] shr shift) and 0xFF)
+      assertTrue("channel $shift sums to $sum", sum in 254..256)
+    }
+    assertRgb(intArrayOf(127, 108, 27), screen[1])
+  }
+
+  private fun assertRgb(expected: IntArray, actual: Int) {
+    intArrayOf(16, 8, 0).forEachIndexed { i, shift ->
+      val value = (actual shr shift) and 0xFF
+      assertTrue("channel $i is $value, expected ${expected[i]}", abs(value - expected[i]) <= 1)
+    }
+  }
 }

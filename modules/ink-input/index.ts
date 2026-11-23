@@ -36,6 +36,11 @@ export type InkLiveConfig = {
     snapShapes: boolean;
     /** Dark mode on the theme paper: ink shows smart-inverted, as on the canvas. */
     invert: boolean;
+    /**
+     * How the canvas blends the stroke into the ink under it (a highlighter):
+     * the layer then paints the blended result over a copy of the canvas.
+     */
+    blend: 'multiply' | 'screen' | null;
     hoverColor: string;
     /** [docWidth, pitch, pageHeight, pageCount] for pages, which clip the ink; null for a canvas. */
     pages: number[] | null;

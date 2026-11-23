@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LightingColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -18,11 +19,17 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import androidx.annotation.RequiresApi
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import androidx.input.motionprediction.MotionEventPredictor
@@ -99,6 +106,8 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     val grain: Boolean = false,
     val snapShapes: Boolean = false,
     val invert: Boolean = false,
+    /** How the canvas blends the stroke into what is under it: BLEND_NONE, BLEND_MULTIPLY or BLEND_SCREEN. */
+    val blend: Int = BLEND_NONE,
     val hoverColor: Int = Color.BLACK,
     /** Pages clip the ink at their edges: [docWidth, pitch, pageHeight, count], or null for a canvas. */
     val pages: DoubleArray? = null,
@@ -124,6 +133,11 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
       grain = flag("grain"),
       snapShapes = flag("snapShapes"),
       invert = flag("invert"),
+      blend = when (map["blend"] as? String) {
+        "multiply" -> BLEND_MULTIPLY
+        "screen" -> BLEND_SCREEN
+        else -> BLEND_NONE
+      },
       hoverColor = parseColor(map["hoverColor"] as? String ?: color),
       pages = if (pages != null && pages.size == 4) pages else null,
     )
@@ -157,7 +171,10 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   // ------------------------------------------------------------- rendering
 
-  /** How a stroke is painted: colour, opacity, grain, dark-mode filter, page clip. */
+  /**
+   * How a stroke is painted: colour, opacity, grain, dark-mode filter, page clip;
+   * for a highlighter, the canvas under it ([backdrop]) and how it blends into it.
+   */
   private class Style(
     val color: Int,
     val opacity: Float,
@@ -165,7 +182,23 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     val invert: Boolean,
     val clip: Path?,
     val matrix: Matrix,
+    val backdrop: Backdrop? = null,
+    val blendFilter: LightingColorFilter? = null,
   )
+
+  /**
+   * What the canvas under this layer shows, copied when a highlighter stroke
+   * begins. The canvas multiplies a highlighter into the ink beneath it (screen
+   * in dark mode), but this layer is a surface of its own over the canvas and
+   * can only paint over it: black text under a live yellow stroke turned dull
+   * olive, and black again when the pen lifted. With the copy, the layer paints
+   * the blended result itself, the same pixels the canvas draws after the lift.
+   * [left], [top]: where the canvas's surface is, in this view's pixels.
+   */
+  private class Backdrop(val source: View, val left: Float, val top: Float) {
+    /** Null until the copy arrives (a frame or so); the stroke is drawn plainly meanwhile. Replaced, never changed in place. */
+    @Volatile var bitmap: Bitmap? = null
+  }
 
   /** The stroke under the pen as last built: shared with the render thread, never changed. */
   private class LiveInk(
@@ -207,6 +240,12 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   /** Draws ink in the layer it needs: one opacity over the whole stroke, as the canvas fills one path. */
   private fun drawInk(canvas: Canvas, style: Style, pieces: List<Path>, tail: Path?, line: Path?, lineWidth: Float, round: Boolean) {
+    val backdrop = style.backdrop
+    val copy = backdrop?.bitmap
+    if (backdrop != null && copy != null && style.blendFilter != null) {
+      drawBlended(canvas, style, backdrop, copy, pieces, tail, line, lineWidth, round)
+      return
+    }
     canvas.save()
     layerPaint.alpha = (style.opacity * 255).toInt().coerceIn(0, 255)
     layerPaint.colorFilter = if (style.invert) INVERT_FILTER else null
@@ -244,6 +283,113 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     canvas.restore()
   }
 
+  private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK }
+  private val maskLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.BLACK }
+  private val backdropPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
+
+  /**
+   * A highlighter as the canvas will draw it: the stroke's shape, opaque, filled
+   * with the copy of the canvas under it, blended per channel with the
+   * highlighter's colour (see highlighterBlend).
+   */
+  private fun drawBlended(canvas: Canvas, style: Style, backdrop: Backdrop, copy: Bitmap, pieces: List<Path>, tail: Path?, line: Path?, lineWidth: Float, round: Boolean) {
+    // Opened before the pan and zoom, as in drawInk (see there).
+    canvas.saveLayer(null, null)
+    canvas.save()
+    canvas.concat(style.matrix)
+    style.clip?.let { canvas.clipPath(it) }
+    // Solid: overlapping pieces make one shape, as the canvas fills one path.
+    for (piece in pieces) {
+      canvas.drawPath(piece, maskPaint)
+    }
+    tail?.let { canvas.drawPath(it, maskPaint) }
+    if (line != null) {
+      maskLinePaint.strokeWidth = lineWidth
+      maskLinePaint.strokeCap = if (round) Paint.Cap.ROUND else Paint.Cap.BUTT
+      maskLinePaint.strokeJoin = Paint.Join.ROUND
+      canvas.drawPath(line, maskLinePaint)
+    }
+    canvas.restore()
+    backdropPaint.colorFilter = style.blendFilter
+    canvas.drawBitmap(copy, backdrop.left, backdrop.top, backdropPaint)
+    canvas.restore()
+  }
+
+  private val mainHandler = Handler(Looper.getMainLooper())
+
+  /** The canvas's own surface: the SurfaceView or TextureView beside this view, under it. */
+  private fun canvasSurface(): View? {
+    val parent = parent as? ViewGroup ?: return null
+    fun find(group: ViewGroup): View? {
+      for (i in 0 until group.childCount) {
+        val child = group.getChildAt(i)
+        if (child === this) {
+          continue
+        }
+        if ((child is SurfaceView || child is TextureView) && child.width > 0 && child.height > 0) {
+          return child
+        }
+        if (child is ViewGroup) {
+          find(child)?.let { return it }
+        }
+      }
+      return null
+    }
+    return find(parent)
+  }
+
+  private val sourceLoc = IntArray(2)
+  private val viewLoc = IntArray(2)
+
+  /**
+   * Starts copying what the canvas shows now; [onCopied] runs on the main thread
+   * once the copy is in, [onFailed] if it never comes. Null when no copy can be
+   * started (neither runs then).
+   */
+  private fun copyBackdrop(source: View, onFailed: () -> Unit = {}, onCopied: (Backdrop) -> Unit): Backdrop? {
+    source.getLocationInWindow(sourceLoc)
+    getLocationInWindow(viewLoc)
+    val backdrop = Backdrop(source, (sourceLoc[0] - viewLoc[0]).toFloat(), (sourceLoc[1] - viewLoc[1]).toFloat())
+    return try {
+      when (source) {
+        is SurfaceView -> {
+          if (!source.holder.surface.isValid) {
+            return null
+          }
+          val bitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+          PixelCopy.request(source, bitmap, { result ->
+            if (result == PixelCopy.SUCCESS) {
+              backdrop.bitmap = bitmap
+              onCopied(backdrop)
+            } else {
+              onFailed()
+            }
+          }, mainHandler)
+        }
+        is TextureView -> {
+          val bitmap = source.bitmap ?: return null
+          backdrop.bitmap = bitmap
+          mainHandler.post { onCopied(backdrop) }
+        }
+        else -> return null
+      }
+      backdrop
+    } catch (_: RuntimeException) {
+      // No copy (the surface went away): the stroke is drawn plainly.
+      null
+    } catch (_: OutOfMemoryError) {
+      null
+    }
+  }
+
+  /** Repaints wherever strokes drawn over [backdrop] are, now that its copy is in. */
+  private fun showBackdrop(backdrop: Backdrop) {
+    val dirty = RectF()
+    live?.takeIf { it.style.backdrop === backdrop }?.let { dirty.union(it.allBounds) }
+    held.filter { it.style.backdrop === backdrop }.forEach { dirty.union(it.bounds) }
+    show(dirty)
+  }
+
   @RequiresApi(Build.VERSION_CODES.Q)
   private fun makeRenderer() = CanvasFrontBufferedRenderer(surface, object : CanvasFrontBufferedRenderer.Callback<Unit> {
     /** Puts a layer over the buffer as it is, transparent pixels included. */
@@ -263,14 +409,22 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
       canvas.clipRect(area)
       // Not cleared first: this buffer is on screen (see the class comment).
       canvas.saveLayer(areaF, replacePaint)
-      for (stroke in frame.held) {
-        if (RectF.intersects(stroke.bounds, areaF)) {
-          drawInk(canvas, stroke.style, stroke.path?.let { listOf(it) } ?: emptyList(), null, stroke.line, stroke.lineWidth, true)
+      val underPen = frame.live
+      // A highlighter painted over a copy of the canvas covers what is not in
+      // the copy yet: such highlighters go first, and the lifted strokes the
+      // canvas has not drawn (and the plain stroke under the pen) over them.
+      // Decided once: a copy arriving meanwhile must not draw a stroke twice or not at all.
+      val heldBlended = frame.held.map { isBlended(it.style) }
+      val liveBlended = underPen != null && isBlended(underPen.style)
+      for (blendedPass in booleanArrayOf(true, false)) {
+        frame.held.forEachIndexed { i, stroke ->
+          if (heldBlended[i] == blendedPass && RectF.intersects(stroke.bounds, areaF)) {
+            drawInk(canvas, stroke.style, stroke.path?.let { listOf(it) } ?: emptyList(), null, stroke.line, stroke.lineWidth, true)
+          }
         }
-      }
-      frame.live?.let { ink ->
-        val pieces = ink.pieces.filterIndexed { i, _ -> RectF.intersects(ink.pieceBounds[i], areaF) }
-        drawInk(canvas, ink.style, pieces, ink.tail, ink.line, ink.lineWidth, true)
+        if (underPen != null && liveBlended == blendedPass) {
+          drawLive(canvas, underPen, areaF)
+        }
       }
       frame.hover?.let { (x, y, r) ->
         hoverPaint.color = frame.hoverColor
@@ -286,6 +440,14 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
       canvas.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
     }
   })
+
+  /** Painted over a copy of the canvas (see [drawBlended]). */
+  private fun isBlended(style: Style): Boolean = style.blendFilter != null && style.backdrop?.bitmap != null
+
+  private fun drawLive(canvas: Canvas, ink: LiveInk, area: RectF) {
+    val pieces = ink.pieces.filterIndexed { i, _ -> RectF.intersects(ink.pieceBounds[i], area) }
+    drawInk(canvas, ink.style, pieces, ink.tail, ink.line, ink.lineWidth, true)
+  }
 
   @Suppress("UNCHECKED_CAST")
   private val frontRenderer: CanvasFrontBufferedRenderer<Unit>?
@@ -392,10 +554,12 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     // The dot goes where it was; the stroke's own frames only repaint around the nib.
     hoverEnd()
     toLocal(from, 0f, 0f)
+    val blendFilter = highlighterBlend(cfg.blend, cfg.colorInt, cfg.opacity)?.let { (mul, add) -> LightingColorFilter(mul, add) }
+    val backdrop = if (blendFilter != null) canvasSurface()?.let { source -> copyBackdrop(source, onCopied = ::showBackdrop) } else null
     val stroke = Live(
       nextId++,
       cfg,
-      Style(cfg.colorInt, cfg.opacity, cfg.grain, cfg.invert, clip, docMatrix(t)),
+      Style(cfg.colorInt, cfg.opacity, cfg.grain, cfg.invert, clip, docMatrix(t), backdrop, blendFilter),
       t,
       isPen,
     )
@@ -719,11 +883,35 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     ids.forEach { unacked.remove(it) }
     afterFrames(RELEASE_FRAMES) {
       val gone = held.filter { it.id in ids }
-      if (gone.isNotEmpty()) {
+      if (gone.isEmpty()) {
+        return@afterFrames
+      }
+      val letGo = {
         held.removeAll(gone.toSet())
         val dirty = RectF()
         gone.forEach { dirty.union(it.bounds) }
         show(dirty)
+      }
+      // A highlighter under the pen covers the canvas with the copy taken when
+      // it began, which lacks these strokes: copy the canvas again, now that it
+      // shows them, and let go of them once the new copy is in.
+      val stroke = live
+      val old = stroke?.style?.backdrop
+      val copying = if (stroke != null && old != null) {
+        copyBackdrop(old.source, onFailed = letGo) { fresh ->
+          if (live === stroke) {
+            old.bitmap = fresh.bitmap
+          }
+          letGo()
+          if (live === stroke) {
+            show(RectF(stroke.allBounds))
+          }
+        }
+      } else {
+        null
+      }
+      if (copying == null) {
+        letGo()
       }
     }
   }

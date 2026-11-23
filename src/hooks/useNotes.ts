@@ -33,6 +33,9 @@ import { plainVariantTitle } from '../i18n/variantLabels';
 import { sanitizeStepLabel } from '../i18n/variantLabels';
 import { nextContentUpdatedAt } from '../utils/contentDate';
 
+/** Dates carried over when a note is recreated (restore from trash). */
+type NoteTimestamps = { created_at?: string; updated_at?: string; content_updated_at?: string };
+
 export interface NoteAudio {
     filePath: string;
     duration: number;
@@ -187,6 +190,7 @@ export const useNotes = () => {
             storage_scope?: StorageScope;
             privacy?: NotePrivacy;
             is_protected?: boolean;
+            timestamps?: NoteTimestamps;
         }) => {
             if (!userId) throw new Error('Cannot save note without user ID');
 
@@ -200,6 +204,7 @@ export const useNotes = () => {
                 storage_scope,
                 privacy,
                 is_protected = false,
+                timestamps,
             } = params;
             const normalizedPrivacy = normalizePrivacy(privacy);
             const normalizedScope = normalizeStorageScope(storage_scope);
@@ -212,9 +217,9 @@ export const useNotes = () => {
                 id,
                 encrypted_title: encryptedTitle,
                 encrypted_content: encryptedContent,
-                created_at: now,
-                updated_at: now,
-                content_updated_at: now,
+                created_at: timestamps?.created_at || now,
+                updated_at: timestamps?.updated_at || now,
+                content_updated_at: timestamps?.content_updated_at || timestamps?.updated_at || now,
                 audio_file_path: audio?.filePath,
                 audio_duration: audio?.duration,
                 encrypted_transcription: encryptedTranscription,
@@ -519,8 +524,10 @@ export const useNotes = () => {
         storage_scope?: StorageScope;
         privacy?: NotePrivacy;
         is_protected?: boolean;
+        /** Restore from trash: keep the note's original dates. */
+        timestamps?: NoteTimestamps;
     }) => {
-        const { title, content, audio, storage_scope, privacy, is_protected } = data;
+        const { title, content, audio, storage_scope, privacy, is_protected, timestamps } = data;
         const titleToUse = buildTitle(title);
         const contentToUse = content || '';
         const isEmpty = !titleToUse.trim() && !hasMeaningfulRichContent(contentToUse) && !audio;
@@ -543,6 +550,7 @@ export const useNotes = () => {
                 storage_scope: storage_scope ?? 'sync',
                 privacy: privacy ?? 'normal',
                 is_protected: !!is_protected,
+                timestamps,
             });
             await refreshFromLocal();
 
@@ -718,6 +726,9 @@ export const useNotes = () => {
                     option_id: imp.option_id ?? undefined,
                     is_active: !!imp.is_active,
                 })),
+            created_at: existing.created_at ?? undefined,
+            updated_at: existing.updated_at ?? undefined,
+            content_updated_at: existing.content_updated_at ?? undefined,
             deleted_at: new Date().toISOString(),
         };
         try {
@@ -1299,6 +1310,11 @@ export const useNotes = () => {
                 storage_scope: entry.storage_scope as StorageScope | undefined,
                 privacy: entry.privacy as NotePrivacy | undefined,
                 is_protected: entry.is_protected,
+                timestamps: {
+                    created_at: entry.created_at,
+                    updated_at: entry.updated_at,
+                    content_updated_at: entry.content_updated_at,
+                },
             });
             // Every recording gets its row back, so it shows in the recordings list.
             for (const recording of entry.recordings) {

@@ -1410,7 +1410,26 @@
     "color": {
       "palette": "パレット",
       "custom": "カスタム",
-      "recent": "最近"
+      "recent": "最近",
+      "names": {
+        "black": "黒",
+        "gray": "グレー",
+        "white": "白",
+        "brown": "茶色",
+        "red": "赤",
+        "orange": "オレンジ",
+        "yellow": "黄色",
+        "lime": "黄緑",
+        "green": "緑",
+        "teal": "ティール",
+        "cyan": "シアン",
+        "blue": "青",
+        "indigo": "藍色",
+        "purple": "紫",
+        "pink": "ピンク"
+      },
+      "light": "明るい{{color}}",
+      "dark": "濃い{{color}}"
     },
     "paper": {
       "title": "用紙",

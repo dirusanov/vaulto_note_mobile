@@ -1,4 +1,4 @@
-import { INK_TEXT_LINE_HEIGHT, INK_TOOLS, INK_TOOL_ORDER, InkBounds, InkStroke, InkText, InkTool, outlineToSvgPath, shapeIsClosed, shapeWidth, strokeBounds, strokeOutlineFor } from './ink';
+import { DARK_MARKER_OPACITY, INK_TEXT_LINE_HEIGHT, INK_TOOLS, INK_TOOL_ORDER, InkBounds, InkStroke, InkText, InkTool, invertedInkColor, outlineToSvgPath, shapeIsClosed, shapeWidth, strokeBounds, strokeOutlineFor } from './ink';
 import {
     DEFAULT_PAPER,
     LEGACY_PAPER,
@@ -308,6 +308,19 @@ export const buildDrawingSvg = (doc: DrawingDocument): string => {
     return `<svg xmlns='http://www.w3.org/2000/svg'${paper.color ? " class='vp'" : ''} width='${width}' height='${height}' viewBox='${left * S} ${top * S} ${width * S} ${height * S}'>${defs}${sheet}${paths}${textNodes}</svg>`;
 };
 
+/**
+ * A drawing's SVG as dark mode shows it on the theme paper: every colour
+ * smart-inverted, except highlighter strokes, which keep their own colour and
+ * lighten what is under them (see DARK_MARKER_OPACITY). Highlighters are the
+ * only paths with mix-blend-mode:multiply.
+ */
+export const darkDrawingSvg = (svg: string): string =>
+    svg.replace(/<[^>]+>/g, (tag) => (tag.includes('mix-blend-mode:multiply')
+        ? tag
+            .replace(/ (fill|stroke)-opacity='[\d.]+'/, ` $1-opacity='${DARK_MARKER_OPACITY}'`)
+            .replace('mix-blend-mode:multiply', 'mix-blend-mode:screen')
+        : tag.replace(/(fill|stroke)='(#[0-9A-Fa-f]{6})'/g, (_m, attr, hex) => `${attr}='${invertedInkColor(hex)}'`)));
+
 export const buildDrawingSrc = (doc: DrawingDocument): string => {
     const payload = {
         v: 1,
@@ -378,4 +391,36 @@ export const upsertDrawingInHtml = (html: string, id: string, src: string | null
         return next;
     }
     return `${html}<img src="${src}"><p></p>`;
+};
+
+/** Every drawing `src` in note HTML (data URIs carrying DRAWING_MARKER). */
+export const drawingSrcsIn = (html: string): string[] => {
+    const srcs: string[] = [];
+    let from = 0;
+    for (;;) {
+        const markerAt = (html || '').indexOf(DRAWING_MARKER, from);
+        if (markerAt === -1) break;
+        const start = html.lastIndexOf('data:image/svg+xml', markerAt);
+        const quote = start > 0 ? html[start - 1] : '"';
+        const end = html.indexOf(quote === "'" ? "'" : '"', markerAt);
+        if (start !== -1) srcs.push(html.slice(start, end === -1 ? undefined : end));
+        from = markerAt + DRAWING_MARKER.length;
+    }
+    return srcs;
+};
+
+/**
+ * Dark-mode CSS for one drawing in the note editor. The editor shows a drawing
+ * as an <img> that CSS inverts as a whole, which turns a yellow highlighter
+ * brown; this rule swaps in the dark picture (darkDrawingSvg) by `content`,
+ * from a stylesheet, so the note's HTML and the editor's DOM stay untouched.
+ * Null for a sheet with its own colour (never inverted) or an unreadable src.
+ */
+export const darkDrawingCssRule = (src: string): string | null => {
+    const doc = parseDrawingSrc(src);
+    if (!doc || !/^[A-Za-z0-9_-]+$/.test(doc.id) || (doc.paper && doc.paper.color)) return null;
+    // Also safe inside a JS template literal (tentap's injectCSS) and a CSS string.
+    const data = escapeForSrc(darkDrawingSvg(buildDrawingSvg(doc)))
+        .replace(/\\/g, '%5C').replace(/`/g, '%60').replace(/\$/g, '%24').replace(/[\r\n]/g, ' ');
+    return `img[src*="${DRAWING_MARKER}"][src*="${doc.id}"]:not([src*="class='vp'"]) { filter: none; content: url("data:image/svg+xml;charset=utf-8,${data}"); }`;
 };

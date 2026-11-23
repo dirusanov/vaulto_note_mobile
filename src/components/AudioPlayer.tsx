@@ -143,7 +143,6 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioUri, duration, on
 
     const progressRatio = audioDuration > 0 ? Math.max(0, Math.min(1, position / audioDuration)) : 0;
     const progress = progressRatio * 100;
-    const remaining = Math.max(0, audioDuration - position);
     const playedWaveCount = Math.max(
         0,
         Math.min(AUDIO_PREVIEW_WAVE_HEIGHTS.length, Math.round(AUDIO_PREVIEW_WAVE_HEIGHTS.length * progressRatio))
@@ -329,7 +328,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioUri, duration, on
 
                             <View style={styles.timeRow}>
                                 <Text style={[styles.timeText, { fontSize: timeFontSize }]}>{formatTime(position)}</Text>
-                                <Text style={[styles.timeText, { fontSize: timeFontSize }]}>−{formatTime(remaining)}</Text>
+                                <Text style={[styles.timeText, { fontSize: timeFontSize }]}>{formatTime(audioDuration)}</Text>
                             </View>
                         </View>
 

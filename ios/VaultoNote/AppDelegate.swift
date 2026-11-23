@@ -72,6 +72,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     let window = UIWindow(windowScene: windowScene)
+    // The theme chosen in the app (written by ThemeContext via RN Settings),
+    // so the splash view and window background match it from the first frame
+    // instead of following the system until JS loads. "System" or nothing
+    // stored leaves the window unspecified. The OS launch snapshot before this
+    // point cannot be themed by the app.
+    switch UserDefaults.standard.string(forKey: "vaulto_theme_preference") {
+    case "dark": window.overrideUserInterfaceStyle = .dark
+    case "light": window.overrideUserInterfaceStyle = .light
+    default: break
+    }
     self.window = window
     appDelegate.window = window
     factory.startReactNative(withModuleName: "main", in: window, launchOptions: options)

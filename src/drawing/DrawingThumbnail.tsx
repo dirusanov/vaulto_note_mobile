@@ -3,7 +3,7 @@ import { LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { createStyles } from '../theme/createStyles';
 import { SvgXml } from 'react-native-svg';
 import { colors, isDarkScheme } from '../theme/colors';
-import { invertedInkColor } from './ink';
+import { darkDrawingSvg } from './drawingFormat';
 
 /** Height of a thumbnail in a note card: tall drawings show their top part. */
 const MAX_HEIGHT = 140;
@@ -33,18 +33,16 @@ const paperColorOf = (svg: string): string | null => {
 /**
  * A drawing as a small picture in the notes list, so a handwritten note shows
  * what is on it. On the theme paper in dark mode its colours are inverted, as
- * the note and the canvas show it; a sheet with its own colour keeps it. The
- * pencil grain filter is left out (the SVG renderer here does not support it;
- * the ink shows plain).
+ * the canvas shows it (highlighters keep theirs); a sheet with its own colour
+ * keeps it. The pencil grain filter is left out (the SVG renderer here does not
+ * support it; the ink shows plain).
  */
 export const DrawingThumbnail = React.memo(({ svg }: { svg: string }) => {
     const invert = isDarkScheme() && !svg.includes("class='vp'");
     const paperColor = useMemo(() => paperColorOf(svg), [svg]);
     const xml = useMemo(() => {
         const plain = svg.replace(/<filter\b.*?<\/filter>/g, '').replace(/ filter='url\(#g\)'/g, '');
-        return invert
-            ? plain.replace(/(fill|stroke)='(#[0-9A-Fa-f]{6})'/g, (_m, attr, hex) => `${attr}='${invertedInkColor(hex)}'`)
-            : plain;
+        return invert ? darkDrawingSvg(plain) : plain;
     }, [svg, invert]);
     const aspect = useMemo(() => aspectOf(svg), [svg]);
     const [width, setWidth] = useState(0);

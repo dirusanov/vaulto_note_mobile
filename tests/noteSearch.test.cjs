@@ -104,3 +104,22 @@ test('citation-only lines are dropped, links and checkboxes are kept', () => {
     assert.equal(renderAnswerCitations('See [1](https://example.com) and - [ ] task', 1).text, 'See [1](https://example.com) and - [ ] task');
     assert.equal(renderAnswerCitations('Notes:\n- milk', 1).text, 'Notes:\n- milk');
 });
+
+test('searchSnippet shows the line a word was found on when the card does not', () => {
+    const { searchSnippet, listSearchTerms } = require('../.test-build/search/noteSearch.js');
+    const text = 'Groceries for the week\nMilk, bread\nCall the plumber about the leaking kitchen tap before Friday evening, he said mornings are busy';
+    const snippet = searchSnippet(text, listSearchTerms('plumber'), 'Groceries for the week\nMilk, bread');
+    assert.ok(snippet && snippet.includes('plumber'), snippet);
+    assert.ok(!snippet.includes('\n'));
+    // Already visible: nothing extra.
+    assert.equal(searchSnippet(text, listSearchTerms('milk'), 'Groceries for the week\nMilk, bread'), null);
+    // No match at all.
+    assert.equal(searchSnippet(text, listSearchTerms('zebra'), ''), null);
+    // Long line: cut around the match on word boundaries, with ellipses.
+    const long = `${'word '.repeat(40)}Anna invoice ${'tail '.repeat(40)}`;
+    const cut = searchSnippet(long, listSearchTerms('invoice'), '');
+    assert.ok(cut.startsWith('…') && cut.endsWith('…') && cut.includes('invoice'), cut);
+    assert.ok(cut.length <= 115, String(cut.length));
+    // Russian with ё.
+    assert.ok(searchSnippet('Список\nЕщё позвонить Алёне', listSearchTerms('алене'), 'Список').includes('Алёне'));
+});
