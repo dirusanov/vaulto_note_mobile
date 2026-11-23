@@ -182,10 +182,11 @@ const renewGuestAccessToken = async (): Promise<string | null> => {
 };
 
 /**
- * The access token, waiting briefly while the first guest session is still
- * being created (first launch: the server asks the app to confirm itself with
- * Google Play, which can take seconds). A recording finished in that window
- * used to fail with "Sign in" although the session was a moment away.
+ * The access token, waiting briefly while a guest session is being created:
+ * on first launch (the server asks the app to confirm itself with Google Play,
+ * which can take seconds) or when an expired guest token is replaced. A
+ * recording finished in that window used to fail with "Sign in" although the
+ * session was a moment away.
  */
 const GUEST_SESSION_WAIT_MS = 30000;
 const waitForAccessToken = async (): Promise<string | null> => {
@@ -193,8 +194,11 @@ const waitForAccessToken = async (): Promise<string | null> => {
     for (;;) {
         const token = await storage.getToken();
         if (token) return token;
-        // Only while no session exists at all; a signed-out profile does not wait.
-        if (await storage.getUserProfile()) return null;
+        // A guest session is (re)created on its own: first launch, or an expired
+        // guest token replaced after a 401 elsewhere. A signed-in account whose
+        // session ended does not wait: it has to sign in again.
+        const profile = await storage.getUserProfile();
+        if (profile && profile.provider !== 'anonymous') return null;
         if (Date.now() - startedAt >= GUEST_SESSION_WAIT_MS) return null;
         await new Promise((resolve) => setTimeout(resolve, 500));
     }
