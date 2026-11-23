@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [1.0.112] - 2026-11-23
+
+### Fixed
+- On a first launch without internet (or while Google Play was slow) notes and recordings could not be saved. They now save at once and stay when the connection returns.
+- The last words typed just before switching away from the app are no longer lost.
+- A note restored from the trash keeps its date and its place in the list.
+- Highlighter strokes stay visible in dark mode, and the marker looks the same while drawing as after.
+- Switching the system theme no longer resets the drawing's position or hides the finger-drawing switch.
+- The splash screen follows the theme chosen in the app.
+- Text no longer jumps down when the recording button appears.
+
+### Changed
+- Search results show the line where the word was found.
+- #tags are coloured inside a note too.
+- Recordings with no speech show a flat line; the player shows the full length.
+- Unlocking encrypted notes on Android is several times faster.
+- Colour buttons are read out by name for screen readers.
+- On tablets, a short list of notes is centred.
+
 ## [1.0.111] - 2026-11-20
 
 ### Added
