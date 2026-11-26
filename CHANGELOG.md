@@ -1,6 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.113] - 2026-11-26
+
+### Fixed
+- A voice note's transcription no longer loses its text when the AI adds topic tags to the original version (a race between two background writes could leave the original with only the tag line).
+- "Add to note as checklist" no longer appends tasks that are already in the note; tasks the note already holds are marked "Already in the note" in the task review.
+- Adding tasks to the note now shows an Undo.
+- "Improve with AI" no longer overwrites a parallel result: every note-variant write runs one at a time, in call order.
+- Compare lives in the version's own menu ("More options"); the version row is one calm button without the "2/2" counter that read like task progress.
+- "Tasks" review is now also one tap away in typed notes, not only in voice notes.
 
 ## [1.0.112] - 2026-11-23
 
