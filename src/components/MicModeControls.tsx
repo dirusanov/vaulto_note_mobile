@@ -1,5 +1,5 @@
 import React from 'react';
-import { PixelRatio, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { PixelRatio, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -127,7 +127,7 @@ export const VoiceModeSwitch = ({
     flat?: boolean;
 }) => {
     const { t } = useTranslation();
-    // Large text: the words matter more than the icons, and may take two lines.
+    // Large text: the words matter more than the icons, and can wrap.
     const bigText = PixelRatio.getFontScale() >= 1.3;
     return (
         <View
@@ -163,8 +163,8 @@ export const VoiceModeSwitch = ({
                         )}
                         <Text
                             style={[styles.segmentText, selected && styles.segmentTextSelected]}
-                            // Large text wraps to a second line rather than shrinking.
-                            numberOfLines={bigText ? 2 : 1}
+                            // Large text wraps rather than shrinking or clipping.
+                            numberOfLines={bigText ? undefined : 1}
                         >
                             {modeLabel(t, mode)}
                         </Text>
@@ -198,7 +198,7 @@ export const MicRouteNote = ({
     return (
         <View style={styles.note} accessibilityLiveRegion="polite" accessible>
             {alert ? (
-                <Text style={[styles.noteOutcome, styles.noteWarning]} numberOfLines={3}>
+                <Text style={[styles.noteOutcome, styles.noteWarning]}>
                     {alert}
                 </Text>
             ) : (
@@ -211,12 +211,12 @@ export const MicRouteNote = ({
                                 size={15}
                                 color={label?.tone === 'warning' ? colors.warning : colors.primary}
                             />
-                            <Text style={styles.routeText} numberOfLines={2}>
+                            <Text style={styles.routeText}>
                                 {label?.text ?? ' '}
                             </Text>
                         </View>
                     )}
-                    <Text style={styles.noteOutcome} numberOfLines={6}>
+                    <Text style={styles.noteOutcome}>
                         {outcomeLine}
                     </Text>
                 </>
@@ -366,17 +366,9 @@ const styles = createStyles(() => ({
         color: colors.onPrimary,
     },
     note: {
-        // Sized to what it says, centred over the choices below it: a
-        // full-width card over narrow chips read as a separate banner.
-        alignSelf: 'center',
+        // Inline copy in the recorder's own surface, never a second card.
+        alignSelf: 'stretch',
         maxWidth: '100%',
-        backgroundColor: colors.surface,
-        borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        paddingHorizontal: spacing.m,
-        paddingVertical: spacing.s,
-        marginBottom: spacing.s,
         gap: 2,
     },
     hidden: {
@@ -384,8 +376,8 @@ const styles = createStyles(() => ({
     },
     routeLine: {
         flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'flex-start',
+        justifyContent: 'flex-start',
         gap: 6,
     },
     routeText: {
@@ -394,13 +386,13 @@ const styles = createStyles(() => ({
         lineHeight: 18,
         color: colors.text,
         flexShrink: 1,
-        textAlign: 'center',
+        textAlign: 'left',
     },
     noteOutcome: {
         fontSize: 13,
         lineHeight: 18,
         color: colors.textSecondary,
-        textAlign: 'center',
+        textAlign: 'left',
     },
     noteWarning: {
         color: colors.error,

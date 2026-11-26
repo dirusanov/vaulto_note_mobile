@@ -40,6 +40,9 @@
     "unlock": "Desbloquear"
   },
   "notes": {
+    "statusDetailsTitle": "Estado atual",
+    "statusDetailsHint": "Ver detalhes do estado atual",
+    "moreStatuses": "mais {{statusCount}}",
     "emptyStateMic": "Toque no microfone para gravar",
     "emptyStateEdit": "Toque no lápis para escrever",
     "syncLocked": "Sincronização Bloqueada",
@@ -1226,6 +1229,8 @@
   },
   "welcome": {
     "title": "Suas notas ficarão aqui",
+    "simpleTitle": "Grave seu primeiro pensamento",
+    "simpleBody": "Transforme-o em texto, tarefas e notas pesquisáveis. Comece pelo microfone abaixo.",
     "voiceTitle": "Fale e tenha texto",
     "voiceText": "As gravações viram texto, mesmo sem internet.",
     "aiTitle": "A IA organiza",

@@ -28,11 +28,13 @@ interface VersionsSheetProps {
     onMakeMain: (id: string) => void;
     onCopyToNewNote: (id: string) => void;
     onRename: (id: string) => void;
+    /** Opens the diff against the version's source; absent = hide the action. */
+    onCompare?: (id: string) => void;
 }
 
 /** Every version of a note at a glance, once the chip row gets too long to scan. */
 export const VersionsSheet = ({
-    visible, items, activeId, onClose, onSelect, onDelete, onMakeMain, onCopyToNewNote, onRename,
+    visible, items, activeId, onClose, onSelect, onDelete, onMakeMain, onCopyToNewNote, onRename, onCompare,
 }: VersionsSheetProps) => {
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
@@ -101,6 +103,13 @@ export const VersionsSheet = ({
                                             )}
                                             {expanded && !isOriginal && (
                                                 <View style={styles.actions}>
+                                                    {onCompare && (
+                                                        <ActionButton
+                                                            icon="compare-arrows"
+                                                            text={t('edit.versions.compareWithSource', 'Compare with source')}
+                                                            onPress={() => { close(); setTimeout(() => onCompare(item.id), 400); }}
+                                                        />
+                                                    )}
                                                     <ActionButton
                                                         icon="drive-file-rename-outline"
                                                         text={t('edit.versions.rename', 'Rename')}

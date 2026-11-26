@@ -147,8 +147,9 @@ export const TasksSheet = ({
                                                     <TouchableOpacity
                                                         style={styles.rowMain}
                                                         onPress={() => toggle(task.id)}
+                                                        disabled={task.inNote}
                                                         accessibilityRole="checkbox"
-                                                        accessibilityState={{ checked: isSelected }}
+                                                        accessibilityState={{ checked: isSelected, disabled: task.inNote }}
                                                         accessibilityLabel={[task.title, due].filter(Boolean).join(', ')}
                                                     >
                                                         <MaterialIcons

@@ -40,6 +40,9 @@
     "unlock": "Déverrouiller"
   },
   "notes": {
+    "statusDetailsTitle": "État actuel",
+    "statusDetailsHint": "Voir les détails de l’état actuel",
+    "moreStatuses": "{{statusCount}} de plus",
     "emptyStateMic": "Appuyez sur le micro pour enregistrer",
     "emptyStateEdit": "Appuyez sur le crayon pour écrire",
     "syncLocked": "Synchronisation verrouillée",
@@ -1226,6 +1229,8 @@
   },
   "welcome": {
     "title": "Vos notes vivront ici",
+    "simpleTitle": "Enregistrez votre première pensée",
+    "simpleBody": "Obtenez du texte, des tâches et des notes avec recherche. Commencez par le microphone en bas.",
     "voiceTitle": "Parlez, obtenez du texte",
     "voiceText": "Les enregistrements deviennent du texte, même sans internet.",
     "aiTitle": "L’IA met de l’ordre",

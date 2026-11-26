@@ -40,6 +40,9 @@
     "unlock": "Unlock"
   },
   "notes": {
+    "statusDetailsTitle": "Current status",
+    "statusDetailsHint": "View current status details",
+    "moreStatuses": "+{{statusCount}} more",
     "emptyStateMic": "Tap the microphone to record",
     "emptyStateEdit": "Tap the pencil to write",
     "syncLocked": "Encrypted notes on server",
@@ -716,6 +719,7 @@
       "retry": "Try again",
       "none": "No tasks found in this note.",
       "inNote": "Already in the note",
+      "alreadyInNote": "These tasks are already in the note",
       "addToCalendar": "Add to calendar",
       "addToNote": "Add to note as checklist ({{count}})",
       "calendarHint": "The calendar button opens your calendar app, where you can set a reminder.",
@@ -1225,6 +1229,8 @@
   },
   "welcome": {
     "title": "Your notes will live here",
+    "simpleTitle": "Record your first thought",
+    "simpleBody": "Get text, tasks and searchable notes. Start with the microphone below.",
     "voiceTitle": "Speak, get text",
     "voiceText": "Recordings turn into text, even without internet.",
     "aiTitle": "AI tidies it up",

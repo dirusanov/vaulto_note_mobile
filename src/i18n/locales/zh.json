@@ -40,6 +40,9 @@
     "unlock": "解锁"
   },
   "notes": {
+    "statusDetailsTitle": "当前状态",
+    "statusDetailsHint": "查看当前状态详情",
+    "moreStatuses": "另有 {{statusCount}} 项",
     "emptyStateMic": "点击麦克风录音",
     "emptyStateEdit": "点击铅笔写字",
     "syncLocked": "同步已锁定",
@@ -1218,6 +1221,8 @@
   },
   "welcome": {
     "title": "你的笔记会出现在这里",
+    "simpleTitle": "记录你的第一个想法",
+    "simpleBody": "将语音转为文字、任务和可搜索的笔记。从下方麦克风开始。",
     "voiceTitle": "开口说，得到文字",
     "voiceText": "录音会转成文字，即使没有网络。",
     "aiTitle": "AI 帮你整理",

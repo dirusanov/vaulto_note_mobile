@@ -713,6 +713,8 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         if (!confirmDiscard && duration >= DISCARD_CONFIRM_AFTER_SECONDS) {
             haptics.medium();
             setConfirmDiscard(true);
+            // The confirmation replaces the options in the same recorder surface.
+            setPanelOpen(false);
             // The ring around the bin drains while the second tap is awaited.
             discardRing.setValue(0);
             Animated.timing(discardRing, {
@@ -865,26 +867,43 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         .filter(Boolean)
         .join(' · ');
 
-    // At most one card above the bar: the options panel, or else an
-    // explanation shown on its own when it matters (the first recording of
-    // each kind, a warning, the discard question, a spoken instruction).
-    const explanationShown = !panelOpen && (
-        !!confirmDiscard
-        || isInstruction
+    // All supplementary copy occupies one region of the recorder surface. A
+    // destructive confirmation or a model warning takes the place of the
+    // ordinary first-use explanation instead of stacking another message.
+    const explanationShown = !panelOpen && !confirmDiscard && !showModelMissingWarning && (
+        isInstruction
         || (!!hintKind && firstUseKinds.includes(hintKind))
         || routeInfo?.tone === 'warning'
     );
-    // What Done does, in the panel only when the switches below do not say it
-    // already (the mode's effect, or text that has to wait).
+    const recorderDetailsShown = panelOpen || confirmDiscard || showModelMissingWarning || explanationShown;
+    // What Done does, unless the To text row already carries the generic line.
+    // Audio-only and waiting routes need their outcome here too, rather than
+    // repeating a shorter version of it in the switch description.
     const genericOutcome = t("voice.toTextHint", "When you finish, the recording becomes text");
-    const panelOutcomeText = route && !meetingMode && transcribe && route.transcription !== 'audio_only'
-        ? outcomeText(t, route, shownMode)
-        : null;
+    const panelOutcomeText = route && !meetingMode ? outcomeText(t, route, shownMode) : null;
     const panelOutcome = panelOutcomeText && panelOutcomeText !== genericOutcome ? panelOutcomeText : null;
+    const toTextDescription = panelOutcome
+        ? null
+        : transcribe
+            ? genericOutcome
+            : t("voice.audioOnlyHint", "Saved as audio only, without text");
     const togglePanel = () => {
         haptics.selection();
         setPanelOpen((prev) => !prev);
     };
+
+    const modelMissingWarning = showModelMissingWarning ? (
+        <Animated.View
+            style={[styles.inlineWarningContainer, { opacity: warningOpacity }]}
+            accessible
+            accessibilityLiveRegion="polite"
+        >
+            <MaterialIcons name="error-outline" size={18} color={colors.warning} />
+            <Text style={styles.inlineWarningText}>
+                {t("voice.modelNotDownloaded")}
+            </Text>
+        </Animated.View>
+    ) : null;
 
     const iconSize = isMainScreen ? 32 : 26;
 
@@ -897,256 +916,268 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         >
             {/* On the notes list the panel takes the dock's place (the list hides the dock). */}
             <View
-                style={[styles.overlay, isMainScreen && { paddingBottom: Math.max(insets.bottom, spacing.m) + spacing.m }]}
+                style={[
+                    styles.overlay,
+                    { paddingLeft: spacing.m + insets.left, paddingRight: spacing.m + insets.right },
+                    isMainScreen && { paddingBottom: Math.max(insets.bottom, spacing.m) + spacing.m },
+                ]}
                 pointerEvents="box-none"
             >
                 <View style={styles.container} pointerEvents="box-none">
-                    {explanationShown && (
-                        <MicRouteNote
-                            route={route}
-                            mode={shownMode}
-                            // The bar already names the route; the full line only for a warning.
-                            showRoute={hasRouteContext && !isInstruction && routeInfo?.tone === 'warning'}
-                            alert={confirmDiscard ? t("voice.discardConfirmHint", "Tap the bin again to delete the recording") : null}
-                            outcome={isInstruction
-                                ? t("voice.instructionHint", "When you finish, the instruction appears in the field")
-                                : meetingMode && transcribe
-                                    ? t("voice.meetingHint", "Up to 60 minutes, then a summary with decisions and tasks")
-                                    : !hasRouteContext
-                                        ? (transcribe || micMode === 'force_text'
-                                            ? t("voice.toTextHint", "When you finish, the recording becomes text")
-                                            : t("voice.audioOnlyHint", "Saved as audio only, without text"))
-                                        : null}
-                        />
-                    )}
+                    <View
+                        style={[
+                            styles.recorderSurface,
+                            isMainScreen && styles.recorderSurfaceLarge,
+                            recorderDetailsShown && styles.recorderSurfaceExpanded,
+                        ]}
+                    >
+                        {panelOpen ? (
+                            <View style={styles.panel} accessibilityViewIsModal={false}>
+                                <ScrollView
+                                    style={{ maxHeight: windowHeight * 0.55 }}
+                                    contentContainerStyle={styles.panelContent}
+                                    bounces={false}
+                                >
+                                    {modelMissingWarning}
 
-                    {panelOpen && (
-                        <View style={styles.panel} accessibilityViewIsModal={false}>
-                            <ScrollView
-                                style={{ maxHeight: windowHeight * 0.55 }}
-                                contentContainerStyle={styles.panelContent}
-                                bounces={false}
-                            >
-                                {/* Where it goes and what Done does, with the same icon as the bar. */}
-                                {hasRouteContext && (
-                                    <View style={styles.panelRoute} accessible accessibilityLiveRegion="polite">
-                                        <View style={styles.panelRouteLine}>
-                                            <MaterialIcons
-                                                name={routeInfo?.icon ?? 'cloud-queue'}
-                                                size={18}
-                                                color={routeInfo?.tone === 'warning' ? colors.warning : colors.primary}
-                                            />
-                                            <Text style={styles.panelRouteText}>{routeInfo?.text ?? ' '}</Text>
+                                    {/* One processing statement and, only when it adds
+                                        information, one outcome for the selected mode. */}
+                                    {hasRouteContext && (
+                                        <View style={styles.panelRoute} accessible accessibilityLiveRegion="polite">
+                                            <View style={styles.panelRouteLine}>
+                                                <MaterialIcons
+                                                    name={routeInfo?.icon ?? 'cloud-queue'}
+                                                    size={18}
+                                                    color={routeInfo?.tone === 'warning' ? colors.warning : colors.primary}
+                                                />
+                                                <Text style={styles.panelRouteText}>{routeInfo?.text ?? ' '}</Text>
+                                            </View>
+                                            {!!panelOutcome && (
+                                                <Text style={styles.panelOutcome}>{panelOutcome}</Text>
+                                            )}
                                         </View>
-                                        {!!panelOutcome && (
-                                            <Text style={styles.panelOutcome}>{panelOutcome}</Text>
-                                        )}
-                                    </View>
-                                )}
+                                    )}
 
-                                {/* Dictate / Edit by voice: applies when the recording finishes,
-                                    so it can still be switched while speaking. */}
-                                {showModeSwitch && voiceMode && onVoiceModeChange && (
-                                    <View style={styles.panelMode}>
-                                        <VoiceModeSwitch value={voiceMode} onChange={onVoiceModeChange} flat />
-                                    </View>
-                                )}
+                                    {/* Dictate / Edit by voice: applies when the recording finishes,
+                                        so it can still be switched while speaking. */}
+                                    {showModeSwitch && voiceMode && onVoiceModeChange && (
+                                        <View style={styles.panelMode}>
+                                            <VoiceModeSwitch value={voiceMode} onChange={onVoiceModeChange} flat />
+                                        </View>
+                                    )}
 
-                                {/* Joining meeting parts is Android-only for now (native AudioConcat). */}
-                                {micMode !== 'force_text' && Platform.OS === 'android' && (
-                                    <OptionSwitchRow
-                                        icon="groups"
-                                        label={t("voice.chipMeeting", "Meeting")}
-                                        description={t("voice.meetingHint", "Up to 60 minutes, then a summary with decisions and tasks")}
-                                        value={meetingMode}
-                                        onChange={(next) => setMeetingMode(next)}
-                                        disabled={meetingLocked}
-                                    />
-                                )}
-                                {!meetingMode && (
-                                    <OptionSwitchRow
-                                        icon="short-text"
-                                        label={t("voice.chipTranscribe", "To text")}
-                                        description={transcribe
-                                            ? t("voice.toTextHint", "When you finish, the recording becomes text")
-                                            : t("voice.audioOnlyHint", "Saved as audio only, without text")}
-                                        value={transcribe}
-                                        onChange={(next) => { void handleTranscriptionToggle(next); }}
-                                    />
-                                )}
-                            </ScrollView>
-                        </View>
-                    )}
-
-                    {/* Inline Warning Banner */}
-                    {showModelMissingWarning && (
-                        <Animated.View style={[styles.inlineWarningContainer, { opacity: warningOpacity }]}>
-                            <MaterialIcons name="error-outline" size={16} color={colors.warning} />
-                            <Text style={styles.inlineWarningText}>
-                                {t("voice.modelNotDownloaded")}
-                            </Text>
-                        </Animated.View>
-                    )}
-
-                    {/* The bar: bin, timer with the route under it, options, pause, done. */}
-                    <View style={[styles.mainBar, isMainScreen && styles.mainBarLarge]}>
-                        <TouchableOpacity
-                            style={styles.iconButton}
-                            onPress={handleDiscardPress}
-                            disabled={isStopping}
-                            accessibilityRole="button"
-                            accessibilityLabel={confirmDiscard
-                                ? t("voice.discardConfirmHint", "Tap the bin again to delete the recording")
-                                : t("a11y.deleteRecording", "Delete recording")}
-                        >
-                            {confirmDiscard && (
-                                <Svg
-                                    width={DISCARD_RING_SIZE}
-                                    height={DISCARD_RING_SIZE}
-                                    style={styles.discardRing}
-                                    pointerEvents="none"
-                                >
-                                    <AnimatedCircle
-                                        cx={DISCARD_RING_SIZE / 2}
-                                        cy={DISCARD_RING_SIZE / 2}
-                                        r={DISCARD_RING_RADIUS}
-                                        stroke={colors.error}
-                                        strokeWidth={DISCARD_RING_STROKE}
-                                        fill="none"
-                                        strokeLinecap="round"
-                                        strokeDasharray={`${DISCARD_RING_LENGTH} ${DISCARD_RING_LENGTH}`}
-                                        strokeDashoffset={discardRing.interpolate({
-                                            inputRange: [0, 1],
-                                            outputRange: [0, DISCARD_RING_LENGTH],
-                                        })}
-                                        transform={`rotate(-90 ${DISCARD_RING_SIZE / 2} ${DISCARD_RING_SIZE / 2})`}
-                                    />
-                                </Svg>
-                            )}
-                            <MaterialIcons
-                                name={confirmDiscard ? 'delete-forever' : 'delete-outline'}
-                                size={confirmDiscard ? 22 : iconSize}
-                                color={confirmDiscard ? colors.error : colors.textTertiary}
-                            />
-                        </TouchableOpacity>
-
-                        {/* Timer and waveform, with where the recording goes underneath:
-                            tap for what happens on Done. */}
-                        <TouchableOpacity
-                            style={styles.centerColumn}
-                            onPress={showRouteCaption ? togglePanel : undefined}
-                            disabled={!showRouteCaption}
-                            activeOpacity={0.6}
-                            accessibilityRole={showRouteCaption ? 'button' : undefined}
-                            accessibilityState={showRouteCaption ? { expanded: panelOpen } : undefined}
-                            accessibilityLabel={starting
-                                ? t('voice.starting', 'Starting…')
-                                : showRouteCaption && routeInfo ? `${formatDuration(duration)}, ${captionText}` : undefined}
-                            accessibilityHint={showRouteCaption ? t('voice.routeDetailsHint', 'Shows what happens to the recording') : undefined}
-                        >
-                            <View style={styles.centerSection}>
-                                {starting ? (
-                                    <Text
-                                        style={[styles.startingText, isMainScreen && styles.startingTextLarge]}
-                                        numberOfLines={1}
-                                        accessibilityLiveRegion="polite"
-                                    >
-                                        {t('voice.starting', 'Starting…')}
-                                    </Text>
-                                ) : (
-                                    <Text style={[styles.timerCompact, isMainScreen && styles.timerCompactLarge, isPaused && { color: colors.error }]}>
-                                        {formatDuration(frozenSeconds ?? duration)}
-                                    </Text>
-                                )}
-                                <View
-                                    style={[
-                                        styles.waveformContainerCompact,
-                                        isMainScreen && styles.waveformContainerCompactLarge,
-                                        barCount >= MAX_BAR_COUNT && styles.waveformContainerSpread,
-                                    ]}
-                                    onLayout={handleWaveformLayout}
-                                >
-                                    {animations.slice(0, barCount).map((anim, index) => (
-                                        <Animated.View
-                                            key={index}
-                                            style={[
-                                                styles.barCompact,
-                                                isMainScreen && styles.barCompactLarge,
-                                                barCount >= MAX_BAR_COUNT && (isMainScreen ? styles.barSpreadLarge : styles.barSpread),
-                                                {
-                                                    transform: [{ scaleY: anim }],
-                                                    opacity: isRecording && !isPaused && frozenSeconds === null ? 1 : 0.2,
-                                                },
-                                            ]}
+                                    {/* Joining meeting parts is Android-only for now (native AudioConcat). */}
+                                    {micMode !== 'force_text' && Platform.OS === 'android' && (
+                                        <OptionSwitchRow
+                                            icon="groups"
+                                            label={t("voice.chipMeeting", "Meeting")}
+                                            description={t("voice.meetingHint", "Up to 60 minutes, then a summary with decisions and tasks")}
+                                            value={meetingMode}
+                                            onChange={(next) => setMeetingMode(next)}
+                                            disabled={meetingLocked}
                                         />
-                                    ))}
-                                </View>
+                                    )}
+                                    {!meetingMode && (
+                                        <OptionSwitchRow
+                                            icon="short-text"
+                                            label={t("voice.chipTranscribe", "To text")}
+                                            description={toTextDescription}
+                                            value={transcribe}
+                                            onChange={(next) => { void handleTranscriptionToggle(next); }}
+                                        />
+                                    )}
+                                </ScrollView>
                             </View>
-                            {showRouteCaption && (
-                                // Kept in place while the route is read, so nothing jumps.
-                                <View style={[styles.routeCaption, !routeInfo && styles.invisible]}>
-                                    <MaterialIcons
-                                        name={routeInfo?.icon ?? 'cloud-queue'}
-                                        size={13}
-                                        color={routeInfo?.tone === 'warning' ? colors.warning : colors.textSecondary}
+                        ) : recorderDetailsShown ? (
+                            <View style={styles.noticeContent}>
+                                {(confirmDiscard || explanationShown) && (
+                                    <MicRouteNote
+                                        route={route}
+                                        mode={shownMode}
+                                        // The bar already names the route; the full line only for a warning.
+                                        showRoute={hasRouteContext && !isInstruction && routeInfo?.tone === 'warning'}
+                                        alert={confirmDiscard ? t("voice.discardConfirmHint", "Tap the bin again to delete the recording") : null}
+                                        outcome={isInstruction
+                                            ? t("voice.instructionHint", "When you finish, the instruction appears in the field")
+                                            : meetingMode && transcribe
+                                                ? t("voice.meetingHint", "Up to 60 minutes, then a summary with decisions and tasks")
+                                                : !hasRouteContext
+                                                    ? (transcribe || micMode === 'force_text'
+                                                        ? genericOutcome
+                                                        : t("voice.audioOnlyHint", "Saved as audio only, without text"))
+                                                    : null}
                                     />
-                                    <Text
-                                        style={[styles.routeCaptionText, routeInfo?.tone === 'warning' && styles.routeCaptionWarning]}
-                                        // Not cut at large text: the mode and route wrap instead.
-                                        numberOfLines={bigText ? undefined : 2}
-                                    >
-                                        {captionText || ' '}
-                                    </Text>
-                                </View>
-                            )}
-                        </TouchableOpacity>
+                                )}
+                                {!confirmDiscard && modelMissingWarning}
+                            </View>
+                        ) : null}
 
-                        {hasOptions && (
+                        {/* The bar and everything above it share one surface. */}
+                        <View
+                            style={[
+                                styles.mainBar,
+                                isMainScreen && styles.mainBarLarge,
+                                recorderDetailsShown && styles.mainBarWithDetails,
+                            ]}
+                        >
                             <TouchableOpacity
-                                style={[styles.iconButton, styles.moreButton, panelOpen && styles.moreButtonOpen]}
-                                onPress={togglePanel}
-                                activeOpacity={0.7}
+                                style={styles.iconButton}
+                                onPress={handleDiscardPress}
+                                disabled={isStopping}
                                 accessibilityRole="button"
-                                accessibilityState={{ expanded: panelOpen }}
-                                accessibilityLabel={t('voice.moreOptions', 'Recording options')}
+                                accessibilityLabel={confirmDiscard
+                                    ? t("voice.discardConfirmHint", "Tap the bin again to delete the recording")
+                                    : t("a11y.deleteRecording", "Delete recording")}
                             >
+                                {confirmDiscard && (
+                                    <Svg
+                                        width={DISCARD_RING_SIZE}
+                                        height={DISCARD_RING_SIZE}
+                                        style={styles.discardRing}
+                                        pointerEvents="none"
+                                    >
+                                        <AnimatedCircle
+                                            cx={DISCARD_RING_SIZE / 2}
+                                            cy={DISCARD_RING_SIZE / 2}
+                                            r={DISCARD_RING_RADIUS}
+                                            stroke={colors.error}
+                                            strokeWidth={DISCARD_RING_STROKE}
+                                            fill="none"
+                                            strokeLinecap="round"
+                                            strokeDasharray={`${DISCARD_RING_LENGTH} ${DISCARD_RING_LENGTH}`}
+                                            strokeDashoffset={discardRing.interpolate({
+                                                inputRange: [0, 1],
+                                                outputRange: [0, DISCARD_RING_LENGTH],
+                                            })}
+                                            transform={`rotate(-90 ${DISCARD_RING_SIZE / 2} ${DISCARD_RING_SIZE / 2})`}
+                                        />
+                                    </Svg>
+                                )}
                                 <MaterialIcons
-                                    name="more-horiz"
-                                    size={isMainScreen ? 28 : 24}
-                                    color={panelOpen ? colors.primary : colors.textSecondary}
+                                    name={confirmDiscard ? 'delete-forever' : 'delete-outline'}
+                                    size={confirmDiscard ? 22 : iconSize}
+                                    color={confirmDiscard ? colors.error : colors.textTertiary}
                                 />
                             </TouchableOpacity>
-                        )}
 
-                        <TouchableOpacity
-                            style={styles.iconButton}
-                            onPress={handlePauseResume}
-                            disabled={!isRecording || isStopping || frozenSeconds !== null}
-                            accessibilityRole="button"
-                            accessibilityLabel={isPaused
-                                ? t("a11y.resumeRecording", "Resume recording")
-                                : t("a11y.pauseRecording", "Pause recording")}
-                        >
-                            <MaterialIcons
-                                name={isPaused ? "play-arrow" : "pause"}
-                                size={iconSize}
-                                color={isRecording && frozenSeconds === null ? colors.textSecondary : colors.textTertiary}
-                            />
-                        </TouchableOpacity>
+                            {/* Timer and waveform, with where the recording goes underneath:
+                                tap for what happens on Done. */}
+                            <TouchableOpacity
+                                style={styles.centerColumn}
+                                onPress={showRouteCaption ? togglePanel : undefined}
+                                disabled={!showRouteCaption}
+                                activeOpacity={0.6}
+                                accessibilityRole={showRouteCaption ? 'button' : undefined}
+                                accessibilityState={showRouteCaption ? { expanded: panelOpen } : undefined}
+                                accessibilityLabel={starting
+                                    ? t('voice.starting', 'Starting…')
+                                    : showRouteCaption && routeInfo ? `${formatDuration(duration)}, ${captionText}` : undefined}
+                                accessibilityHint={showRouteCaption ? t('voice.routeDetailsHint', 'Shows what happens to the recording') : undefined}
+                            >
+                                <View style={styles.centerSection}>
+                                    {starting ? (
+                                        <Text
+                                            style={[styles.startingText, isMainScreen && styles.startingTextLarge]}
+                                            numberOfLines={1}
+                                            accessibilityLiveRegion="polite"
+                                        >
+                                            {t('voice.starting', 'Starting…')}
+                                        </Text>
+                                    ) : (
+                                        <Text style={[styles.timerCompact, isMainScreen && styles.timerCompactLarge, isPaused && { color: colors.error }]}>
+                                            {formatDuration(frozenSeconds ?? duration)}
+                                        </Text>
+                                    )}
+                                    <View
+                                        style={[
+                                            styles.waveformContainerCompact,
+                                            isMainScreen && styles.waveformContainerCompactLarge,
+                                            barCount >= MAX_BAR_COUNT && styles.waveformContainerSpread,
+                                        ]}
+                                        onLayout={handleWaveformLayout}
+                                    >
+                                        {animations.slice(0, barCount).map((anim, index) => (
+                                            <Animated.View
+                                                key={index}
+                                                style={[
+                                                    styles.barCompact,
+                                                    isMainScreen && styles.barCompactLarge,
+                                                    barCount >= MAX_BAR_COUNT && (isMainScreen ? styles.barSpreadLarge : styles.barSpread),
+                                                    {
+                                                        transform: [{ scaleY: anim }],
+                                                        opacity: isRecording && !isPaused && frozenSeconds === null ? 1 : 0.2,
+                                                    },
+                                                ]}
+                                            />
+                                        ))}
+                                    </View>
+                                </View>
+                                {showRouteCaption && (
+                                    // Kept in place while the route is read, so nothing jumps.
+                                    <View style={[styles.routeCaption, !routeInfo && styles.invisible]}>
+                                        <MaterialIcons
+                                            name={routeInfo?.icon ?? 'cloud-queue'}
+                                            size={13}
+                                            color={routeInfo?.tone === 'warning' ? colors.warning : colors.textSecondary}
+                                        />
+                                        <Text
+                                            style={[styles.routeCaptionText, routeInfo?.tone === 'warning' && styles.routeCaptionWarning]}
+                                            // Not cut at large text: the mode and route wrap instead.
+                                            numberOfLines={bigText ? undefined : 2}
+                                        >
+                                            {captionText || ' '}
+                                        </Text>
+                                    </View>
+                                )}
+                            </TouchableOpacity>
 
-                        <TouchableOpacity
-                            style={[
-                                styles.finishButtonCompact,
-                                isMainScreen && styles.finishButtonCompactLarge,
-                                (isStopping || !isRecording) && styles.buttonDisabled
-                            ]}
-                            onPress={handleStopRecording}
-                            disabled={isStopping || !isRecording}
-                            accessibilityRole="button"
-                            accessibilityLabel={t("a11y.sendRecording", "Finish and send recording")}
-                        >
-                            <MaterialIcons name="check" size={isMainScreen ? 32 : 22} color="white" />
-                        </TouchableOpacity>
+                            {hasOptions && (
+                                <TouchableOpacity
+                                    style={[styles.iconButton, styles.moreButton, panelOpen && styles.moreButtonOpen]}
+                                    onPress={togglePanel}
+                                    activeOpacity={0.7}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ expanded: panelOpen }}
+                                    accessibilityLabel={t('voice.moreOptions', 'Recording options')}
+                                >
+                                    <MaterialIcons
+                                        name="more-horiz"
+                                        size={isMainScreen ? 28 : 24}
+                                        color={panelOpen ? colors.primary : colors.textSecondary}
+                                    />
+                                </TouchableOpacity>
+                            )}
+
+                            <TouchableOpacity
+                                style={styles.iconButton}
+                                onPress={handlePauseResume}
+                                disabled={!isRecording || isStopping || frozenSeconds !== null}
+                                accessibilityRole="button"
+                                accessibilityLabel={isPaused
+                                    ? t("a11y.resumeRecording", "Resume recording")
+                                    : t("a11y.pauseRecording", "Pause recording")}
+                            >
+                                <MaterialIcons
+                                    name={isPaused ? "play-arrow" : "pause"}
+                                    size={iconSize}
+                                    color={isRecording && frozenSeconds === null ? colors.textSecondary : colors.textTertiary}
+                                />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[
+                                    styles.finishButtonCompact,
+                                    isMainScreen && styles.finishButtonCompactLarge,
+                                    (isStopping || !isRecording) && styles.buttonDisabled
+                                ]}
+                                onPress={handleStopRecording}
+                                disabled={isStopping || !isRecording}
+                                accessibilityRole="button"
+                                accessibilityLabel={t("a11y.sendRecording", "Finish and send recording")}
+                            >
+                                <MaterialIcons name="check" size={isMainScreen ? 32 : 22} color="white" />
+                            </TouchableOpacity>
+                        </View>
                     </View>
                 </View>
             </View>
@@ -1170,19 +1201,31 @@ const styles = createStyles(() => ({
         maxWidth: 560,
         alignSelf: 'center',
     },
-    panel: {
+    recorderSurface: {
         alignSelf: 'stretch',
         backgroundColor: colors.surface,
-        borderRadius: 20,
+        borderRadius: 30,
         borderWidth: 1,
         borderColor: colors.border,
-        marginBottom: spacing.s,
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 8,
-        elevation: 6,
-        overflow: 'hidden',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+        elevation: 10,
+    },
+    recorderSurfaceLarge: {
+        borderRadius: 44,
+    },
+    recorderSurfaceExpanded: {
+        borderRadius: 20,
+    },
+    noticeContent: {
+        alignSelf: 'stretch',
+        paddingHorizontal: spacing.m,
+        paddingVertical: spacing.s,
+    },
+    panel: {
+        alignSelf: 'stretch',
     },
     panelContent: {
         paddingHorizontal: spacing.m,
@@ -1194,7 +1237,7 @@ const styles = createStyles(() => ({
     },
     panelRouteLine: {
         flexDirection: 'row',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         gap: spacing.s,
     },
     panelRouteText: {
@@ -1216,21 +1259,17 @@ const styles = createStyles(() => ({
     mainBar: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: colors.surface,
-        borderRadius: 30,
         paddingHorizontal: spacing.xs,
         paddingVertical: spacing.s,
         width: '100%',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.15,
-        shadowRadius: 12,
-        elevation: 10,
     },
     mainBarLarge: {
         paddingHorizontal: spacing.s,
         paddingVertical: spacing.m,
-        borderRadius: 44,
+    },
+    mainBarWithDetails: {
+        borderTopWidth: 1,
+        borderTopColor: colors.border,
     },
     iconButton: {
         width: 48,
@@ -1353,19 +1392,16 @@ const styles = createStyles(() => ({
     },
     inlineWarningContainer: {
         flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: `${colors.warning}15`,
-        paddingHorizontal: spacing.m,
+        alignItems: 'flex-start',
+        alignSelf: 'stretch',
         paddingVertical: spacing.xs,
-        borderRadius: 16,
-        marginBottom: spacing.s,
         gap: spacing.xs,
-        borderWidth: 1,
-        borderColor: `${colors.warning}30`,
     },
     inlineWarningText: {
         ...typography.captionBold,
-        color: colors.warning,
+        color: colors.text,
         fontSize: 13,
+        lineHeight: 18,
+        flex: 1,
     },
 }));

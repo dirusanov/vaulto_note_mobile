@@ -40,6 +40,9 @@
     "unlock": "Entsperren"
   },
   "notes": {
+    "statusDetailsTitle": "Aktueller Status",
+    "statusDetailsHint": "Details zum aktuellen Status",
+    "moreStatuses": "{{statusCount}} weitere",
     "emptyStateMic": "Tippe auf das Mikrofon zum Aufnehmen",
     "emptyStateEdit": "Tippe auf den Stift zum Schreiben",
     "syncLocked": "Synchronisierung gesperrt",
@@ -1223,6 +1226,8 @@
   },
   "welcome": {
     "title": "Hier leben deine Notizen",
+    "simpleTitle": "Nimm deinen ersten Gedanken auf",
+    "simpleBody": "Erhalte Text, Aufgaben und durchsuchbare Notizen. Beginne mit dem Mikrofon unten.",
     "voiceTitle": "Sprechen, Text erhalten",
     "voiceText": "Aufnahmen werden zu Text, auch ohne Internet.",
     "aiTitle": "Die KI räumt auf",

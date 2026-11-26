@@ -36,6 +36,20 @@ test('tasks already in the note checklist are recognised', () => {
     assert.ok(!isTaskInNote({ title: 'Купить молоко и хлеб' }, existing));
 });
 
+test('a task is recognised in an agent checklist line that puts the due date first', () => {
+    // The agent writes "due — title", extraction strips the date from the title.
+    const existing = checklistTitlesFromMarkdown([
+        '- [ ] Tomorrow 9:00 — call Anna about the contract',
+        '- [ ] Friday — buy milk, bread, and 2 lemons',
+        '- [ ] Pay the electricity bill by December 1',
+    ].join('\n'));
+    assert.ok(isTaskInNote({ title: 'Call Anna about the contract' }, existing));
+    assert.ok(isTaskInNote({ title: 'Buy milk' }, existing));
+    assert.ok(isTaskInNote({ title: 'Buy 2 lemons' }, existing));
+    assert.ok(isTaskInNote({ title: 'Pay the electricity bill' }, existing));
+    assert.ok(!isTaskInNote({ title: 'Send the invoice to Boris' }, existing));
+});
+
 test('undated notes cannot acquire an invented model deadline or reminder time', () => {
     const now = new Date(2026, 9, 19, 2, 0);
     const raw = '{"tasks":[{"title":"Buy milk","date":"2026-10-19","time":"08:00"}]}';

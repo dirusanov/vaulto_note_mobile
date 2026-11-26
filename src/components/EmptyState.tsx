@@ -6,7 +6,6 @@ import { colors } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { createStyles } from '../theme/createStyles';
-import { useAuth } from '../hooks/useAuth';
 
 interface EmptyStateProps {
     message: string;
@@ -20,8 +19,6 @@ interface EmptyStateProps {
 
 export const EmptyState = ({ message, variant = 'plain' }: EmptyStateProps) => {
     const { t } = useTranslation();
-    const { isAuthenticated, isGuest } = useAuth();
-    const guest = !isAuthenticated || isGuest;
 
     if (variant === 'search') {
         return (
@@ -33,39 +30,14 @@ export const EmptyState = ({ message, variant = 'plain' }: EmptyStateProps) => {
     }
 
     if (variant === 'welcome') {
-        // What the app does, in three numbered steps. Only promises that hold on
-        // first launch: offline speech needs a model download, and a guest gets AI
-        // with a free account or an on-device model.
-        const points: { title: string; text: string }[] = [
-            {
-                title: t('welcome.voiceTitle', 'Speak, get text'),
-                text: t('welcome.voiceTextOffline', 'Recordings turn into text — offline too, after a one-time download.'),
-            },
-            {
-                title: t('welcome.aiTitle', 'AI tidies it up'),
-                text: guest
-                    ? t('welcome.aiTextGuest', 'Improve the text, find tasks, ask about your notes — with a free account or AI on this device.')
-                    : t('welcome.aiText', 'Improve the text, find tasks, ask about your notes.'),
-            },
-            {
-                title: t('welcome.privacyTitle', 'Private by default'),
-                text: t('welcome.privacyText', 'Notes are encrypted on the device and end-to-end when synced: only you can read them.'),
-            },
-        ];
+        // The first screen asks for one action, not for reading a feature tour.
+        // Processing and privacy are explained where a recording actually starts.
         return (
             <View style={styles.welcome}>
-                <Text style={styles.welcomeTitle}>{t('welcome.title', 'Your notes will live here')}</Text>
-                <View style={styles.points}>
-                    {points.map((point, index) => (
-                        <View key={index} style={styles.point}>
-                            <Text style={styles.pointNumber}>{index + 1}</Text>
-                            <View style={styles.pointText}>
-                                <Text style={styles.pointTitle}>{point.title}</Text>
-                                <Text style={styles.pointBody}>{point.text}</Text>
-                            </View>
-                        </View>
-                    ))}
-                </View>
+                <Text style={styles.welcomeTitle}>{t('welcome.simpleTitle', 'Record your first thought')}</Text>
+                <Text style={styles.welcomeBody}>
+                    {t('welcome.simpleBody', 'Get text, tasks and searchable notes. Start with the microphone below.')}
+                </Text>
             </View>
         );
     }
@@ -104,35 +76,10 @@ const styles = createStyles(() => ({
         color: colors.text,
         marginBottom: spacing.l,
     },
-    points: {
-        gap: spacing.l,
-    },
-    point: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: spacing.m,
-    },
-    pointNumber: {
-        width: 16,
+    welcomeBody: {
+        maxWidth: 320,
         fontSize: 16,
-        lineHeight: 22,
-        fontWeight: '600',
-        color: colors.primary,
-        fontVariant: ['tabular-nums'],
-    },
-    pointText: {
-        flex: 1,
-        gap: 2,
-    },
-    pointTitle: {
-        fontSize: 16,
-        lineHeight: 22,
-        fontWeight: '600',
-        color: colors.text,
-    },
-    pointBody: {
-        fontSize: 14,
-        lineHeight: 20,
+        lineHeight: 24,
         color: colors.textSecondary,
     },
 }));

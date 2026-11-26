@@ -11,7 +11,7 @@ import { UNDO_WINDOW_MS, UndoSnackbar } from '../components/UndoSnackbar';
 import { notesPendingDelete } from '../utils/notesPendingDelete';
 import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
-import { notesGridLayout } from '../utils/notesGridLayout';
+import { GRID_MAX_WIDTH, notesGridLayout } from '../utils/notesGridLayout';
 import { typography } from '../theme/typography';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useAuth } from '../hooks/useAuth';
@@ -25,6 +25,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { UnlockSyncModal } from '../components/UnlockSyncModal';
 import { ResetEncryptionModal } from '../components/ResetEncryptionModal';
 import { UnlockingOverlay } from '../components/UnlockingOverlay';
+import { HomeStatusArea } from '../components/HomeStatusArea';
+import { getHomeStatusPresentation, type HomeStatusAction } from '../utils/homeStatus';
 import { hasMeaningfulRichContent, richContentToPlainText } from '../utils/richContent';
 import { countTags, hasTag, tagFilterEmptyReason } from '../utils/tags';
 import { createStyles } from '../theme/createStyles';
@@ -34,8 +36,6 @@ import { rtlFlip } from '../i18n/direction';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../context/SubscriptionContext';
-import { getAIProvider, getOnDeviceTranscription, getTranscriptionEnabled } from '../utils/storage';
-import { isOnDeviceTranscriptionActive } from '../services/TranscriptionService';
 
 const DOCK_PREF_KEY = 'vaulto_dock_preference';
 
@@ -43,9 +43,6 @@ const SEARCH_BAR_HEIGHT = 60;
 // Tag chips (36) and the gap under them: the row folds away with the search bar.
 const TAG_ROW_HEIGHT = 44;
 const DOCK_HEIGHT = 68;
-// Free cloud minutes are mentioned by the record button only when few are left.
-const LOW_MINUTES_SECONDS = 5 * 60;
-const UNLIMITED_SECONDS = 360000;
 const PROFILE_REFRESH_MS = 20000;
 
 // Shared with the note screen: a note deleted there gets the same Undo bar here.
@@ -56,7 +53,7 @@ export const NotesListScreen = () => {
     const navigation = useNavigation<NativeStackNavigationProp<any>>();
     const isFocused = useIsFocused();
     const { userId, isAuthenticated, isGuest, user, refreshProfile } = useAuth();
-    const { isPro, proTrial } = useSubscription();
+    const { isPro } = useSubscription();
     // Account avatar in the search bar (as in Keep/Gmail): the initial of the name
     // or e-mail when signed in, a person icon for guests.
     const signedIn = isAuthenticated && !isGuest;
@@ -64,8 +61,6 @@ export const NotesListScreen = () => {
     // on large screens), so nothing may be measured once at import time.
     const { width: windowWidth, height: screenHeight, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
-    // Large text (130%+) drops secondary copy; the grid takes fewer columns (notesGridLayout).
-    const largeText = fontScale >= 1.3;
     const netInfo = useNetInfo();
     // `null` means not known yet; only a definite "no" shows the offline note.
     const isOffline = netInfo.isConnected === false;
@@ -100,7 +95,6 @@ export const NotesListScreen = () => {
     const [showUnlockingOverlay, setShowUnlockingOverlay] = useState(false);
     const [unlockProgress, setUnlockProgress] = useState<number | null>(null);
     const [unlockErrorMessage, setUnlockErrorMessage] = useState<string | null>(null);
-    const [lockBannerDismissed, setLockBannerDismissed] = useState(false);
     const [dockInstanceKey, setDockInstanceKey] = useState(0);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const lastFetchAtRef = useRef(0);
@@ -145,32 +139,15 @@ export const NotesListScreen = () => {
         }, [fetchNotes, userId])
     );
 
-    // Free minutes: whether the next recording goes to the cloud is read on
-    // focus (Settings may have changed it), and the balance is refreshed at
-    // most every few seconds, not on every render.
-    const [cloudTranscription, setCloudTranscription] = useState(false);
+    // Keep plan and usage fresh for the recorder/editor's upfront cloud-limit
+    // checks, without putting a floating balance hint over the home list.
     const lastProfileRefreshRef = useRef(0);
     useFocusEffect(
         useCallback(() => {
-            let cancelled = false;
-            void (async () => {
-                try {
-                    const [provider, onDeviceChosen, enabled, onDeviceActive] = await Promise.all([
-                        getAIProvider(),
-                        getOnDeviceTranscription(),
-                        getTranscriptionEnabled(),
-                        isOnDeviceTranscriptionActive(),
-                    ]);
-                    if (!cancelled) setCloudTranscription(provider === 'vaulto_ai' && enabled && !onDeviceChosen && !onDeviceActive);
-                } catch {
-                    if (!cancelled) setCloudTranscription(false);
-                }
-            })();
             if (!isPro && Date.now() - lastProfileRefreshRef.current > PROFILE_REFRESH_MS) {
                 lastProfileRefreshRef.current = Date.now();
                 void refreshProfile();
             }
-            return () => { cancelled = true; };
         }, [isPro, refreshProfile])
     );
 
@@ -272,16 +249,34 @@ export const NotesListScreen = () => {
     };
 
     // Not tied to selection mode: the header stays laid out under the
-    // selection bar so the cards do not move.
-    const shouldShowLockBanner =
-        isAuthenticated &&
-        !isGuest &&
-        syncLocked &&
-        !lockBannerDismissed;
-    const shouldShowResetRecoveryBanner =
-        isAuthenticated
-        && !isGuest
-        && resetRecoveryPending;
+    // selection bar so the cards do not move. Every visible condition is
+    // derived from current auth/network/encryption state, never queued.
+    const shouldShowSyncLockedStatus = signedIn && syncLocked;
+    const homeStatusPresentation = useMemo(() => getHomeStatusPresentation({
+        signedIn,
+        isOffline,
+        syncLocked,
+        resetRecoveryPending,
+        lockedCount,
+    }), [isOffline, lockedCount, resetRecoveryPending, signedIn, syncLocked]);
+    const homeStatusKey = homeStatusPresentation.statuses.map(status => status.id).join('|');
+
+    const handleHomeStatusAction = (action: HomeStatusAction) => {
+        switch (action) {
+            case 'unlock':
+                setShowUnlockSyncModal(true);
+                break;
+            case 'sign-in':
+                navigation.navigate('SignIn');
+                break;
+            case 'review-recovery':
+                handleSettingsPress();
+                break;
+            case 'reset-access':
+                setShowResetSyncModal(true);
+                break;
+        }
+    };
 
     useEffect(() => {
         if (Platform.OS === 'android') {
@@ -291,17 +286,7 @@ export const NotesListScreen = () => {
 
     useEffect(() => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    }, [shouldShowLockBanner, shouldShowResetRecoveryBanner]);
-
-    useEffect(() => {
-        // A dismissal belongs only to the current lock session. A later remote
-        // enable/key rotation must surface the unlock action again.
-        setLockBannerDismissed(false);
-    }, [syncLocked, userId]);
-
-    const dismissLockBanner = useCallback(() => {
-        setLockBannerDismissed(true);
-    }, []);
+    }, [homeStatusKey]);
 
     const handleMicPress = () => {
         setIsVoiceRecorderVisible(true);
@@ -568,7 +553,13 @@ export const NotesListScreen = () => {
     );
     const searchHighlightTerms = useMemo(() => listSearchTerms(searchQuery), [searchQuery]);
     // First launch: nothing to search yet, so the bar keeps only the avatar.
+    // This layout decision stays independent of transient status/Undo UI.
     const isWelcomeEmpty = canShowEmptyState && !searchQuery.trim() && lockedCount === 0 && !syncLocked;
+    const shouldShowWelcomeHint = isWelcomeEmpty
+        && homeStatusPresentation.statuses.length === 0
+        && !pendingDeleteIds
+        && !isSelectionMode
+        && !isVoiceRecorderVisible;
 
     // Split notes into two columns for masonry layout
     // Sort pinned notes first
@@ -621,6 +612,12 @@ export const NotesListScreen = () => {
         noteCount: orderedNotes.length,
     });
     const gridWidthStyle = { width: grid.width };
+    // Unlike a sparse masonry group, status copy keeps the grid's full content
+    // width even when only one note column is occupied on a tablet.
+    const homeStatusContentWidth = Math.max(
+        0,
+        Math.min(GRID_MAX_WIDTH, windowWidth - insets.left - insets.right - spacing.m * 2),
+    );
     const toColumns = (list: typeof sortedNotes) => {
         const columns: (typeof sortedNotes)[] = Array.from({ length: grid.usedColumns }, () => []);
         list.forEach((note, index) => {
@@ -639,24 +636,6 @@ export const NotesListScreen = () => {
                 : []),
         ]
         : [{ key: 'all', title: null, columns: toColumns(otherNotes) }];
-
-    // Guests and free accounts: "N min left" by the record button once the
-    // free cloud minutes run low, and only while recordings go to the cloud.
-    const remainingSeconds = user?.transcription_remaining_seconds;
-    const backendPro = (user as any)?.is_pro === true || String((user as any)?.plan ?? '').toLowerCase() === 'pro';
-    const minutesHint = !isPro && !backendPro && cloudTranscription && !!user
-        && typeof remainingSeconds === 'number'
-        && (user.transcription_total_seconds ?? 0) <= UNLIMITED_SECONDS
-        && remainingSeconds <= LOW_MINUTES_SECONDS
-        ? (remainingSeconds > 0
-            ? t('notes.freeMinutesLeft', '{{minutes}} min left', { minutes: Math.max(1, Math.round(remainingSeconds / 60)) })
-            : t('notes.freeMinutesUsed', 'Free minutes used up'))
-        : null;
-    // The same quiet line is the natural moment to mention the no-card Pro trial.
-    const minutesHintOffersTrial = !!minutesHint && signedIn && proTrial.available;
-    const minutesHintText = minutesHint && minutesHintOffersTrial
-        ? `${minutesHint} · ${t('notes.tryProFree', 'Try Pro free')}`
-        : minutesHint;
 
     // Check if all selected notes are pinned
     const selectedNotes = sortedNotes.filter(n => selectedNoteIds.has(n.id));
@@ -746,119 +725,8 @@ export const NotesListScreen = () => {
                 importantForAccessibility={isSelectionMode ? 'no-hide-descendants' : 'auto'}
             >
             <View style={styles.topBar} />
-            {/* Banners and search keep a readable width on tablets. */}
+            {/* Search and current status keep readable, grid-aligned widths. */}
             <View style={styles.headerColumn}>
-            {/* Offline: say that nothing is lost, sync just waits for the network. */}
-            {isOffline && (
-                <View style={styles.offlinePill} accessibilityLiveRegion="polite">
-                    <MaterialIcons name="cloud-off" size={14} color={colors.textTertiary} />
-                    <Text style={styles.offlineText} numberOfLines={2}>
-                        {signedIn
-                            ? t('notes.offlineSync', 'Offline. Changes are saved and will sync later.')
-                            : t('notes.offline', 'Offline. Notes and on-device features still work.')}
-                    </Text>
-                </View>
-            )}
-            {/* Signed out but notes were kept: they are on the phone, just not readable yet. */}
-            {!signedIn && lockedCount > 0 && (
-                <View style={styles.lockBanner}>
-                    <View style={styles.lockBannerHeader}>
-                        <View style={styles.lockBannerTextWrap}>
-                            <Text style={styles.lockBannerTitle}>
-                                {t('notes.keptLockedTitle', 'Account notes kept on this device: {{count}}', { count: lockedCount })}
-                            </Text>
-                            <Text style={styles.lockBannerText}>
-                                {t('notes.keptLockedText', 'They are encrypted. Sign in to your account to open them.')}
-                            </Text>
-                        </View>
-                    </View>
-                    <View style={styles.lockActionsRow}>
-                        <TouchableOpacity
-                            style={styles.lockActionPrimary}
-                            onPress={() => navigation.navigate('SignIn')}
-                            activeOpacity={0.85}
-                        >
-                            <Text style={styles.lockActionPrimaryText}>{t('auth.signIn', 'Sign In')}</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            )}
-            {shouldShowResetRecoveryBanner && (
-                <View style={styles.lockBanner}>
-                    <View style={styles.lockBannerHeader}>
-                        <View style={styles.lockBannerTextWrap}>
-                            <Text style={styles.lockBannerTitle}>
-                                {t('notes.resetRecoveryTitle', 'Encrypted vault was reset')}
-                            </Text>
-                            <Text style={styles.lockBannerText}>
-                                {t('notes.resetRecoveryDescription', 'Your retained notes are local-only and sync is paused. Choose how to recover them in Settings.')}
-                            </Text>
-                        </View>
-                    </View>
-                    <View style={styles.lockActionsRow}>
-                        <TouchableOpacity
-                            style={styles.lockActionPrimary}
-                            onPress={handleSettingsPress}
-                            activeOpacity={0.85}
-                        >
-                            <Text style={styles.lockActionPrimaryText}>
-                                {t('notes.reviewRecovery', 'Review options')}
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            )}
-            {shouldShowLockBanner && (
-                <View style={styles.lockBanner}>
-                    <TouchableOpacity
-                        onPress={dismissLockBanner}
-                        style={styles.lockBannerClose}
-                        activeOpacity={0.75}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('a11y.close', 'Close')}
-                    >
-                        <MaterialIcons name="close" size={18} color={colors.textTertiary} />
-                    </TouchableOpacity>
-                    <View style={styles.lockBannerHeader}>
-                        <View style={styles.lockBannerTextWrap}>
-                            <Text style={styles.lockBannerTitle}>
-                                {t("notes.syncLocked")}
-                            </Text>
-                            {/* Large text: the title and Unlock say enough; the
-                                explanation took half the screen (P2-16). Unlock
-                                opens the same explanation. */}
-                            {!largeText && (
-                                <Text style={styles.lockBannerText}>
-                                    {encryptionBundle?.secret_mode === 'recovery_code'
-                                        ? t("notes.unlockWithKey", "Enter your recovery key to show them on this device.")
-                                        : t("notes.unlockToRestore")}
-                                    {/* Nothing uploads while locked: new notes stay on this phone only. */}
-                                    {` ${t('notes.lockedNotBackedUp', 'Until then, new notes are not backed up.')}`}
-                                </Text>
-                            )}
-                        </View>
-                    </View>
-                    <View style={styles.lockActionsRow}>
-                        <TouchableOpacity
-                            style={styles.lockActionPrimary}
-                            onPress={() => setShowUnlockSyncModal(true)}
-                            activeOpacity={0.85}
-                        >
-                            <Text style={styles.lockActionPrimaryText}>{t("settings.ui.unlock")}</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={styles.lockActionSecondary}
-                            onPress={() => setShowResetSyncModal(true)}
-                            activeOpacity={0.7}
-                        >
-                            <Text style={styles.lockActionSecondaryText}>
-                                {t("settings.ui.resetAccess")}
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            )}
             <Animated.View style={[styles.searchContainer, { height: searchBarHeight, opacity: searchBarHeight.interpolate({ inputRange: [0, SEARCH_BAR_HEIGHT], outputRange: [0, 1] }) }]}>
                 <View style={[styles.searchBar, isWelcomeEmpty && styles.searchBarBare]}>
                     {!isWelcomeEmpty && (
@@ -899,6 +767,12 @@ export const NotesListScreen = () => {
                     </TouchableOpacity>
                 </View>
             </Animated.View>
+            <HomeStatusArea
+                presentation={homeStatusPresentation}
+                contentWidth={homeStatusContentWidth}
+                usesRecoveryKey={encryptionBundle?.secret_mode === 'recovery_code'}
+                onAction={handleHomeStatusAction}
+            />
             {/* Tag filter: one tap narrows the list to a #tag, like Keep's labels. */}
             {/* Folds away together with the search bar: left alone, the chips
                 floated over cards cut off under them. */}
@@ -906,6 +780,9 @@ export const NotesListScreen = () => {
                 <Animated.View
                     style={{
                         overflow: 'hidden',
+                        width: '100%',
+                        maxWidth: 760,
+                        alignSelf: 'center',
                         height: searchBarHeight.interpolate({ inputRange: [0, SEARCH_BAR_HEIGHT], outputRange: [0, TAG_ROW_HEIGHT] }),
                         opacity: searchBarHeight.interpolate({ inputRange: [0, SEARCH_BAR_HEIGHT], outputRange: [0, 1] }),
                     }}
@@ -1002,8 +879,8 @@ export const NotesListScreen = () => {
                             message={searchQuery.trim()
                                 ? t("notes.noSearchResults", "No notes match your search")
                                 : syncLocked
-                                    // The banner above already asks for the key: don't repeat it.
-                                    ? shouldShowLockBanner
+                                    // The status above already asks for the key: don't repeat it.
+                                    ? shouldShowSyncLockedStatus
                                         ? t('notes.lockedListHint', 'Your notes will appear here once they are unlocked.')
                                         : encryptionBundle?.secret_mode === 'recovery_code'
                                             ? t('notes.unlockWithKey', 'Enter your recovery key to show them on this device.')
@@ -1071,7 +948,7 @@ export const NotesListScreen = () => {
             </ScrollView>
 
             {/* First launch: the one thing to do, right above the button that does it. */}
-            {isWelcomeEmpty && !isSelectionMode && !isVoiceRecorderVisible && (
+            {shouldShowWelcomeHint && (
                 <View
                     pointerEvents="box-none"
                     style={[styles.welcomeHintContainer, { bottom: Math.max(insets.bottom, spacing.m) + spacing.m + DOCK_HEIGHT + spacing.s }]}
@@ -1089,31 +966,6 @@ export const NotesListScreen = () => {
                             {'\u00A0'}
                             <MaterialIcons name="south" size={16} color={colors.primary} />
                         </Text>
-                    </TouchableOpacity>
-                </View>
-            )}
-
-            {/* Few free minutes left: one quiet line above the record button; tap for Settings
-                (or the paywall, when it also offers the no-card trial). */}
-            {!!minutesHint && !isWelcomeEmpty && !isSelectionMode && !isVoiceRecorderVisible && (
-                <View
-                    pointerEvents="box-none"
-                    style={[styles.minutesHintContainer, { bottom: Math.max(insets.bottom, spacing.m) + spacing.m + DOCK_HEIGHT + spacing.s }]}
-                >
-                    <TouchableOpacity
-                        style={styles.minutesHint}
-                        onPress={minutesHintOffersTrial ? () => navigation.navigate('Paywall') : handleSettingsPress}
-                        activeOpacity={0.7}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel={minutesHintText ?? undefined}
-                    >
-                        <MaterialIcons
-                            name={minutesHintOffersTrial ? 'workspace-premium' : 'graphic-eq'}
-                            size={14}
-                            color={minutesHintOffersTrial ? colors.primary : colors.textSecondary}
-                        />
-                        <Text style={styles.minutesHintText} numberOfLines={1}>{minutesHintText}</Text>
                     </TouchableOpacity>
                 </View>
             )}
@@ -1301,87 +1153,6 @@ const styles = createStyles(() => ({
         flexDirection: 'row',
         alignItems: 'center',
     },
-    // Offline is a status, not an alarm: one quiet line above the list.
-    offlinePill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        marginHorizontal: spacing.m,
-        marginBottom: spacing.s,
-        paddingHorizontal: spacing.m,
-    },
-    offlineText: {
-        flexShrink: 1,
-        fontSize: 13,
-        lineHeight: 18,
-        color: colors.textSecondary,
-        textAlign: 'center',
-    },
-    // Banners read like a short note from the app: text first, one clear action.
-    lockBanner: {
-        marginHorizontal: spacing.m,
-        marginBottom: spacing.m,
-        paddingHorizontal: spacing.m,
-        paddingVertical: 14,
-        borderRadius: 14,
-        backgroundColor: colors.surface,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: isDarkScheme() ? colors.surface : colors.border,
-    },
-    lockBannerHeader: {
-        paddingEnd: spacing.xl,
-    },
-    lockBannerTextWrap: {
-        gap: 4,
-    },
-    lockBannerTitle: {
-        fontSize: 15,
-        lineHeight: 20,
-        fontWeight: '600',
-        color: colors.text,
-    },
-    lockBannerText: {
-        fontSize: 13,
-        lineHeight: 18,
-        color: colors.textSecondary,
-    },
-    lockBannerClose: {
-        position: 'absolute',
-        top: spacing.s,
-        end: spacing.s,
-        padding: spacing.xs,
-        zIndex: 2,
-    },
-    lockActionPrimary: {
-        justifyContent: 'center',
-        backgroundColor: colors.primary,
-        minHeight: 40,
-        paddingHorizontal: 18,
-        borderRadius: 20,
-    },
-    lockActionPrimaryText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: colors.onPrimary,
-    },
-    lockActionsRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: spacing.s,
-        marginTop: 12,
-    },
-    lockActionSecondary: {
-        minHeight: 40,
-        justifyContent: 'center',
-        paddingHorizontal: 12,
-    },
-    lockActionSecondaryText: {
-        fontSize: 14,
-        fontWeight: '500',
-        color: colors.textSecondary,
-    },
     syncButton: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1406,6 +1177,9 @@ const styles = createStyles(() => ({
     },
     searchContainer: {
         overflow: 'hidden',
+        width: '100%',
+        maxWidth: 760,
+        alignSelf: 'center',
         paddingHorizontal: spacing.m,
         justifyContent: 'center',
         marginTop: 0, // No margin, highest possible position
@@ -1450,31 +1224,6 @@ const styles = createStyles(() => ({
     sectionTitleFollowing: {
         marginTop: spacing.m,
     },
-    minutesHintContainer: {
-        position: 'absolute',
-        left: spacing.m,
-        right: spacing.m,
-        alignItems: 'center',
-        zIndex: 19,
-        elevation: 19,
-    },
-    minutesHint: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        minHeight: 28,
-        paddingHorizontal: 12,
-        borderRadius: 14,
-        backgroundColor: isDarkScheme() ? colors.surfaceElevated : colors.surface,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: isDarkScheme() ? colors.borderHover : colors.border,
-    },
-    minutesHintText: {
-        fontSize: 12,
-        fontWeight: '500',
-        color: colors.textSecondary,
-        fontVariant: ['tabular-nums'],
-    },
     masonryContainer: {
         flexDirection: 'row',
         justifyContent: 'space-between',
@@ -1517,7 +1266,7 @@ const styles = createStyles(() => ({
     },
     headerColumn: {
         width: '100%',
-        maxWidth: 760,
+        maxWidth: GRID_MAX_WIDTH,
         alignSelf: 'center',
     },
     column: {

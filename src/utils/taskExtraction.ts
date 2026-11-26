@@ -256,19 +256,47 @@ const timeOccursInSource = (time: string, source: string): boolean => {
         .some((match) => Number(match[1]) === hour && Number(match[2]) === minute);
 };
 
-/** Checklist items already in the note (checked or not), normalized for comparison. */
-export const checklistTitlesFromMarkdown = (markdown: string): Set<string> => {
-    const titles = new Set<string>();
+/** Checklist items already in the note, normalized for comparison. Both word
+ * orders of a "title — due" line are kept: the agent writes the due date first
+ * ("Tomorrow 9:00 — call Anna"), the Find-tasks button writes it last
+ * ("Call Anna — Fri, Nov 27"). */
+export const checklistTitlesFromMarkdown = (markdown: string): string[] => {
+    const titles: string[] = [];
     for (const line of (markdown || '').split('\n')) {
         const match = line.match(/^\s*[-*+]\s+\[[ xX]\]\s+(.+)$/);
-        // Items added by "Find tasks" carry " — <due>"; the title is what is compared.
-        if (match) titles.add(normalizeTitle(match[1].split(' — ')[0]));
+        if (!match) continue;
+        titles.push(normalizeTitle(match[1]));
+        for (const part of match[1].split(/\s+—\s+/)) {
+            const title = normalizeTitle(part);
+            if (title) titles.push(title);
+        }
     }
     return titles;
 };
 
-export const isTaskInNote = (task: Pick<ExtractedTask, 'title'>, existing: Set<string>): boolean =>
-    existing.has(normalizeTitle(task.title));
+/**
+ * A task counts as already in the note when one existing checklist item covers
+ * every word of the task's title — the model shortens or reorders ("Tomorrow
+ * 9:00 — call Anna about the contract" in the note vs "Call Anna about the
+ * contract" from extraction). A single-word title needs an exact item match:
+ * "Book" must not count as "Book hotel", that is a different task.
+ */
+export const isTaskInNote = (task: Pick<ExtractedTask, 'title'>, existing: string[] | Set<string>): boolean => {
+    const taskWords = new Set(wordsOf(task.title).map(stem));
+    if (!taskWords.size) return false;
+    const exact = normalizeTitle(task.title);
+    for (const entry of existing) {
+        if (entry === exact) return true;
+        if (taskWords.size < 2) continue;
+        const entryWords = new Set(wordsOf(entry).map(stem));
+        let covered = true;
+        for (const word of taskWords) {
+            if (!entryWords.has(word)) { covered = false; break; }
+        }
+        if (covered) return true;
+    }
+    return false;
+};
 
 export const tasksToChecklistMarkdown = (
     tasks: ExtractedTask[],
