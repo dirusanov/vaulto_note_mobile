@@ -733,7 +733,8 @@
       "quoted": "“{{quote}}”",
       "listen": "收听",
       "listenA11y": "收听说这句话的地方：{{quote}}",
-      "chip": "任务"
+      "chip": "任务",
+      "alreadyInNote": "这些任务已在笔记中"
     },
     "protected": {
       "protectNote": "保护笔记",

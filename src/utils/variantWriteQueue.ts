@@ -12,6 +12,8 @@ export type VariantWriteTask<T> = () => Promise<T>;
 
 export interface VariantWriteQueue {
     enqueue: <T>(variantId: string, task: VariantWriteTask<T>) => Promise<T>;
+    /** Drops every tail (a note switch: queued writes belong to the old note). */
+    reset: () => void;
 }
 
 export const createVariantWriteQueue = (): VariantWriteQueue => {
@@ -25,6 +27,9 @@ export const createVariantWriteQueue = (): VariantWriteQueue => {
             const run = previous.then(task, task);
             tails[variantId] = run.then(() => undefined, () => undefined);
             return run;
+        },
+        reset: () => {
+            for (const key of Object.keys(tails)) delete tails[key];
         },
     };
 };

@@ -696,6 +696,8 @@ interface PendingVoiceInsertion {
     variantId: string;
     baseContent: string;
     dictationContent: string;
+    /** The dictated words, kept to recompose inside the variant write. */
+    insertedText?: string;
 }
 
 interface AgentQueueTask {
@@ -2257,6 +2259,10 @@ export const NoteEditScreen = () => {
         }
 
         setNoteViewReady(false);
+        // Any queued write belongs to the note that was on screen; drop the
+        // tails and the committed-text memory together with the note itself.
+        variantWriteQueue.reset();
+        lastWrittenContentRef.current = {};
         const targetNote = routeNoteId
             ? notes.find((note) => note.id === routeNoteId) || null
             : null;
@@ -2952,11 +2958,19 @@ export const NoteEditScreen = () => {
     ): Promise<boolean> => {
         const persist = options?.persist ?? true;
         const updateHistoryState = options?.updateHistory ?? true;
+        // The write belongs to the note it was issued for: a route switch must
+        // not let a queued write land in the next note through the mutable ref.
+        const issuedForNoteId = localNoteIdRef.current;
         // One at a time per variant, in call order: this is a read-modify-
         // write, and parallel writers (an echo, a dictation preview, a tag
         // line) would otherwise resolve the same base and the slower one
         // would persist its older text over the newer result.
         return variantWriteQueue.enqueue(variantId, async () => {
+            if (localNoteIdRef.current !== issuedForNoteId) {
+                // The screen moved to another note; this write is not its
+                // business. Nothing is persisted and no editor state is touched.
+                return false;
+            }
             const currentVariantContent = resolveVariantContent(variantId);
             const sanitizedText = stripAudioEmbedsFromRichContent(
                 typeof newText === 'function' ? newText(currentVariantContent) : newText
@@ -3069,6 +3083,9 @@ export const NoteEditScreen = () => {
             variantId,
             baseContent,
             dictationContent,
+            // Composed again inside the write from the committed text, so a
+            // write queued ahead cannot be overwritten by this snapshot.
+            insertedText: normalizedText,
         };
 
         // Register pending so we know where to append when finished
@@ -3083,35 +3100,52 @@ export const NoteEditScreen = () => {
         const normalizedText = dictatedText.trim();
         if (!normalizedText) return false;
 
-        const baseContent = resolveVariantContent(variantId);
-        const newText = buildInsertedTextForVariant(variantId, baseContent, normalizedText);
-        return await setVariantContentWithOptions(variantId, newText, {
-            persist: true,
-            updateHistory: true,
-        });
-    }, [buildInsertedTextForVariant, resolveVariantContent, setVariantContentWithOptions]);
+        // Composed inside the write from the committed text: a caller that
+        // resolved the base earlier must not write it over a newer result.
+        return await setVariantContentWithOptions(
+            variantId,
+            (committed) => buildInsertedTextForVariant(variantId, committed, normalizedText),
+            {
+                persist: true,
+                updateHistory: true,
+            },
+        );
+    }, [buildInsertedTextForVariant, setVariantContentWithOptions]);
 
     const finalizePendingInsertionAsDictation = useCallback(async (
         variantId: string,
         recordingId?: string,
         fallbackText?: string
     ): Promise<boolean> => {
-        const { pending, dictationContent, contentWithoutPending } = resolvePendingInsertionContext(variantId, recordingId);
+        const { pending } = resolvePendingInsertionContext(variantId, recordingId);
         if (recordingId && pending) {
             pendingVoiceInsertionsRef.current.delete(recordingId);
-            return await setVariantContentWithOptions(variantId, dictationContent, {
-                persist: true,
-                updateHistory: true,
-            });
+            // Recomposed from the committed text inside the write; the recorded
+            // snapshot (dictationContent) is only the fallback shape of it.
+            return await setVariantContentWithOptions(
+                variantId,
+                (committed) => buildInsertedTextForVariant(
+                    variantId,
+                    committed,
+                    pending.insertedText ?? pending.dictationContent,
+                ),
+                {
+                    persist: true,
+                    updateHistory: true,
+                },
+            );
         }
 
         const textToInsert = (fallbackText || '').trim();
         if (!textToInsert) return false;
-        const textWithFallback = buildInsertedTextForVariant(variantId, contentWithoutPending, textToInsert);
-        return await setVariantContentWithOptions(variantId, textWithFallback, {
-            persist: true,
-            updateHistory: true,
-        });
+        return await setVariantContentWithOptions(
+            variantId,
+            (committed) => buildInsertedTextForVariant(variantId, committed, textToInsert),
+            {
+                persist: true,
+                updateHistory: true,
+            },
+        );
     }, [buildInsertedTextForVariant, resolvePendingInsertionContext, setVariantContentWithOptions]);
 
     const navigateBackToList = useCallback(() => {
@@ -4184,20 +4218,25 @@ export const NoteEditScreen = () => {
             return;
         }
         haptics.success();
-        const checklist = tasksToChecklistMarkdown(fresh, formatTaskDue);
-        const next = isRichHtmlContent(base) || !base.trim()
-            ? `${base}${markdownToTiptapHtml(checklist)}`
-            : `${base.replace(/\s+$/, '')}\n\n${checklist}`;
-        syncVisibleContent(next);
-        handleContentChange(next);
         const variantId = activeVariantIdRef.current;
+        const checklist = tasksToChecklistMarkdown(fresh, formatTaskDue);
+        // Composed inside the variant write queue from the committed text:
+        // a transcription or tag write queued ahead must survive this append.
+        await setVariantContentWithOptions(
+            variantId,
+            (committed) => (isRichHtmlContent(committed) || !committed.trim()
+                ? `${committed}${markdownToTiptapHtml(checklist)}`
+                : `${committed.replace(/\s+$/, '')}\n\n${checklist}`),
+            { persist: true, updateHistory: true },
+        );
+        const written = resolveVariantContent(variantId);
         // The transient slot with Undo: this is a content change the user may
         // want to take back without hunting for the checkboxes again.
         showVoiceEditSummary(
             t('edit.tasks.added', 'Tasks added to the note: {{count}}', { count: fresh.length }),
-            () => undoVoiceContentEditRef.current?.(variantId, next, base),
+            () => { void undoVoiceContentEditRef.current?.(variantId, written, base); return Promise.resolve(); },
         );
-    }, [closeTasksSheet, editMode, flushVisualEditorContent, formatTaskDue, handleContentChange, showVoiceEditSummary, syncVisibleContent, t]);
+    }, [closeTasksSheet, editMode, flushVisualEditorContent, formatTaskDue, resolveVariantContent, setVariantContentWithOptions, showVoiceEditSummary, t]);
 
     const handleAddTaskToCalendar = useCallback(async (task: ExtractedTask): Promise<boolean> => {
         const event = taskToCalendarEvent(task);
@@ -4259,7 +4298,7 @@ export const NoteEditScreen = () => {
         // What the version shows once selected.
         const draft = variantId === 'original' ? undefined : improvementDraftsRef.current[variantId];
         const visibleContent = variantId === 'original'
-            ? stripAudioEmbedsFromRichContent(existingNote?.content || '')
+            ? stripAudioEmbedsFromRichContent(resolveVariantContent('original') || existingNote?.content || '')
             : stripAudioEmbedsFromRichContent(
                 draft !== undefined ? draft : (noteImprovements.find(i => i.id === variantId)?.content || '')
             );
@@ -4306,7 +4345,7 @@ export const NoteEditScreen = () => {
                 .catch((error) => console.error('Failed to mark the selected version active:', error));
         }
         return true;
-    }, [activeVariantId, existingNote?.content, existingNote?.title, flushNoteTitleSave, noteImprovements, resolveImprovementVariantTitle, saveNote, localNoteId, setActiveVariant, showSaveFailedAlert, syncVisibleContent, syncVisibleTitle]);
+    }, [activeVariantId, existingNote?.content, existingNote?.title, flushNoteTitleSave, noteImprovements, resolveImprovementVariantTitle, resolveVariantContent, saveNote, localNoteId, setActiveVariant, showSaveFailedAlert, syncVisibleContent, syncVisibleTitle]);
     const handleVariantSelectRef = useRef(handleVariantSelect);
     handleVariantSelectRef.current = handleVariantSelect;
 
@@ -4386,11 +4425,16 @@ export const NoteEditScreen = () => {
     /** Puts a version's text back as it was before a voice edit, unless it was edited since. */
     const undoVoiceContentEdit = useCallback(async (variantId: string, written: string, before: string) => {
         const tools = voiceEditToolsRef.current;
-        if (!areTextsEquivalent(tools.resolveVariantContent(variantId), written)) {
-            showToast(t('edit.voiceEdit.undoStale', 'The note has changed since. Use Undo in the editor instead.'), 3500);
-            return;
-        }
-        await tools.setVariantContentWithOptions(variantId, before, { persist: true, updateHistory: true });
+        // The check and the revert run inside the same queued write: a write
+        // queued ahead commits before this one runs, and its result must be
+        // seen (and kept) by the stale check.
+        await tools.setVariantContentWithOptions(variantId, (committed) => {
+            if (!areTextsEquivalent(committed, written)) {
+                showToast(t('edit.voiceEdit.undoStale', 'The note has changed since. Use Undo in the editor instead.'), 3500);
+                return committed;
+            }
+            return before;
+        }, { persist: true, updateHistory: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [t]);
     // Defined after the tasks handler: that one undoes through this ref.
@@ -8740,7 +8784,13 @@ export const NoteEditScreen = () => {
                 activeId={activeVariantId}
                 onClose={() => setShowVersionsSheet(false)}
                 onSelect={(id) => { void requestVariantSwitch(id); }}
-                onCompare={(id) => { void requestVariantSwitch(id).finally(() => openCompareForActive()); }}
+                onCompare={(id) => {
+                    void requestVariantSwitch(id).then((switched) => {
+                        // A failed save keeps the old version on screen: the
+                        // diff must compare what is actually being read.
+                        if (switched || id === activeVariantIdRef.current) openCompareForActive();
+                    });
+                }}
                 onDelete={(id) => { void requestDeleteVariant(id); }}
                 onMakeMain={handleMakeVariantMain}
                 onCopyToNewNote={(id) => { void handleCopyVariantToNewNote(id); }}

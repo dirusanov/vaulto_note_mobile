@@ -737,7 +737,8 @@
       "quoted": "«{{quote}}»",
       "listen": "Escuchar",
       "listenA11y": "Escuchar dónde se dijo: {{quote}}",
-      "chip": "Tareas"
+      "chip": "Tareas",
+      "alreadyInNote": "Estas tareas ya están en la nota"
     },
     "protected": {
       "protectNote": "Proteger nota",

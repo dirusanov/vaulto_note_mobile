@@ -736,7 +736,8 @@
       "quoted": "„{{quote}}“",
       "listen": "Anhören",
       "listenA11y": "Anhören, wo das gesagt wurde: {{quote}}",
-      "chip": "Aufgaben"
+      "chip": "Aufgaben",
+      "alreadyInNote": "Diese Aufgaben sind bereits in der Notiz"
     },
     "protected": {
       "protectNote": "Notiz schützen",

@@ -10,6 +10,13 @@
 - Compare lives in the version's own menu ("More options"); the version row is one calm button without the "2/2" counter that read like task progress.
 - "Tasks" review is now also one tap away in typed notes, not only in voice notes.
 
+### Fixed (added after code review)
+
+- Every queued variant write is bound to the note it was issued for, and switching notes drops the queue: a write from note A can no longer land in note B.
+- Dictation insertions, "Add tasks", and Undo now compose and check inside the write queue too (a write queued ahead can no longer be overwritten).
+- Switching to the original reads the committed text, not the load-time snapshot.
+- Compare only opens when the version switch actually succeeded.
+
 ## [1.0.112] - 2026-11-23
 
 ### Fixed

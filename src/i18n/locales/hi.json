@@ -736,7 +736,8 @@
       "quoted": "“{{quote}}”",
       "listen": "सुनें",
       "listenA11y": "सुनें कि यह कहाँ कहा गया: {{quote}}",
-      "chip": "काम"
+      "chip": "काम",
+      "alreadyInNote": "ये कार्य पहले से नोट में मौजूद हैं"
     },
     "protected": {
       "protectNote": "नोट सुरक्षित करें",

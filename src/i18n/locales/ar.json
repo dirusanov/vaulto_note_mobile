@@ -744,7 +744,8 @@
       "quoted": "«{{quote}}»",
       "listen": "استمع",
       "listenA11y": "استمع إلى موضع قول هذا: {{quote}}",
-      "chip": "المهام"
+      "chip": "المهام",
+      "alreadyInNote": "هذه المهام موجودة بالفعل في الملاحظة"
     },
     "protected": {
       "protectNote": "حماية الملاحظة",

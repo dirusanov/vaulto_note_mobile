@@ -733,7 +733,8 @@
       "quoted": "「{{quote}}」",
       "listen": "聞く",
       "listenA11y": "この内容が話された箇所を聞く：{{quote}}",
-      "chip": "タスク"
+      "chip": "タスク",
+      "alreadyInNote": "これらのタスクはすでにノートにあります"
     },
     "protected": {
       "protectNote": "ノートを保護",
