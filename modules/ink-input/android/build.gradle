@@ -18,6 +18,8 @@ dependencies {
   // Front-buffered rendering for the stroke under the pen (InkLiveView).
   implementation 'androidx.graphics:graphics-core:1.0.4'
   implementation 'androidx.input:input-motionprediction:1.0.0'
+  // Handwriting recognition on the device (InkRecognizer); models download on first use.
+  implementation 'com.google.mlkit:digital-ink-recognition:19.0.0'
 }
 
 dependencies {

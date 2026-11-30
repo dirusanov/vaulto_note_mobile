@@ -119,6 +119,8 @@ export type DrawingAction =
      */
     | { type: 'transformSelection'; selection: Selection; transform: SelectionTransform; boxes: TextBox[] }
     | { type: 'deleteSelection'; selection: Selection }
+    /** Handwriting read as text: these strokes give way to the label, as one undo step. */
+    | { type: 'convertToText'; strokes: number[]; text: InkText }
     /** Copies the selection, offset by (dx, dy), to the top; the copies are the last items. */
     | { type: 'duplicateSelection'; selection: Selection; dx: number; dy: number }
     | { type: 'recolorSelection'; selection: Selection; color: string }
@@ -316,6 +318,17 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
                 ...state.content,
                 strokes: state.content.strokes.map((stroke, index) => (pickedStrokes.has(index) ? transformStroke(stroke, transform) : stroke)),
                 texts: state.content.texts.map((item, index) => (pickedTexts.has(index) ? transformText(item, boxes[index], transform) : item)),
+            });
+        }
+        case 'convertToText': {
+            const gone = new Set(action.strokes.filter((index) => state.content.strokes[index]));
+            if (!gone.size || !action.text.text.trim()) {
+                return state;
+            }
+            return commit(state, {
+                ...state.content,
+                strokes: state.content.strokes.filter((_stroke, index) => !gone.has(index)),
+                texts: [...state.content.texts, action.text],
             });
         }
         case 'deleteSelection': {

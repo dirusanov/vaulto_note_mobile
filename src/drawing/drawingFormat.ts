@@ -27,6 +27,8 @@ export type DrawingDocument = {
     strokes: InkStroke[];
     texts?: InkText[];
     paper?: PaperStyle;
+    /** Handwriting read on the device, for search and AI (see handwriting.ts). */
+    recognized?: { sig: string; text: string };
     /**
      * Where the tapped drawing sits in the editor document (not stored). A
      * pasted copy has the same id, so the edit goes back to this exact node.
@@ -164,12 +166,16 @@ export const parseDrawingSrc = (src: string | null | undefined): DrawingDocument
                 layout: PAPER_LAYOUTS[Number(parsed.p[2])] || LEGACY_PAPER.layout,
             }
             : LEGACY_PAPER;
+        const recognized = Array.isArray(parsed.r) && typeof parsed.r[0] === 'string' && typeof parsed.r[1] === 'string'
+            ? { sig: parsed.r[0], text: parsed.r[1] }
+            : undefined;
         return {
             id: parsed.id,
             width: Number(parsed.w) || 800,
             strokes: decodeStrokes(parsed.s, parsed.c, parsed.g),
             texts,
             paper,
+            ...(recognized ? { recognized } : {}),
         };
     } catch {
         return null;
@@ -338,6 +344,8 @@ export const buildDrawingSrc = (doc: DrawingDocument): string => {
         ...(doc.texts && doc.texts.length
             ? { t: doc.texts.map((item) => [Math.round(item.x * 10), Math.round(item.y * 10), Math.round(item.size * 10), item.color, item.text]) }
             : {}),
+        // Recognized handwriting [signature of the ink, text]; older versions drop it.
+        ...(doc.recognized && doc.recognized.text ? { r: [doc.recognized.sig, doc.recognized.text] } : {}),
         // Always stored: a drawing without `p` predates pages and opens as a canvas.
         p: [
             PAPER_PATTERNS.indexOf((doc.paper || DEFAULT_PAPER).pattern),
@@ -424,3 +432,4 @@ export const darkDrawingCssRule = (src: string): string | null => {
         .replace(/\\/g, '%5C').replace(/`/g, '%60').replace(/\$/g, '%24').replace(/[\r\n]/g, ' ');
     return `img[src*="${DRAWING_MARKER}"][src*="${doc.id}"]:not([src*="class='vp'"]) { filter: none; content: url("data:image/svg+xml;charset=utf-8,${data}"); }`;
 };
+

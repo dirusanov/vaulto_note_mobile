@@ -301,6 +301,41 @@ export const richContentToTaskAwarePlainText = (content: string): string =>
 export const richContentToReadableText = (content: string): string =>
     taskAwareText(content, { open: '☐ ', done: '☑ ', bullet: '• ' });
 
+/** Same as DRAWING_MARKER in drawing/drawingFormat.ts (not imported: this file stays dependency-light). */
+const DRAWING_MARKER = '#vaulto-drawing=';
+
+/**
+ * The words a drawing src carries: its typed labels and the handwriting the
+ * device recognized (payload keys `t` and `r`, see drawingFormat.ts).
+ */
+export const drawingWords = (src: string): string => {
+    const at = (src || '').indexOf(DRAWING_MARKER);
+    if (at === -1) return '';
+    try {
+        const payload = JSON.parse(decodeURIComponent(src.slice(at + DRAWING_MARKER.length)));
+        const labels: string[] = Array.isArray(payload?.t)
+            ? payload.t.map((raw: unknown) => (Array.isArray(raw) && typeof raw[4] === 'string' ? raw[4] : ''))
+            : [];
+        const recognized = Array.isArray(payload?.r) && typeof payload.r[1] === 'string' ? payload.r[1] : '';
+        return [...labels, recognized].map((part) => part.trim()).filter(Boolean).join('\n');
+    } catch {
+        return '';
+    }
+};
+
+/** The words of every drawing in note HTML, for search (one drawing per paragraph). */
+export const drawingWordsIn = (html: string): string => {
+    if (!html || html.indexOf(DRAWING_MARKER) === -1) return '';
+    const out: string[] = [];
+    html.replace(/<img\b[^>]*>/gi, (tag) => {
+        const src = /\ssrc=(["'])(.*?)\1/i.exec(tag);
+        const words = src ? drawingWords(src[2]) : '';
+        if (words) out.push(words);
+        return tag;
+    });
+    return out.join('\n\n');
+};
+
 export const richContentToAgentMarkdown = (content: string): string => {
     if (!content) {
         return '';
@@ -312,7 +347,16 @@ export const richContentToAgentMarkdown = (content: string): string => {
     }
 
     let normalized = sanitizedContent
-        .replace(/<img\b[^>]*>/gi, (match) => (getAudioEmbedAttributesFromHtml(match) ? '\n' : match))
+        .replace(/<img\b[^>]*>/gi, (match) => {
+            if (getAudioEmbedAttributesFromHtml(match)) return '\n';
+            // A drawing reaches the AI as its labels and recognized handwriting.
+            const src = /\ssrc=(["'])(.*?)\1/i.exec(match);
+            if (src && src[2].includes(DRAWING_MARKER)) {
+                const words = drawingWords(src[2]);
+                return words ? `<p>[Handwritten: ${escapeHtml(words).replace(/\n/g, ' / ')}]</p>` : '\n';
+            }
+            return match;
+        })
         .replace(/<div\b[^>]*data-audio-player=(["'])true\1[^>]*><\/div>/gi, '\n')
         .replace(/<style[\s\S]*?<\/style>/gi, '')
         .replace(/<script[\s\S]*?<\/script>/gi, '');

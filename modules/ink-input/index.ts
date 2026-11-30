@@ -91,3 +91,23 @@ export const takeUnfinishedInk = (): InkStrokeEvent[] => {
         return [];
     }
 };
+
+type InkRecognizerModule = {
+    inkModelStatus: (tag: string) => Promise<'unsupported' | 'missing' | 'ready'>;
+    downloadInkModel: (tag: string) => Promise<boolean>;
+    recognizeInk: (tag: string, lines: { strokes: number[][]; width: number; height: number }[]) => Promise<string[]>;
+};
+
+/**
+ * Handwriting recognition on the device (ML Kit, InkRecognizer.kt), or null
+ * where there is none (iOS for now, or an old native build without it).
+ */
+export const inkRecognizer: InkRecognizerModule | null = (() => {
+    if (Platform.OS !== 'android') return null;
+    try {
+        const native = requireNativeModule('InkInput') as Partial<InkRecognizerModule>;
+        return typeof native.recognizeInk === 'function' ? (native as InkRecognizerModule) : null;
+    } catch {
+        return null;
+    }
+})();

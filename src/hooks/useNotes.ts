@@ -27,7 +27,7 @@ import { useAuth } from './useAuth';
 import { generateUUID } from '../utils/uuid';
 import { syncService } from '../services/SyncService';
 import { AudioService } from '../services/AudioService';
-import { hasMeaningfulRichContent, richContentToPlainText } from '../utils/richContent';
+import { drawingWordsIn, hasMeaningfulRichContent, richContentToPlainText } from '../utils/richContent';
 import { listSearchTerms, matchesListQuery } from '../utils/noteSearch';
 import { plainVariantTitle } from '../i18n/variantLabels';
 import { sanitizeStepLabel } from '../i18n/variantLabels';
@@ -305,10 +305,10 @@ export const useNotes = () => {
     const searchableText = useCallback((note: Note): string => {
         const cached = searchTextCacheRef.current.get(note);
         if (cached !== undefined) return cached;
-        const parts = [note.title || '', richContentToPlainText(note.content || ''), note.transcription || ''];
+        const parts = [note.title || '', richContentToPlainText(note.content || ''), drawingWordsIn(note.content || ''), note.transcription || ''];
         for (const imp of note.improvements || []) {
             if (imp.deleted) continue;
-            parts.push(plainVariantTitle(imp.title) || '', richContentToPlainText(imp.content || ''));
+            parts.push(plainVariantTitle(imp.title) || '', richContentToPlainText(imp.content || ''), drawingWordsIn(imp.content || ''));
         }
         const text = parts.join('\n');
         searchTextCacheRef.current.set(note, text);

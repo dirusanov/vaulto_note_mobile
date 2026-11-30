@@ -71,7 +71,7 @@ import {
     traceTail,
 } from './ink';
 import {
-    IDENTITY_TRANSFORM, MAX_SELECTION_SCALE, MIN_SELECTION_SCALE, Selection, SelectionTransform, TextBox, isIdentityTransform,
+    IDENTITY_TRANSFORM, MAX_SELECTION_SCALE, MIN_SELECTION_SCALE, Selection, SelectionTransform, TextBox,
 } from './drawingModel';
 import { InkChunk, updateInkChunks } from './inkChunks';
 import { drawingBounds } from './drawingFormat';
@@ -1394,7 +1394,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 if (current === 'move' || current === 'scale' || current === 'rotate') {
                     const drag = selectionDrag.value;
                     const transform = { dx: drag.dx, dy: drag.dy, scale: drag.scale, angle: drag.angle, px: drag.px, py: drag.py };
-                    if (multiTouch.value || isIdentityTransform(transform)) {
+                    // Inline, not isIdentityTransform: this runs on the UI thread.
+                    if (multiTouch.value || (!transform.dx && !transform.dy && transform.scale === 1 && !transform.angle)) {
                         selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
                         return;
                     }

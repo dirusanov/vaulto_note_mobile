@@ -30,6 +30,8 @@ import { StoredDrawingPrefs, loadDrawingPrefs, saveDrawingPrefs } from './drawin
 import { PaperPicker } from './PaperPicker';
 import { pushRecentColor } from './colorMath';
 import { measureText } from './textLayout';
+import { RecognizedInk, groupIntoLines, inkSignature, labelForRecognized } from './handwriting';
+import { ensureModel, recognitionAvailable, recognizeDrawing, recognizeLines } from './recognizer';
 import { appAlert } from '../components/AppAlert';
 
 type Props = {
@@ -124,6 +126,11 @@ const peekParkedDrawing = (): ParkedDrawing | null =>
     parkedDrawing && Date.now() - parkedDrawing.at < PARKED_TTL_MS ? parkedDrawing : null;
 /** How long the app's own window must keep focus before the canvas counts as gone (see B2 effect). */
 const LOST_WINDOW_MS = 400;
+
+/** Writing is read this long after the last change (ms). */
+const RECOGNIZE_DELAY_MS = 1500;
+/** How long Done may wait for the last writing to be read (ms). */
+const SAVE_RECOGNIZE_WAIT_MS = 1200;
 
 const ACTIVE_TOOLS: ActiveTool[] = [...INK_TOOL_ORDER, 'eraser', 'text', 'lasso'];
 const isColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9A-Fa-f]{6}$/.test(value);
@@ -258,6 +265,32 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const [textEdit, setTextEdit] = useState<TextEdit | null>(null);
     const customColorUsed = useRef(false);
     const canvasRef = useRef<DrawingCanvasHandle | null>(null);
+    /** What the device last read in the writing (stored with the drawing for search and AI). */
+    const recognizedRef = useRef<RecognizedInk | undefined>(undefined);
+    const [converting, setConverting] = useState(false);
+    useEffect(() => {
+        recognizedRef.current = activeDocument?.recognized;
+    }, [activeDocument]);
+    // Reads the writing a moment after the pen stops, on the device, so a save
+    // already carries the text. Nothing runs where there is no recognizer.
+    useEffect(() => {
+        if (!open || !recognitionAvailable()) {
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            const ink = stateRef.current.content.strokes;
+            recognizeDrawing(ink, recognizedRef.current).then((result) => {
+                if (!cancelled && result && result.sig === inkSignature(stateRef.current.content.strokes)) {
+                    recognizedRef.current = result;
+                }
+            });
+        }, RECOGNIZE_DELAY_MS);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [open, strokes]);
     // The canvas's handle is gone by the time the editor's unmount effect parks
     // the session (refs detach first); its last one still reads the scroll.
     const lastCanvas = useRef<DrawingCanvasHandle | null>(null);
@@ -463,6 +496,38 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             texts: Array.from({ length: copied.texts }, (_, i) => allTexts.length + i),
         });
     };
+    const convertSelectionToText = async () => {
+        const picked = selection.strokes;
+        const ink = stateRef.current.content.strokes;
+        const lines = groupIntoLines(ink, picked);
+        if (!lines.length || converting) {
+            return;
+        }
+        setConverting(true);
+        try {
+            if (!(await ensureModel(true))) {
+                appAlert(
+                    t('drawing.recognizeUnavailableTitle', 'Can’t read handwriting'),
+                    t('drawing.recognizeUnavailable', 'The handwriting model for your language could not be downloaded. Check the connection and try again.')
+                );
+                return;
+            }
+            const text = await recognizeLines(ink, lines);
+            const label = labelForRecognized(ink, lines, text);
+            if (!label || stateRef.current.content.strokes !== ink) {
+                if (!label) {
+                    setTip(t('drawing.recognizeNothing', 'No text found in the selection'));
+                }
+                return;
+            }
+            dispatch({ type: 'convertToText', strokes: lines.flatMap((line) => line.strokes), text: label });
+            setSelection(EMPTY_SELECTION);
+        } catch {
+            setTip(t('drawing.recognizeNothing', 'No text found in the selection'));
+        } finally {
+            setConverting(false);
+        }
+    };
     const deleteSelection = () => {
         dispatch({ type: 'deleteSelection', selection });
         setSelection(EMPTY_SELECTION);
@@ -579,7 +644,11 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         const action = textEditAction(textEdit);
         const latest = stateRef.current;
         const content = action ? drawingReducer(latest, action).content : latest.content;
-        return { id: activeDocument?.id || '', width: docWidth || width, pos: activeDocument?.pos, ...content };
+        const recognized = recognizedRef.current;
+        return {
+            id: activeDocument?.id || '', width: docWidth || width, pos: activeDocument?.pos, ...content,
+            ...(recognized && recognized.text ? { recognized } : {}),
+        };
     };
     const latestDocument = useRef(currentDocument);
     latestDocument.current = currentDocument;
@@ -639,7 +708,19 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         return () => subscription.remove();
     }, [open, onAutosave]);
 
-    const handleDone = () => {
+    const handleDone = async () => {
+        // Writing added in the last moment is read before saving (briefly; a
+        // missing model or a slow read never holds the save up for long).
+        const ink = stateRef.current.content.strokes;
+        if (recognitionAvailable() && recognizedRef.current?.sig !== inkSignature(ink)) {
+            const result = await Promise.race([
+                recognizeDrawing(ink, recognizedRef.current),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), SAVE_RECOGNIZE_WAIT_MS)),
+            ]);
+            if (result) {
+                recognizedRef.current = result;
+            }
+        }
         const doc = currentDocument();
         setRestored(null);
         onSave(doc);
@@ -974,6 +1055,19 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                 <MaterialCommunityIcons name="content-copy" size={20} color={colors.text} />
                 <Text style={[styles.selectionText, { color: colors.text }]}>{t('drawing.duplicate', 'Duplicate')}</Text>
             </TouchableOpacity>
+            {recognitionAvailable() && selection.strokes.length > 0 && (
+                <TouchableOpacity
+                    onPress={convertSelectionToText}
+                    disabled={converting}
+                    style={[styles.selectionButton, converting && { opacity: 0.5 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('drawing.toText', 'To text')}
+                    accessibilityState={{ busy: converting }}
+                >
+                    <MaterialCommunityIcons name="format-text-variant-outline" size={20} color={colors.text} />
+                    <Text style={[styles.selectionText, { color: colors.text }]}>{t('drawing.toText', 'To text')}</Text>
+                </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={deleteSelection} style={styles.selectionButton} accessibilityRole="button" accessibilityLabel={t('drawing.delete', 'Delete')}>
                 <MaterialCommunityIcons name="delete-outline" size={20} color={colors.error} />
                 <Text style={[styles.selectionText, { color: colors.error }]}>{t('drawing.delete', 'Delete')}</Text>

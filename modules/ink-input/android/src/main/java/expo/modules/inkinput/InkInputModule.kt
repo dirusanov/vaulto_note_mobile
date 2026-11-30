@@ -32,6 +32,11 @@ class InkInputModule : Module() {
       result.get()
     }
 
+    /** Handwriting recognition on the device (see InkRecognizer). */
+    AsyncFunction("inkModelStatus") { tag: String -> InkRecognizer.status(tag) }
+    AsyncFunction("downloadInkModel") { tag: String -> InkRecognizer.download(tag) }
+    AsyncFunction("recognizeInk") { tag: String, lines: List<Map<String, Any?>> -> InkRecognizer.recognize(tag, lines) }
+
     View(InkInputView::class) {}
 
     View(InkLiveView::class) {
