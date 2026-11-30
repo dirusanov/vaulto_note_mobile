@@ -1422,6 +1422,7 @@
     "delete": "Supprimer",
     "deselect": "Désélectionner",
     "toText": "En texte",
+    "listenUnavailable": "Cet enregistrement n’est pas sur cet appareil",
     "copy": "Copier",
     "paste": "Coller",
     "copied": "Copié. Collez-le ici ou dans un autre dessin avec le lasso.",

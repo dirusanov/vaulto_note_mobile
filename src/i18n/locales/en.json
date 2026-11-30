@@ -1417,6 +1417,7 @@
     "delete": "Delete",
     "deselect": "Deselect",
     "toText": "To text",
+    "listenUnavailable": "This recording is not on this device",
     "copy": "Copy",
     "paste": "Paste",
     "copied": "Copied. Paste it here or in another drawing with the lasso.",

@@ -594,7 +594,12 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             setTip(t('drawing.listenMiss', 'Tap ink written during a recording'));
             return;
         }
-        void player.playAt(stroke.rec as number, recording.path, playFrom(stroke.at));
+        void player.playAt(stroke.rec as number, recording.path, playFrom(stroke.at)).then((played) => {
+            if (!played) {
+                // Recordings stay on the device they were made on (only a note's first one syncs).
+                setTip(t('drawing.listenUnavailable', 'This recording is not on this device'));
+            }
+        });
     }, [player.playAt, t]);
     const toggleListening = () => {
         if (listening) {

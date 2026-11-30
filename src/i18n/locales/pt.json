@@ -1422,6 +1422,7 @@
     "delete": "Excluir",
     "deselect": "Desmarcar",
     "toText": "Para texto",
+    "listenUnavailable": "Esta gravação não está neste dispositivo",
     "copy": "Copiar",
     "paste": "Colar",
     "copied": "Copiado. Cole aqui ou em outro desenho com o laço.",

@@ -130,13 +130,16 @@ export const useInkPlayer = () => {
         if (was?.temp) await FileSystem.deleteAsync(was.temp, { idempotent: true }).catch(() => undefined);
     }, []);
 
-    /** Plays recording `rec` (file `path`) from `fromMs`, loading it first if needed. */
-    const playAt = useCallback(async (rec: number, path: string, fromMs: number) => {
+    /**
+     * Plays recording `rec` (file `path`) from `fromMs`, loading it first if
+     * needed. False when it cannot be played (e.g. the file is on another device).
+     */
+    const playAt = useCallback(async (rec: number, path: string, fromMs: number): Promise<boolean> => {
         const loaded = current.current;
         if (loaded && loaded.rec === rec && loaded.path === path && loaded.sound) {
             await loaded.sound.setPositionAsync(fromMs).catch(() => undefined);
             await loaded.sound.playAsync().catch(() => undefined);
-            return;
+            return true;
         }
         await release();
         const mine = token.current;
@@ -146,7 +149,7 @@ export const useInkPlayer = () => {
             const uri = await AudioService.readAudioFile(path, 'inkplay');
             if (mine !== token.current) {
                 if (uri !== path) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
-                return;
+                return true;
             }
             current.current = { rec, path, sound: null, temp: uri !== path ? uri : null };
             const { sound, status } = await Sound.createAsync({ uri }, { progressUpdateIntervalMillis: 200 }, (s) => {
@@ -160,15 +163,17 @@ export const useInkPlayer = () => {
             });
             if (mine !== token.current) {
                 await sound.unloadAsync().catch(() => undefined);
-                return;
+                return true;
             }
             current.current = { rec, path, sound, temp: uri !== path ? uri : null };
             setPlayback({ rec, positionMs: fromMs, durationMs: status.durationMillis ?? 0, playing: true, loading: false });
             await sound.setPositionAsync(fromMs);
             await sound.playAsync();
+            return true;
         } catch (error) {
             console.warn('[InkPlayer] Could not play the recording', error);
             if (mine === token.current) setPlayback(null);
+            return false;
         }
     }, [release]);
 

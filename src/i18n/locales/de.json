@@ -1415,6 +1415,7 @@
     "delete": "Löschen",
     "deselect": "Auswahl aufheben",
     "toText": "In Text",
+    "listenUnavailable": "Diese Aufnahme ist nicht auf diesem Gerät",
     "copy": "Kopieren",
     "paste": "Einfügen",
     "copied": "Kopiert. Mit dem Lasso hier oder in einer anderen Zeichnung einfügen.",

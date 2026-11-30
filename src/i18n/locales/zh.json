@@ -1406,6 +1406,7 @@
     "delete": "删除",
     "deselect": "取消选择",
     "toText": "转为文字",
+    "listenUnavailable": "此录音不在这台设备上",
     "copy": "复制",
     "paste": "粘贴",
     "copied": "已复制。可用套索粘贴到这里或其他绘图中。",
