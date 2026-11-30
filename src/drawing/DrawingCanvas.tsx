@@ -3,6 +3,7 @@ import { AppState, LayoutChangeEvent, NativeSyntheticEvent, PixelRatio, Platform
 import {
     AlphaType,
     BlendColor,
+    ImageFormat,
     BlendMode,
     Canvas,
     Circle,
@@ -399,6 +400,71 @@ const buildPaper = (
         }
     });
     return { sheet, pattern: patternRecorder.finishRecordingAsPicture() };
+};
+
+/** Light-theme paper used for exported pictures (a printed page is light). */
+const EXPORT_PAPER = '#FFFFFF';
+const EXPORT_LINE = '#D5D9DE';
+/** Exported pixels per document unit, and the largest edge a picture may have. */
+const EXPORT_SCALE = 2;
+const EXPORT_MAX_EDGE = 4096;
+
+export type ExportedPage = { base64: string; width: number; height: number; docWidth: number; docHeight: number };
+
+/**
+ * The drawing as pictures for sharing, as it looks in light mode: one per page,
+ * or one around everything drawn on a canvas. `format` is the encoding.
+ * Runs on the JS thread on a CPU surface (no GPU context needed).
+ */
+export const renderDrawingForExport = (
+    content: { strokes: InkStroke[]; texts: InkText[]; paper: PaperStyle },
+    docWidth: number,
+    format: 'png' | 'jpeg',
+): ExportedPage[] => {
+    const { strokes, texts, paper } = content;
+    const bounds = drawingBounds(strokes, texts);
+    let rects: Sheet[];
+    if (paper.layout !== 'canvas') {
+        const count = pageCountFor(docWidth, bounds ? bounds.maxY : null);
+        rects = Array.from({ length: Math.max(1, count) }, (_, index) => ({
+            x: 0, y: index * pagePitch(docWidth), width: docWidth, height: pageHeight(docWidth),
+        }));
+    } else {
+        const pad = 24;
+        rects = [bounds
+            ? { x: bounds.minX - pad, y: bounds.minY - pad, width: bounds.maxX - bounds.minX + pad * 2, height: bounds.maxY - bounds.minY + pad * 2 }
+            : { x: 0, y: 0, width: docWidth, height: pageHeight(docWidth) }];
+    }
+    const sheetColor = paper.color || EXPORT_PAPER;
+    const pictures = buildPaper(paper, rects, sheetColor, paperLineColor(paper.color, EXPORT_LINE), 1);
+    const ink = buildInkPicture({ chunks: [], picture: null }, strokes).picture as SkPicture;
+    return rects.map((rect) => {
+        const k = Math.min(EXPORT_SCALE, EXPORT_MAX_EDGE / Math.max(rect.width, rect.height));
+        const width = Math.max(1, Math.round(rect.width * k));
+        const height = Math.max(1, Math.round(rect.height * k));
+        const surface = Skia.Surface.Make(width, height);
+        if (!surface) {
+            throw new Error('No surface for export');
+        }
+        const canvas = surface.getCanvas();
+        canvas.clear(Skia.Color(sheetColor));
+        canvas.scale(k, k);
+        canvas.translate(-rect.x, -rect.y);
+        canvas.clipRect(Skia.XYWHRect(rect.x, rect.y, rect.width, rect.height), ClipOp.Intersect, true);
+        canvas.drawPicture(pictures.sheet);
+        if (pictures.pattern) {
+            canvas.drawPicture(pictures.pattern);
+        }
+        canvas.drawPicture(ink);
+        texts.forEach((item) => {
+            const paragraph = paragraphFor(item);
+            paragraph.paint(canvas, item.x, item.y);
+        });
+        surface.flush();
+        const image = surface.makeImageSnapshot();
+        const base64 = format === 'png' ? image.encodeToBase64() : image.encodeToBase64(ImageFormat.JPEG, 88);
+        return { base64, width, height, docWidth: rect.width, docHeight: rect.height };
+    });
 };
 
 // Graphite texture: the ink colour through the alpha of grain.ts's tile, in

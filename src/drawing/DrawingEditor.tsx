@@ -26,6 +26,8 @@ import { DrawingDocument, InkRecording } from './drawingFormat';
 import { AudioRecording } from '../services/AudioService';
 import { clock, hasTimedInk, playFrom, strokesAhead, timedStrokeAt } from './inkAudio';
 import { useInkPlayer, useInkRecorder } from './useInkAudio';
+import { shareDrawing } from './drawingShare';
+import { InkText } from './ink';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
 import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
@@ -102,6 +104,9 @@ const initialSettings = (): ToolSettings => {
 
 // Settings survive closing the canvas, like a pen case.
 let rememberedSettings: ToolSettings | null = null;
+/** Ink copied with the lasso, for pasting into this or another drawing (kept while the app runs). */
+let inkClipboard: { strokes: InkStroke[]; texts: InkText[]; from: string } | null = null;
+
 let rememberedTool: ActiveTool = 'fountain';
 /** The last pen, pencil, brush or marker, which a drawing opens with. */
 let rememberedInkTool: InkTool = 'fountain';
@@ -135,6 +140,9 @@ const peekParkedDrawing = (): ParkedDrawing | null =>
     parkedDrawing && Date.now() - parkedDrawing.at < PARKED_TTL_MS ? parkedDrawing : null;
 /** How long the app's own window must keep focus before the canvas counts as gone (see B2 effect). */
 const LOST_WINDOW_MS = 400;
+
+/** Width a header button takes, with its gap. */
+const HEADER_BUTTON_WIDTH = 48;
 
 /** Stroke start ≈ lift time minus its samples × this (ms); capped for long strokes. */
 const SAMPLE_MS = 6;
@@ -236,8 +244,13 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const compactDone = headerWidth < 440 || fontScale > 1.4;
     const settingsInToolRow = headerWidth < 360;
     const isTablet = Math.min(width, height) >= 600;
-    /** Wide enough for the tools to sit in the header row itself. */
-    const inlineTools = headerWidth >= 1150;
+    /**
+     * Wide enough for the tools to sit in the header row itself, next to the
+     * header's own buttons (share, and record + listen where recording is offered:
+     * the listen slot is counted even before there is anything to hear, so the
+     * bar does not jump between layouts after the first recording).
+     */
+    const inlineTools = headerWidth >= 1200 + (onRecordingFinish ? 2 : 0) * HEADER_BUTTON_WIDTH;
     const dark = isDarkScheme();
 
     // A drawing parked by a theme remount (see parkedDrawing) reopens here with
@@ -639,6 +652,53 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         } finally {
             setConverting(false);
         }
+    };
+    const [clipboardFull, setClipboardFull] = useState(() => inkClipboard !== null);
+    const copySelection = () => {
+        const { strokes: allStrokes, texts: allTexts } = stateRef.current.content;
+        inkClipboard = {
+            strokes: selection.strokes.filter((index) => allStrokes[index]).map((index) => allStrokes[index]),
+            texts: selection.texts.filter((index) => allTexts[index]).map((index) => allTexts[index]),
+            from: activeDocument?.id || '',
+        };
+        setClipboardFull(true);
+        setTip(t('drawing.copied', 'Copied. Paste it here or in another drawing with the lasso.'));
+    };
+    const pasteClipboard = () => {
+        const clip = inkClipboard;
+        if (!clip) {
+            return;
+        }
+        const { strokes: allStrokes, texts: allTexts } = stateRef.current.content;
+        // Into the same drawing: a little apart from the original, as Duplicate does.
+        const offset = clip.from === (activeDocument?.id || '') ? 24 : 0;
+        dispatch({ type: 'paste', strokes: clip.strokes, texts: clip.texts, dx: offset, dy: offset });
+        setSelection({
+            strokes: Array.from({ length: clip.strokes.length }, (_, i) => allStrokes.length + i),
+            texts: Array.from({ length: clip.texts.length }, (_, i) => allTexts.length + i),
+        });
+    };
+    const [sharing, setSharing] = useState(false);
+    const shareAs = async (kind: 'pdf' | 'png') => {
+        setSharing(true);
+        try {
+            // Let the busy state paint before the (synchronous) render.
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            await shareDrawing(stateRef.current.content, docWidth || width, kind, t('drawing.share', 'Share drawing'));
+        } catch (error) {
+            console.warn('[Drawing] Share failed', error);
+            appAlert(t('drawing.shareFailedTitle', 'Can’t share the drawing'), t('drawing.shareFailed', 'Please try again.'));
+        } finally {
+            setSharing(false);
+        }
+    };
+    const openShare = () => {
+        closePopover();
+        appAlert(t('drawing.share', 'Share drawing'), undefined, [
+            { text: t('drawing.sharePdf', 'PDF document'), onPress: () => void shareAs('pdf') },
+            { text: t('drawing.sharePng', 'Image (PNG)'), onPress: () => void shareAs('png') },
+            { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+        ]);
     };
     const deleteSelection = () => {
         dispatch({ type: 'deleteSelection', selection });
@@ -1184,6 +1244,16 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             {/* Its place is kept, so the tools do not shift when the first pen touch adds it. */}
             {!stylusSeen && inlineTools && <View style={styles.headerButton} />}
             <TouchableOpacity
+                onPress={openShare}
+                disabled={sharing}
+                style={[styles.headerButton, sharing && { opacity: 0.4 }]}
+                accessibilityRole="button"
+                accessibilityState={{ busy: sharing }}
+                accessibilityLabel={t('drawing.share', 'Share drawing')}
+            >
+                <MaterialCommunityIcons name="export-variant" size={22} color={colors.textSecondary} />
+            </TouchableOpacity>
+            <TouchableOpacity
                 onPress={() => (popover === 'paper' ? closePopover() : setPopover('paper'))}
                 style={[styles.headerButton, popover === 'paper' && styles.toolButtonActive]}
                 accessibilityRole="button"
@@ -1239,8 +1309,20 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         </View>
     );
 
+    const pasteBar = !hasSelection && !listening && activeTool === 'lasso' && clipboardFull && (
+        <View style={styles.selectionBar}>
+            <TouchableOpacity onPress={pasteClipboard} style={styles.selectionButton} accessibilityRole="button" accessibilityLabel={t('drawing.paste', 'Paste')}>
+                <MaterialCommunityIcons name="content-paste" size={20} color={colors.text} />
+                <Text style={[styles.selectionText, { color: colors.text }]}>{t('drawing.paste', 'Paste')}</Text>
+            </TouchableOpacity>
+        </View>
+    );
+
     const selectionBar = hasSelection && (
         <View style={styles.selectionBar}>
+            <TouchableOpacity onPress={copySelection} style={styles.selectionButton} accessibilityRole="button" accessibilityLabel={t('drawing.copy', 'Copy')}>
+                <MaterialCommunityIcons name="clipboard-outline" size={20} color={colors.text} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={duplicateSelection} style={styles.selectionButton} accessibilityRole="button" accessibilityLabel={t('drawing.duplicate', 'Duplicate')}>
                 <MaterialCommunityIcons name="content-copy" size={20} color={colors.text} />
                 <Text style={[styles.selectionText, { color: colors.text }]}>{t('drawing.duplicate', 'Duplicate')}</Text>
@@ -1417,6 +1499,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             )}
                             {selectionBar}
                             {playerBar}
+                            {pasteBar}
                             {tip && (
                                 <View pointerEvents="none" style={styles.tip}>
                                     <Text style={styles.tipText}>{tip}</Text>

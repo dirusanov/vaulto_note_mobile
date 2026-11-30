@@ -119,6 +119,8 @@ export type DrawingAction =
      */
     | { type: 'transformSelection'; selection: Selection; transform: SelectionTransform; boxes: TextBox[] }
     | { type: 'deleteSelection'; selection: Selection }
+    /** Ink copied from a drawing, added on top (one undo step); the copies are the last items. */
+    | { type: 'paste'; strokes: InkStroke[]; texts: InkText[]; dx: number; dy: number }
     /** Handwriting read as text: these strokes give way to the label, as one undo step. */
     | { type: 'convertToText'; strokes: number[]; text: InkText }
     /** Copies the selection, offset by (dx, dy), to the top; the copies are the last items. */
@@ -318,6 +320,20 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
                 ...state.content,
                 strokes: state.content.strokes.map((stroke, index) => (pickedStrokes.has(index) ? transformStroke(stroke, transform) : stroke)),
                 texts: state.content.texts.map((item, index) => (pickedTexts.has(index) ? transformText(item, boxes[index], transform) : item)),
+            });
+        }
+        case 'paste': {
+            if (!action.strokes.length && !action.texts.length) {
+                return state;
+            }
+            return commit(state, {
+                ...state.content,
+                // A recording belongs to the drawing it was made in: copies keep no times.
+                strokes: [...state.content.strokes, ...action.strokes.map((stroke) => {
+                    const { rec: _rec, at: _at, ...rest } = shiftStroke(stroke, action.dx, action.dy);
+                    return rest;
+                })],
+                texts: [...state.content.texts, ...action.texts.map((item) => ({ ...item, x: item.x + action.dx, y: item.y + action.dy }))],
             });
         }
         case 'convertToText': {

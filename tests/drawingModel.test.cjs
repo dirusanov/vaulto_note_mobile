@@ -221,3 +221,20 @@ test('transformSelection scales labels and clamps extreme scales; a no-op adds n
     assert.equal(s.content.texts[0].size, 200, 'scale is clamped to 10x');
     assert.equal(s.content.texts[0].x, 40 - 200 + 5, 'the centre stays (plus the move)');
 });
+
+test('paste adds copies on top as one undo step, without recording times', () => {
+    let s = run([{ type: 'addStroke', stroke: stroke(10) }]);
+    s = drawingReducer(s, {
+        type: 'paste', dx: 24, dy: 0,
+        strokes: [{ ...stroke(40), rec: 0, at: 500 }],
+        texts: [label('copied', 60)],
+    });
+    assert.equal(s.content.strokes.length, 2);
+    assert.deepEqual(s.content.strokes[1].points, [34, 40, 0.5, 74, 40, 0.5]);
+    assert.equal(s.content.strokes[1].at, undefined);
+    assert.equal(s.content.strokes[1].rec, undefined);
+    assert.equal(s.content.texts[0].x, 44);
+    s = drawingReducer(s, { type: 'undo' });
+    assert.equal(s.content.strokes.length, 1);
+    assert.equal(s.content.texts.length, 0);
+});
