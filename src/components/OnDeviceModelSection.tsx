@@ -47,6 +47,9 @@ interface Props {
     onDelete: (key: string) => void;
 }
 
+/** "148 MB" never breaks between the number and the unit. */
+const keepTogether = (text: string): string => text.replace(/(\d) (?=\S)/g, '$1\u00A0');
+
 export const formatModelSize = (bytes: number, t: TFunction): string => {
     if (bytes >= 1e9) {
         // Locale-aware decimal mark: "2.7 GB", "2,7 ГБ".
@@ -56,9 +59,9 @@ export const formatModelSize = (bytes: number, t: TFunction): string => {
         } catch {
             value = (bytes / 1e9).toFixed(1).replace(/\.0$/, '');
         }
-        return t('localModels.gb', '{{value}} GB', { value });
+        return keepTogether(t('localModels.gb', '{{value}} GB', { value }));
     }
-    return t('localModels.mb', '{{value}} MB', { value: Math.max(1, Math.round(bytes / 1e6)) });
+    return keepTogether(t('localModels.mb', '{{value}} MB', { value: Math.max(1, Math.round(bytes / 1e6)) }));
 };
 
 /**

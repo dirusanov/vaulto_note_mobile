@@ -29,7 +29,10 @@ import {
     setOnDeviceTranscription,
     getLocalModelsEnabled,
     setLocalModelsEnabled,
+    getAgentModeEnabled,
+    setAgentModeEnabled,
 } from '../utils/storage';
+import { resolveVoiceAgentRoute } from '../services/voiceAgent';
 import { formatModelSize } from '../components/OnDeviceModelSection';
 import { attachOfflineDownload, cancelOfflineDownload, downloadOfflineModels, getModelChoices, getOfflineDownloadProgress, getOfflineStatus, ModelTier, OfflinePlan, OfflineStatus, planOfflineModels, removeOfflineModels } from '../services/offlineMode';
 import { ModelPickerSheet } from '../components/ModelPickerSheet';
@@ -101,7 +104,7 @@ const Section: React.FC<SectionProps> = ({ label, labelAccessory, footer, childr
     <View style={styles.section}>
         {!!label && (
             <View style={styles.sectionLabelRow}>
-                <Text style={styles.sectionLabel}>{label}</Text>
+                <Text style={styles.sectionLabel} accessibilityRole="header">{label}</Text>
                 {labelAccessory}
             </View>
         )}
@@ -132,6 +135,11 @@ const Row: React.FC<RowProps> = ({
     title, detail, attention, value, tone = 'default', onPress, disabled, accessory, external, accessibilityLabel,
 }) => {
     const showChevron = !!onPress && accessory === undefined && tone !== 'danger';
+    // A row with a switch is announced as one switch with its state; the inner
+    // Switch is hidden from screen readers so the name is not read twice.
+    const switchProps = React.isValidElement<{ value: boolean; disabled?: boolean }>(accessory) && accessory.type === Toggle
+        ? accessory.props
+        : null;
     // Large text: a word action ("Unlock") goes under the text instead of
     // squeezing it into a column of broken words (UX review 2026-11-20, P2-16).
     const { fontScale } = useWindowDimensions();
@@ -150,7 +158,11 @@ const Row: React.FC<RowProps> = ({
                 {!!detail && <Text style={styles.rowDetail}>{detail}</Text>}
             </View>
             {!!value && <Text style={styles.rowValue} numberOfLines={1}>{value}</Text>}
-            {accessory}
+            {switchProps ? (
+                <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                    {accessory}
+                </View>
+            ) : accessory}
             {showChevron && (
                 <MaterialIcons
                     name={external ? 'north-east' : 'chevron-right'}
@@ -166,9 +178,10 @@ const Row: React.FC<RowProps> = ({
         <TouchableOpacity
             style={[styles.row, stackAction && styles.rowStacked, disabled && styles.rowDisabled]}
             onPress={onPress}
-            disabled={disabled}
+            disabled={disabled || !!switchProps?.disabled}
             activeOpacity={0.6}
-            accessibilityRole="button"
+            accessibilityRole={switchProps ? 'switch' : 'button'}
+            accessibilityState={switchProps ? { checked: switchProps.value, disabled: !!(disabled || switchProps.disabled) } : undefined}
             accessibilityLabel={accessibilityLabel}
         >
             {content}
@@ -323,7 +336,7 @@ export const SettingsScreen = () => {
         const ok = await setWeeklyDigestEnabled(value).catch(() => false);
         if (!ok) {
             setDigestEnabled(false);
-            appAlert(t('digest.settingTitle', 'Weekly summary'), t('digest.permissionDenied', 'Allow notifications for Vaulto in the device settings to get the summary.'), [
+            appAlert(t('digest.settingTitle', 'Weekly summary'), t('digest.permissionDenied', 'Allow notifications in Settings'), [
                 { text: t('common.cancel', 'Cancel'), style: 'cancel' },
                 { text: t('edit.tasks.openSettings', 'Open settings'), onPress: () => { void Linking.openSettings(); } },
             ]);
@@ -533,13 +546,45 @@ export const SettingsScreen = () => {
     const guestSecondsLeft = user?.transcription_remaining_seconds;
     const trialInfoText = typeof guestSecondsLeft === 'number'
         ? (guestSecondsLeft > 0
-            ? t('settings.ui.guestMinutesLeft', 'Free speech-to-text left: {{minutes}} min. Sign in to get more and sync your notes.', { minutes: Math.max(1, Math.round(guestSecondsLeft / 60)) })
-            : t('settings.ui.guestMinutesUsed', 'Free minutes are used up. Sign in to get more, or turn on "Work without internet" below.'))
-        : t('settings.ui.trialInfoAccount', 'Sign in to get free speech-to-text minutes and sync your notes.');
+            ? t('settings.ui.guestMinutesLeft', 'Free speech-to-text left: {{minutes}} min', { minutes: Math.max(1, Math.round(guestSecondsLeft / 60)) })
+            : t('settings.ui.guestMinutesUsed', 'Minutes used up · sign in or turn on “Work without internet”'))
+        : t('settings.ui.trialInfoAccount', 'Sign in for free minutes and sync');
     const hasConfiguredKey = encryptionMode === 'e2ee';
     const syncToggleDisabled = !isAuthenticated || isGuest;
     const isGuestOrAnonymous = !isAuthenticated || isGuest;
     const isSubscriptionActive = !!subscriptionStatus?.isActive && !proTrial.active;
+
+    // Voice commands ("make a checklist", "rename the note"): the mic's starting
+    // mode in every note. Shown as unavailable when no agent can act on requests
+    // (a guest without an on-device AI model, Custom AI, voice-only privacy).
+    // Past the large title, the bar shows a small one and a hairline, as iOS does.
+    const [titleScrolledAway, setTitleScrolledAway] = useState(false);
+    const [voiceCommands, setVoiceCommands] = useState(true);
+    const [voiceCommandsAvailable, setVoiceCommandsAvailable] = useState<boolean | null>(null);
+    // For a guest: would signing in make them available (not with voice-only privacy)?
+    const [voiceCommandsAfterSignIn, setVoiceCommandsAfterSignIn] = useState(false);
+    useEffect(() => {
+        void getAgentModeEnabled().then(setVoiceCommands).catch(() => undefined);
+    }, []);
+    useEffect(() => {
+        let active = true;
+        void Promise.all([
+            resolveVoiceAgentRoute({ signedIn: !isGuestOrAnonymous, assumeOnline: true }),
+            resolveVoiceAgentRoute({ signedIn: true, assumeOnline: true }),
+        ])
+            .then(([route, signedInRoute]) => {
+                if (!active) return;
+                setVoiceCommandsAvailable(route !== null);
+                setVoiceCommandsAfterSignIn(signedInRoute !== null);
+            })
+            .catch(() => { if (active) setVoiceCommandsAvailable(false); });
+        return () => { active = false; };
+    }, [isGuestOrAnonymous, aiProvider, onDeviceTranscription, localModelsEnabled, offlineStatus?.aiReady, modelSummary]);
+    const toggleVoiceCommands = (value: boolean) => {
+        haptics.selection();
+        setVoiceCommands(value);
+        void setAgentModeEnabled(value);
+    };
 
     // Voice & AI card: the cloud works with no setup; one "Offline mode" switch
     // downloads the best speech and AI models this phone can run; "Only on this
@@ -571,15 +616,15 @@ export const SettingsScreen = () => {
                 : '',
         ].filter(Boolean).join(' · ')
         : offlineOffKept
-            ? t('settings.voice.offlineOffKept', 'Off · recordings go to the cloud. The models stay on this device, turning on is instant')
+            ? t('settings.voice.offlineOffKept', 'Models downloaded')
         : offlineStatus?.speechReady
             ? (offlineAIMissing
-                ? t('settings.voice.offlineAIMissing', 'Speech works offline. Tap to add AI ({{size}})', {
+                ? t('settings.voice.offlineAIMissing', 'Transcription ready · tap to add AI ({{size}})', {
                     size: formatModelSize(offlinePlan?.downloadBytes ?? 0, t),
                 })
                 : offlineStatus.aiReady
-                    ? t('settings.voice.offlineReadyAll', 'Ready · speech and AI work without internet')
-                    : t('settings.voice.offlineReadySpeech', 'Ready · speech works without internet'))
+                    ? t('settings.voice.offlineReadyAll', 'Transcription and AI ready')
+                    : t('settings.voice.offlineReadySpeech', 'Transcription ready'))
             // Not read yet: "no free space" (a missing plan) only once it is known.
             : !offlineChecked
                 ? t('common.loading', 'Loading...')
@@ -874,11 +919,10 @@ export const SettingsScreen = () => {
                     appAlert(
                         t('settings.voice.offlineConfirmTitle', 'Download models?'),
                         [
-                            t('settings.voice.offlineConfirmDesc', 'The best speech and AI models for this device, {{size}}, downloaded once. After that notes work without internet.', {
+                            t('settings.voice.offlineConfirmDesc', '{{size}} · one-time download', {
                                 size: formatModelSize(plan.downloadBytes, t),
                             }),
                             net?.type === 'cellular' ? t('localAI.downloadCellular', 'You are on mobile data — Wi-Fi is recommended.') : '',
-                            !plan.llmKey ? t('settings.voice.speechFirst', 'Speech works without internet. Local AI is optional: it can be slow on devices with little memory.') : '',
                         ].filter(Boolean).join('\n\n'),
                         [
                             { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
@@ -1137,7 +1181,7 @@ export const SettingsScreen = () => {
 
     return (
         <ScreenContainer>
-            <View style={styles.topBar}>
+            <View style={[styles.topBar, titleScrolledAway && styles.topBarScrolled]}>
                 <TouchableOpacity
                     style={styles.backButton}
                     onPress={() => navigation.goBack()}
@@ -1148,8 +1192,22 @@ export const SettingsScreen = () => {
                 >
                     <MaterialIcons name="arrow-back" size={24} color={colors.text} style={rtlFlip} />
                 </TouchableOpacity>
+                {titleScrolledAway && (
+                    <Text style={styles.topBarTitle} numberOfLines={1} accessible={false}>
+                        {t('settings.ui.settingsHeader', 'Settings')}
+                    </Text>
+                )}
             </View>
-            <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            <ScrollView
+                ref={scrollRef}
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+                scrollEventThrottle={32}
+                onScroll={(event) => {
+                    const away = event.nativeEvent.contentOffset.y > 44;
+                    if (away !== titleScrolledAway) setTitleScrolledAway(away);
+                }}
+            >
                 <Text style={styles.title} accessibilityRole="header">{t('settings.ui.settingsHeader', 'Settings')}</Text>
 
                 {/* Account */}
@@ -1187,8 +1245,6 @@ export const SettingsScreen = () => {
                         </>
                     ) : (
                         <View style={styles.signInBlock}>
-                            <Text style={styles.signInTitle}>{t("settings.ui.signInTitle", "Sign in")}</Text>
-                            <Text style={styles.rowDetail}>{t("settings.ui.signInDesc", "Sync notes & access AI features")}</Text>
                             <Button
                                 title={t("settings.ui.signInBtn", "Sign In / Create Account")}
                                 onPress={() => navigation.navigate('SignIn')}
@@ -1212,245 +1268,6 @@ export const SettingsScreen = () => {
                     />
                 </Section>
 
-                {/* General */}
-                <Section label={t('settings.ui.general', 'General')}>
-                    <Row
-                        title={t('settings.languageSelection', 'App Language')}
-                        value={currentAppLanguage}
-                        onPress={() => setShowAppLanguageModal(true)}
-                    />
-                    <Divider />
-                    <View style={styles.themeRow}>
-                        <Text style={styles.rowTitle}>{t('settings.theme.title', 'Theme')}</Text>
-                        <View style={styles.themeSegments} accessibilityRole="radiogroup">
-                            {([
-                                { key: 'system', label: t('settings.theme.system', 'System') },
-                                { key: 'light', label: t('settings.theme.light', 'Light') },
-                                { key: 'dark', label: t('settings.theme.dark', 'Dark') },
-                            ] as const).map((option) => {
-                                const selected = themePreference === option.key;
-                                return (
-                                    <TouchableOpacity
-                                        key={option.key}
-                                        style={[styles.themeSegment, selected && styles.themeSegmentActive]}
-                                        onPress={() => {
-                                            if (!selected) {
-                                                haptics.selection();
-                                                setThemePreference(option.key);
-                                            }
-                                        }}
-                                        activeOpacity={0.7}
-                                        accessibilityRole="radio"
-                                        accessibilityState={{ selected }}
-                                        accessibilityLabel={option.label}
-                                    >
-                                        <Text
-                                            style={[styles.themeSegmentText, selected && styles.themeSegmentTextActive]}
-                                            numberOfLines={1}
-                                            adjustsFontSizeToFit
-                                            minimumFontScale={0.8}
-                                        >
-                                            {option.label}
-                                        </Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </View>
-                    </View>
-                </Section>
-
-                {/* Your notes: digest, trash, export, import */}
-                <Section label={t('data.title', 'Notes')}>
-                    <Row
-                        title={t('digest.settingTitle', 'Weekly summary')}
-                        detail={t('digest.settingDesc', 'Sunday evening: what you noted and what is still open')}
-                        onPress={() => { void toggleDigest(!digestEnabled); }}
-                        accessory={(
-                            <Toggle
-                                value={digestEnabled}
-                                onChange={(value) => { void toggleDigest(value); }}
-                                label={t('digest.settingTitle', 'Weekly summary')}
-                            />
-                        )}
-                    />
-                    <Divider />
-                    <Row
-                        title={t('trash.title', 'Trash')}
-                        detail={t('trash.rowDesc', 'Deleted notes, kept for 30 days')}
-                        onPress={() => navigation.navigate('Trash')}
-                    />
-                    <Divider />
-                    <Row
-                        title={t('data.exportTitle', 'Export notes')}
-                        detail={t('data.exportDesc', 'Markdown files in a ZIP')}
-                        onPress={handleExport}
-                        disabled={transferBusy !== null}
-                        accessory={transferBusy === 'export' ? <ActivityIndicator size="small" color={colors.textSecondary} /> : undefined}
-                    />
-                    <Divider />
-                    <Row
-                        title={t('data.importTitle', 'Import notes')}
-                        detail={t('data.importDesc', '.md, .txt, .zip or Google Keep (Takeout)')}
-                        onPress={() => { void handleImport(); }}
-                        disabled={transferBusy !== null}
-                        accessory={transferBusy === 'import' ? <ActivityIndicator size="small" color={colors.textSecondary} /> : undefined}
-                    />
-                </Section>
-
-                {/* Cloud Sync */}
-                {/* Guests have nothing to sync yet; the account card above offers sign-in. */}
-                {!isGuestOrAnonymous && (
-                    <View onLayout={(event) => { syncSectionYRef.current = event.nativeEvent.layout.y; }}>
-                    <Section
-                        label={t("settings.ui.cloudSync", "Cloud Sync")}
-                        labelAccessory={(
-                            <TouchableOpacity
-                                onPress={() => setShowSecurityInfoModal(true)}
-                                hitSlop={12}
-                                accessibilityRole="button"
-                                accessibilityLabel={t("a11y.helpSync", "About cloud sync")}
-                            >
-                                <MaterialIcons name="help-outline" size={16} color={colors.textTertiary} />
-                            </TouchableOpacity>
-                        )}
-                        footer={hasConfiguredKey && encryptionStatus !== 'locked' && !isGuestOrAnonymous ? (
-                            <TouchableOpacity
-                                style={styles.footerLink}
-                                onPress={() => setShowDisableEncryptionModal(true)}
-                                accessibilityRole="button"
-                            >
-                                <Text style={styles.footerLinkText}>{t('settings.sync.turnOffE2ee', 'Turn off end-to-end encryption')}</Text>
-                            </TouchableOpacity>
-                        ) : undefined}
-                    >
-                        {resetRecoveryPending && (
-                            <>
-                                <View style={styles.noticeBlock}>
-                                    <Text style={styles.noticeTitle}>
-                                        {t('settings.resetRecovery.title', 'Encrypted vault was reset')}
-                                    </Text>
-                                    <Text style={styles.rowDetail}>
-                                        {t('settings.resetRecovery.description', 'Notes retained on this device are isolated locally. Sync is paused so they cannot be uploaded without your choice.')}
-                                    </Text>
-                                    <View style={styles.noticeActions}>
-                                        <TouchableOpacity style={styles.pillButtonPrimary} onPress={() => setShowEnableSyncModal(true)}>
-                                            <Text style={styles.pillButtonPrimaryText}>
-                                                {t('settings.resetRecovery.enableE2EE', 'Restore with E2EE')}
-                                            </Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity style={styles.pillButton} onPress={confirmKeepResetArchiveLocal}>
-                                            <Text style={styles.pillButtonText}>
-                                                {t('settings.resetRecovery.keepLocal', 'Keep local')}
-                                            </Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity style={styles.pillButton} onPress={confirmStandardResetRecovery}>
-                                            <Text style={[styles.pillButtonText, { color: colors.warning }]}>
-                                                {t('settings.resetRecovery.standardAction', 'Use standard sync')}
-                                            </Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-                                <Divider />
-                            </>
-                        )}
-
-                        {/* A guest has no vault: encryption controls left by a previous account do not apply. */}
-                        {(!hasConfiguredKey || isGuestOrAnonymous) ? (
-                            <>
-                                <Row
-                                    title={t('settings.sync.title', 'Sync')}
-                                    detail={syncEnabled
-                                        ? t('settings.sync.onPlain', 'On · notes are backed up and on all your devices')
-                                        : t('settings.sync.off', 'Off · notes stay on this device')}
-                                    onPress={() => { void handleToggleSync(!syncEnabled); }}
-                                    disabled={showUnlockingOverlay || resetRecoveryPending}
-                                    accessory={(
-                                        <Toggle
-                                            value={syncEnabled}
-                                            onChange={(value) => { void handleToggleSync(value); }}
-                                            disabled={showUnlockingOverlay || resetRecoveryPending}
-                                            label={t('settings.sync.title', 'Sync')}
-                                        />
-                                    )}
-                                />
-                                <Divider />
-                                <Row
-                                    title={t('settings.sync.e2eeTitle', 'End-to-end encryption')}
-                                    detail={autoEncrypting
-                                        ? t('settings.sync.e2eeTurningOn', 'Turning on…')
-                                        : t('settings.sync.e2eeOffDesc', 'Only you can read your notes, not even Vaulto')}
-                                    disabled={autoEncrypting}
-                                    onPress={() => {
-                                        if (isGuestOrAnonymous) {
-                                            setShowSecurityAuthModal(true);
-                                            return;
-                                        }
-                                        void handleEnableEncryption();
-                                    }}
-                                    accessory={autoEncrypting
-                                        ? <ActivityIndicator size="small" color={colors.textSecondary} />
-                                        : <Text style={styles.rowAction}>{t('settings.sync.turnOn', 'Turn on')}</Text>}
-                                />
-                            </>
-                        ) : encryptionStatus === 'locked' ? (
-                            <Row
-                                title={t("settings.ui.vaultLocked", "Vault is locked")}
-                                detail={hasRemoteKeyBundle ? t("settings.ui.unlockToRestore", "Encrypted notes on server") : null}
-                                onPress={() => {
-                                    if (isGuestOrAnonymous) {
-                                        setShowSecurityAuthModal(true);
-                                        return;
-                                    }
-                                    setShowUnlockSyncModal(true);
-                                }}
-                                accessory={<Text style={styles.rowAction}>{t("settings.ui.unlock", "Unlock")}</Text>}
-                            />
-                        ) : (
-                            <>
-                                <Row
-                                    title={t('settings.sync.title', 'Sync')}
-                                    detail={encryptionStatus === 'loading'
-                                        ? t('settings.ui.checking', 'Checking…')
-                                        : syncEnabled
-                                            ? t('settings.sync.onE2ee', 'On · end-to-end encrypted, only you can read it')
-                                            : t('settings.sync.off', 'Off · notes stay on this device')}
-                                    onPress={encryptionStatus === 'loading' || syncToggleDisabled
-                                        ? undefined
-                                        : () => { void handleToggleSync(!syncEnabled); }}
-                                    disabled={showUnlockingOverlay}
-                                    accessory={encryptionStatus === 'loading'
-                                        ? <ActivityIndicator size="small" color={colors.textSecondary} />
-                                        : syncToggleDisabled ? null : (
-                                            <Toggle
-                                                value={syncEnabled}
-                                                onChange={(value) => { void handleToggleSync(value); }}
-                                                disabled={showUnlockingOverlay}
-                                                label={t('settings.sync.title', 'Sync')}
-                                            />
-                                        )}
-                                />
-                                {!!recoveryCode && (
-                                    <>
-                                        <Divider />
-                                        <Row
-                                            title={t('settings.recovery.keyTitle', 'Recovery key')}
-                                            // A requested system backup is not a confirmed one: keep asking for a copy.
-                                            detail={keyBackup?.cloud
-                                                ? (Platform.OS === 'ios'
-                                                    ? t('settings.sync.keyRequestedIcloud', 'On this device · iCloud Keychain copy requested · keep your own copy too')
-                                                    : t('settings.sync.keyRequestedGoogle', 'On this device · Google backup copy requested · keep your own copy too'))
-                                                : t('settings.sync.keyOnlyHere', 'Only on this device · save a copy so you never lose your notes')}
-                                            attention={!keyBackup?.cloud}
-                                            onPress={() => { void openRecoveryKey(); }}
-                                        />
-                                    </>
-                                )}
-                            </>
-                        )}
-                    </Section>
-                    </View>
-                )}
-
                 {/* Voice & AI: works out of the box (cloud), one switch for offline */}
                 <View onLayout={(event) => { voiceSectionYRef.current = event.nativeEvent.layout.y; scrollToRequestedSection(); }}>
                 {/* No footer: the card above the switches already says where
@@ -1472,22 +1289,61 @@ export const SettingsScreen = () => {
                             offlineStatus?.aiReady,
                             modelSummary,
                         ].join('|')}
-                        onChangeStorage={isGuestOrAnonymous ? undefined : () => {
-                            if (hasConfiguredKey && encryptionStatus === 'locked') {
-                                setShowUnlockSyncModal(true);
-                                return;
-                            }
-                            const y = syncSectionYRef.current;
-                            if (y !== null) scrollRef.current?.scrollTo({ y: Math.max(0, y - spacing.m), animated: true });
-                        }}
                     />
                     <Divider />
+                    <Row
+                        title={t('settings.voice.commands', 'Voice commands')}
+                        detail={voiceCommandsAvailable === false
+                            ? (isGuestOrAnonymous && voiceCommandsAfterSignIn
+                                ? t('settings.voice.commandsSignIn', 'Sign in to use')
+                                // On-device only: commands need the AI model on this device.
+                                : privateMode && LOCAL_WHISPER_ENABLED
+                                    ? t('settings.voice.commandsNeedAI', 'Needs AI on this device')
+                                    : t('settings.voice.commandsUnavailable', 'Not available with this AI setup'))
+                            : t('settings.voice.commandsDesc', 'Say “make a checklist” or “rename it…”')}
+                        // A guest's row leads to sign-in rather than sitting dead.
+                        onPress={voiceCommandsAvailable === false
+                            ? (isGuestOrAnonymous && voiceCommandsAfterSignIn
+                                ? () => navigation.navigate('SignIn')
+                                : privateMode && LOCAL_WHISPER_ENABLED
+                                    ? () => { setModelPickerForAI(true); setShowModelPicker(true); }
+                                    : undefined)
+                            : voiceCommandsAvailable === null ? undefined : () => toggleVoiceCommands(!voiceCommands)}
+                        // Nothing until availability is known, so a guest never sees a switch flash.
+                        accessory={voiceCommandsAvailable === false
+                            ? ((isGuestOrAnonymous && voiceCommandsAfterSignIn) || (privateMode && LOCAL_WHISPER_ENABLED) ? undefined : null)
+                            : voiceCommandsAvailable === null ? null : (
+                            <Toggle
+                                value={voiceCommands}
+                                onChange={toggleVoiceCommands}
+                                label={t('settings.voice.commands', 'Voice commands')}
+                            />
+                        )}
+                    />
+                    <Divider />
+                    <SearchableLanguageSelector
+                        value={transcriptionLanguage}
+                        onChange={(lang) => { void updateTranscriptionLanguage(lang); }}
+                        renderTrigger={(open, label) => (
+                            <Row title={t('localModels.language', 'Speech language')} value={label} onPress={open} />
+                        )}
+                    />
                     {LOCAL_WHISPER_ENABLED && (
                         <>
+                            <Divider />
                             <Row
                                 title={t("settings.voice.offlineMode", "Work without internet")}
                                 detail={offlineDescription}
-                                onPress={offlineAIMissing && !offlineDownloading ? () => { void handleEnableOffline(); } : undefined}
+                                // The whole row toggles, like every other switch row; with speech
+                                // ready but AI missing, a tap adds the AI model instead.
+                                // While downloading, the Cancel below is the only way to stop it.
+                                onPress={offlineDownloading
+                                    ? undefined
+                                    : offlineAIMissing
+                                    ? () => { void handleEnableOffline(); }
+                                    : (!offlineOn && !offlineOffKept && !offlinePlan)
+                                        ? undefined
+                                        : () => { void handleToggleOffline(!offlineOn); }}
                                 accessory={(
                                     <Toggle
                                         value={offlineOn}
@@ -1511,14 +1367,15 @@ export const SettingsScreen = () => {
                                 </View>
                             )}
 
-                            {(offlineOn || privateMode) && (
+                            {/* Only once speech can run here: before that it would leave recordings waiting. */}
+                            {((offlineOn && !!offlineStatus?.speechReady) || privateMode) && (
                                 <>
                                     <Divider />
                                     <Row
                                         title={t("settings.voice.private", "Only on this device")}
                                         detail={privateVoiceOnly
-                                            ? t("settings.voice.privateVoiceDesc", "Voice never leaves the device, even online")
-                                            : t("settings.voice.privateDesc", "Voice and AI never leave the device, even online")}
+                                            ? t("settings.voice.privateVoiceDesc", 'Transcription never uses the cloud')
+                                            : t("settings.voice.privateDesc", 'Transcription and AI never use the cloud')}
                                         onPress={() => { void handleTogglePrivateMode(!privateMode); }}
                                         accessory={(
                                             <Toggle
@@ -1530,6 +1387,8 @@ export const SettingsScreen = () => {
                                     />
                                 </>
                             )}
+                            {/* Before the first download too: picking speech only (or a smaller
+                                model) must be possible before anything is downloaded. */}
                             {!offlineDownloading && (
                                 <>
                                     <Divider />
@@ -1540,17 +1399,9 @@ export const SettingsScreen = () => {
                                     />
                                 </>
                             )}
-                            <Divider />
                         </>
                     )}
 
-                    <SearchableLanguageSelector
-                        value={transcriptionLanguage}
-                        onChange={(lang) => { void updateTranscriptionLanguage(lang); }}
-                        renderTrigger={(open, label) => (
-                            <Row title={t('localModels.language', 'Speech language')} value={label} onPress={open} />
-                        )}
-                    />
                             {/* Setup for Custom AI (OpenAI & Compatible) */}
                             {CUSTOM_AI_ENABLED && showCustomAIConfig && (
                                 <View style={styles.openAIConfigCard}>
@@ -1651,6 +1502,242 @@ export const SettingsScreen = () => {
 
                 </Section>
                 </View>
+
+                {/* Cloud Sync */}
+                {/* Guests have nothing to sync yet; the account card above offers sign-in. */}
+                {!isGuestOrAnonymous && (
+                    <View onLayout={(event) => { syncSectionYRef.current = event.nativeEvent.layout.y; }}>
+                    <Section
+                        label={t("settings.ui.cloudSync", "Cloud Sync")}
+                        labelAccessory={(
+                            <TouchableOpacity
+                                onPress={() => setShowSecurityInfoModal(true)}
+                                hitSlop={12}
+                                accessibilityRole="button"
+                                accessibilityLabel={t("a11y.helpSync", "About cloud sync")}
+                            >
+                                <MaterialIcons name="help-outline" size={16} color={colors.textTertiary} />
+                            </TouchableOpacity>
+                        )}
+                        footer={hasConfiguredKey && encryptionStatus !== 'locked' && !isGuestOrAnonymous ? (
+                            <TouchableOpacity
+                                style={styles.footerLink}
+                                onPress={() => setShowDisableEncryptionModal(true)}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.footerLinkText}>{t('settings.sync.turnOffE2ee', 'Turn off end-to-end encryption')}</Text>
+                            </TouchableOpacity>
+                        ) : undefined}
+                    >
+                        {resetRecoveryPending && (
+                            <>
+                                <View style={styles.noticeBlock}>
+                                    <Text style={styles.noticeTitle}>
+                                        {t('settings.resetRecovery.title', 'Encrypted vault was reset')}
+                                    </Text>
+                                    <Text style={styles.rowDetail}>
+                                        {t('settings.resetRecovery.description', 'Notes retained on this device are isolated locally. Sync is paused so they cannot be uploaded without your choice.')}
+                                    </Text>
+                                    <View style={styles.noticeActions}>
+                                        <TouchableOpacity style={styles.pillButtonPrimary} onPress={() => setShowEnableSyncModal(true)}>
+                                            <Text style={styles.pillButtonPrimaryText}>
+                                                {t('settings.resetRecovery.enableE2EE', 'Restore with E2EE')}
+                                            </Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={styles.pillButton} onPress={confirmKeepResetArchiveLocal}>
+                                            <Text style={styles.pillButtonText}>
+                                                {t('settings.resetRecovery.keepLocal', 'Keep local')}
+                                            </Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={styles.pillButton} onPress={confirmStandardResetRecovery}>
+                                            <Text style={[styles.pillButtonText, { color: colors.warning }]}>
+                                                {t('settings.resetRecovery.standardAction', 'Use standard sync')}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                                <Divider />
+                            </>
+                        )}
+
+                        {/* A guest has no vault: encryption controls left by a previous account do not apply. */}
+                        {(!hasConfiguredKey || isGuestOrAnonymous) ? (
+                            <>
+                                <Row
+                                    title={t('settings.sync.title', 'Sync')}
+                                    detail={syncEnabled
+                                        ? t('settings.sync.onPlain', 'On all your devices')
+                                        : t('settings.sync.off', 'This device only')}
+                                    onPress={() => { void handleToggleSync(!syncEnabled); }}
+                                    disabled={showUnlockingOverlay || resetRecoveryPending}
+                                    accessory={(
+                                        <Toggle
+                                            value={syncEnabled}
+                                            onChange={(value) => { void handleToggleSync(value); }}
+                                            disabled={showUnlockingOverlay || resetRecoveryPending}
+                                            label={t('settings.sync.title', 'Sync')}
+                                        />
+                                    )}
+                                />
+                                <Divider />
+                                <Row
+                                    title={t('settings.sync.e2eeTitle', 'End-to-end encryption')}
+                                    detail={autoEncrypting
+                                        ? t('settings.sync.e2eeTurningOn', 'Turning on…')
+                                        : t('settings.sync.e2eeOffDesc', 'No one but you can read your notes')}
+                                    disabled={autoEncrypting}
+                                    onPress={() => {
+                                        if (isGuestOrAnonymous) {
+                                            setShowSecurityAuthModal(true);
+                                            return;
+                                        }
+                                        void handleEnableEncryption();
+                                    }}
+                                    accessory={autoEncrypting
+                                        ? <ActivityIndicator size="small" color={colors.textSecondary} />
+                                        : <Text style={styles.rowAction}>{t('settings.sync.turnOn', 'Turn on')}</Text>}
+                                />
+                            </>
+                        ) : encryptionStatus === 'locked' ? (
+                            <Row
+                                title={t("settings.ui.vaultLocked", "Vault is locked")}
+                                detail={hasRemoteKeyBundle ? t("settings.ui.unlockToRestore", "Encrypted notes on server") : null}
+                                onPress={() => {
+                                    if (isGuestOrAnonymous) {
+                                        setShowSecurityAuthModal(true);
+                                        return;
+                                    }
+                                    setShowUnlockSyncModal(true);
+                                }}
+                                accessory={<Text style={styles.rowAction}>{t("settings.ui.unlock", "Unlock")}</Text>}
+                            />
+                        ) : (
+                            <>
+                                <Row
+                                    title={t('settings.sync.title', 'Sync')}
+                                    detail={encryptionStatus === 'loading'
+                                        ? t('settings.ui.checking', 'Checking…')
+                                        : syncEnabled
+                                            ? t('settings.sync.onE2ee', 'End-to-end encrypted')
+                                            : t('settings.sync.off', 'This device only')}
+                                    onPress={encryptionStatus === 'loading' || syncToggleDisabled
+                                        ? undefined
+                                        : () => { void handleToggleSync(!syncEnabled); }}
+                                    disabled={showUnlockingOverlay}
+                                    accessory={encryptionStatus === 'loading'
+                                        ? <ActivityIndicator size="small" color={colors.textSecondary} />
+                                        : syncToggleDisabled ? null : (
+                                            <Toggle
+                                                value={syncEnabled}
+                                                onChange={(value) => { void handleToggleSync(value); }}
+                                                disabled={showUnlockingOverlay}
+                                                label={t('settings.sync.title', 'Sync')}
+                                            />
+                                        )}
+                                />
+                                {!!recoveryCode && (
+                                    <>
+                                        <Divider />
+                                        <Row
+                                            title={t('settings.recovery.keyTitle', 'Recovery key')}
+                                            // A requested system backup is not a confirmed one: keep asking for a copy.
+                                            detail={keyBackup?.cloud
+                                                ? (Platform.OS === 'ios'
+                                                    ? t('settings.sync.keyRequestedIcloud', 'iCloud copy requested · keep your own too')
+                                                    : t('settings.sync.keyRequestedGoogle', 'Google copy requested · keep your own too'))
+                                                : t('settings.sync.keyOnlyHere', 'Save a copy so you never lose your notes')}
+                                            attention={!keyBackup?.cloud}
+                                            onPress={() => { void openRecoveryKey(); }}
+                                        />
+                                    </>
+                                )}
+                            </>
+                        )}
+                    </Section>
+                    </View>
+                )}
+
+                {/* Your notes: digest, trash, export, import */}
+                <Section label={t('data.title', 'Notes')}>
+                    <Row
+                        title={t('digest.settingTitle', 'Weekly summary')}
+                        detail={t('digest.settingDesc', 'Sunday evenings')}
+                        onPress={() => { void toggleDigest(!digestEnabled); }}
+                        accessory={(
+                            <Toggle
+                                value={digestEnabled}
+                                onChange={(value) => { void toggleDigest(value); }}
+                                label={t('digest.settingTitle', 'Weekly summary')}
+                            />
+                        )}
+                    />
+                    <Divider />
+                    <Row
+                        title={t('trash.title', 'Trash')}
+                        onPress={() => navigation.navigate('Trash')}
+                    />
+                    <Divider />
+                    <Row
+                        title={t('data.exportTitle', 'Export notes')}
+                        onPress={handleExport}
+                        disabled={transferBusy !== null}
+                        accessory={transferBusy === 'export' ? <ActivityIndicator size="small" color={colors.textSecondary} /> : undefined}
+                    />
+                    <Divider />
+                    <Row
+                        title={t('data.importTitle', 'Import notes')}
+                        onPress={() => { void handleImport(); }}
+                        disabled={transferBusy !== null}
+                        accessory={transferBusy === 'import' ? <ActivityIndicator size="small" color={colors.textSecondary} /> : undefined}
+                    />
+                </Section>
+
+                {/* General */}
+                <Section label={t('settings.ui.general', 'General')}>
+                    <Row
+                        title={t('settings.languageSelection', 'App Language')}
+                        value={currentAppLanguage}
+                        onPress={() => setShowAppLanguageModal(true)}
+                    />
+                    <Divider />
+                    <View style={styles.themeRow}>
+                        <Text style={styles.rowTitle}>{t('settings.theme.title', 'Theme')}</Text>
+                        <View style={styles.themeSegments} accessibilityRole="radiogroup" accessibilityLabel={t('settings.theme.title', 'Theme')}>
+                            {([
+                                { key: 'system', label: t('settings.theme.system', 'System') },
+                                { key: 'light', label: t('settings.theme.light', 'Light') },
+                                { key: 'dark', label: t('settings.theme.dark', 'Dark') },
+                            ] as const).map((option) => {
+                                const selected = themePreference === option.key;
+                                return (
+                                    <TouchableOpacity
+                                        key={option.key}
+                                        style={[styles.themeSegment, selected && styles.themeSegmentActive]}
+                                        onPress={() => {
+                                            if (!selected) {
+                                                haptics.selection();
+                                                setThemePreference(option.key);
+                                            }
+                                        }}
+                                        activeOpacity={0.7}
+                                        accessibilityRole="radio"
+                                        accessibilityState={{ selected, checked: selected }}
+                                        accessibilityLabel={option.label}
+                                    >
+                                        <Text
+                                            style={[styles.themeSegmentText, selected && styles.themeSegmentTextActive]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                            minimumFontScale={0.8}
+                                        >
+                                            {option.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    </View>
+                </Section>
 
                 {showAccountActions && (
                     <Section>
@@ -1825,7 +1912,7 @@ export const SettingsScreen = () => {
                 title={t('settings.voice.offlineModeOffTitle', 'Remove downloaded models?')}
                 message={t(
                     'settings.voice.removeModelsDesc',
-                    'The models are removed from this device and free {{size}}. To use them again, they are downloaded anew.',
+                    'Frees {{size}}. You can download them again later.',
                     { size: formatModelSize(offlineStatus?.bytesOnPhone ?? 0, t) }
                 )}
                 onConfirm={() => { void handleRemoveModels(); }}
@@ -2005,6 +2092,22 @@ const styles = createStyles(() => ({
         paddingHorizontal: spacing.xs,
         paddingTop: spacing.s,
         height: 52,
+        backgroundColor: colors.background,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: 'transparent',
+    },
+    topBarScrolled: {
+        borderBottomColor: colors.border,
+    },
+    topBarTitle: {
+        position: 'absolute',
+        left: 56,
+        right: 56,
+        bottom: 12,
+        textAlign: 'center',
+        fontSize: 17,
+        fontWeight: '600',
+        color: colors.text,
     },
     backButton: {
         width: 40,
@@ -2186,7 +2289,6 @@ const styles = createStyles(() => ({
     },
     signInButton: {
         width: '100%',
-        marginTop: spacing.m,
     },
     trialInfoText: {
         fontSize: 13,
@@ -2207,7 +2309,8 @@ const styles = createStyles(() => ({
     },
     themeSegment: {
         flex: 1,
-        height: 32,
+        minHeight: 44,
+        paddingVertical: 6,
         borderRadius: 8,
         alignItems: 'center',
         justifyContent: 'center',

@@ -90,7 +90,7 @@ export const TranscriptionIndicator: React.FC<Props> = ({ visible, onDevice, onO
             </View>
             {onDevice && elapsed >= 30 && (
                 <View style={{ marginTop: 8 }}>
-                    <Text style={styles.slowHint}>{t('voice.slowOnDevice', 'This recording is still processing on the device. For future recordings, cloud processing may be faster when online.')}</Text>
+                    <Text style={styles.slowHint}>{t('voice.slowOnDevice', 'Slower on this device')}</Text>
                     {!!onOpenSettings && (
                         <TouchableOpacity onPress={onOpenSettings} accessibilityRole="button" style={{ paddingVertical: 8 }}>
                             <Text style={[styles.text, { color: colors.primary }]}>{t('common.settings', 'Settings')}</Text>

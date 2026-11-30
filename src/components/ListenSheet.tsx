@@ -190,12 +190,12 @@ export const ListenSheet = ({ visible, onClose, text, sources, audio, title, foo
         : shownDuration > 0 ? Math.min(state.position, shownDuration) : state.position;
     const progress = shownDuration > 0 ? Math.min(1, shownPosition / shownDuration) : 0;
     const playHint = t('listen.playHint', 'Plays the recording from this sentence');
-    const unlinkedLabel = t('listen.unlinkedLine', 'Edited, can’t be played');
+    const unlinkedLabel = t('listen.unlinkedLine', 'Edited · no audio');
     const hint = rewritten
-        ? t('listen.rewritten', 'This version was rewritten, so here is the recording’s own text.')
+        ? t('listen.rewritten', 'Rewritten version · showing the original transcript')
         : hasUnlinked
-            ? t('listen.hintEdited', 'Tap a sentence to hear it. Edited lines can’t be played.')
-            : t('listen.hint', 'Tap a sentence to hear it.');
+            ? t('listen.hintEdited', 'Tap a sentence · edited lines have no audio')
+            : t('listen.hint', 'Tap a sentence to hear it');
 
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>

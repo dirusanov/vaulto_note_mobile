@@ -33,7 +33,7 @@ interface ModelPickerSheetProps {
  * gets a calm note in place (no alert), and with "Only on this phone" on, the
  * cloud is offered as the faster option.
  */
-export const ModelPickerSheet = ({ visible, privateMode, privateVoiceOnly = false, onClose, onApply, onUseCloud, removableBytes = 0, onRemove, preferAI = false }: ModelPickerSheetProps) => {
+export const ModelPickerSheet = ({ visible, privateMode, onClose, onApply, onUseCloud, removableBytes = 0, onRemove, preferAI = false }: ModelPickerSheetProps) => {
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const [choices, setChoices] = useState<{ speech: ModelChoice[]; ai: ModelChoice[] } | null>(null);
@@ -91,17 +91,26 @@ export const ModelPickerSheet = ({ visible, privateMode, privateVoiceOnly = fals
             : t('settings.models.smartest', 'Smartest');
     };
 
+    // Options this phone cannot run are hidden rather than shown greyed out.
     const renderRow = (kind: 'speech' | 'ai', choice: ModelChoice) => {
         const isSelected = (kind === 'speech' ? speechKey : aiKey) === choice.key;
         const select = () => (kind === 'speech' ? setSpeechKey(choice.key) : setAiKey(choice.key));
         return (
             <TouchableOpacity
                 key={choice.key}
-                style={[styles.row, isSelected && styles.rowSelected, !choice.supported && styles.rowDisabled]}
+                style={[styles.row, isSelected && styles.rowSelected]}
                 onPress={select}
-                disabled={!choice.supported}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: isSelected, disabled: !choice.supported }}
+                accessibilityState={{ selected: isSelected, checked: isSelected }}
+                // Everything the row shows, so a screen reader hears "in use" and the hints too.
+                accessibilityLabel={[
+                    tierLabel(kind, choice.tier),
+                    choice.recommended && choice.supported ? t('settings.models.recommended', 'Recommended') : '',
+                    formatModelSize(choice.sizeBytes, t),
+                    choice.current ? t('settings.models.inUse', 'in use') : '',
+                    kind === 'speech' && choice.tier === 'fast' ? t('settings.models.compactSpeechHint', 'may mishear names and numbers') : '',
+                    kind === 'ai' && !modelUnderstandsRequests(choice.key) ? t('settings.models.fastNoRequests', 'no voice commands offline') : '',
+                ].filter(Boolean).join(', ')}
             >
                 <MaterialIcons
                     name={isSelected ? 'radio-button-checked' : 'radio-button-unchecked'}
@@ -113,14 +122,14 @@ export const ModelPickerSheet = ({ visible, privateMode, privateVoiceOnly = fals
                         <Text style={styles.rowTitle}>{tierLabel(kind, choice.tier)}</Text>
                         {choice.recommended && choice.supported ? (
                             <View style={styles.badge}>
-                                <Text style={styles.badgeText}>{t('settings.models.recommended', 'Best for this device')}</Text>
+                                <Text style={styles.badgeText}>{t('settings.models.recommended', 'Recommended')}</Text>
                             </View>
                         ) : null}
                     </View>
                     <Text style={styles.rowMeta}>
-                        {choice.supported
-                            ? `${choice.name} · ${formatModelSize(choice.sizeBytes, t)}${choice.current ? ` · ${t('settings.models.inUse', 'in use')}` : ''}`
-                            : t('settings.models.tooBig', '{{name}} · not enough memory on this device', { name: choice.name })}
+                        {`${formatModelSize(choice.sizeBytes, t)}${choice.current ? ` · ${t('settings.models.inUse', 'in use')}` : ''}`}
+                        {kind === 'speech' && choice.tier === 'fast' ? ` · ${t('settings.models.compactSpeechHint', 'may mishear names and numbers')}` : ''}
+                        {kind === 'ai' && !modelUnderstandsRequests(choice.key) ? ` · ${t('settings.models.fastNoRequests', 'no voice commands offline')}` : ''}
                     </Text>
                 </View>
             </TouchableOpacity>
@@ -148,13 +157,12 @@ export const ModelPickerSheet = ({ visible, privateMode, privateVoiceOnly = fals
                                 </TouchableOpacity>
                             </View>
                             <ScrollView style={styles.list} contentContainerStyle={{ paddingBottom: spacing.s }}>
-                                <Text style={styles.subtitle}>
-                                    {privateMode
-                                        ? privateVoiceOnly
-                                            ? t('settings.voice.privateVoiceDesc', 'Voice never leaves the device, even online')
-                                            : t('settings.models.subtitlePrivate', 'Voice and AI run only on this device.')
-                                        : t('settings.models.subtitle', 'Downloaded models work without internet. When you reconnect, new requests use the cloud again. Turn on “Only on this device” to always process locally.')}
-                                </Text>
+                                {/* In private mode the switch in Settings already said where things run. */}
+                                {!privateMode && (
+                                    <Text style={styles.subtitle}>
+                                        {t('settings.models.subtitle', 'Work without internet')}
+                                    </Text>
+                                )}
 
                                 {!choices ? (
                                     loadFailed ? (
@@ -168,40 +176,26 @@ export const ModelPickerSheet = ({ visible, privateMode, privateVoiceOnly = fals
                                 ) : (
                                     <>
                                         <Text style={styles.section}>{t('settings.models.speech', 'Speech to text')}</Text>
-                                        {choices.speech.map((c) => renderRow('speech', c))}
-                                        {(speechKey === 'tiny' || speechKey === 'base') && (
-                                            <Text style={styles.subtitle}>
-                                                {t('settings.models.compactSpeechHint', 'Compact models can mishear names, numbers and times. Choose Most accurate (Turbo) for better recognition; it needs more storage and memory.')}
-                                            </Text>
-                                        )}
-                                        {choices.ai.length > 0 && (
+                                        {choices.speech.filter((c) => c.supported || c.current).map((c) => renderRow('speech', c))}
+                                        {choices.ai.some((c) => c.supported || c.current) && (
                                             <>
-                                                <Text style={styles.section}>{t('settings.models.ai', 'AI: voice requests, editing, chat')}</Text>
+                                                <Text style={styles.section}>{t('settings.models.ai', 'AI assistant')}</Text>
                                                 {!choices.ai.some((choice) => choice.current) && (
                                                     <TouchableOpacity
                                                         style={[styles.row, aiKey === null && styles.rowSelected]}
                                                         onPress={() => setAiKey(null)}
                                                         accessibilityRole="radio"
-                                                        accessibilityState={{ selected: aiKey === null }}
+                                                        accessibilityState={{ selected: aiKey === null, checked: aiKey === null }}
+                                                        accessibilityLabel={t('settings.models.speechOnly', 'Don\'t download AI')}
                                                     >
                                                         <MaterialIcons name={aiKey === null ? 'radio-button-checked' : 'radio-button-unchecked'} size={22} color={aiKey === null ? colors.primary : colors.textTertiary} />
                                                         <View style={styles.rowText}>
-                                                            <Text style={styles.rowTitle}>{t('settings.models.speechOnly', 'Speech only')}</Text>
-                                                            <Text style={styles.rowMeta}>{t('settings.models.speechOnlyHint', 'Skip the AI download. Cloud AI is a separate choice when online.')}</Text>
+                                                            <Text style={styles.rowTitle}>{t('settings.models.speechOnly', 'Don\'t download AI')}</Text>
+                                                            <Text style={styles.rowMeta}>{t('settings.models.speechOnlyHint', 'Saves space')}</Text>
                                                         </View>
                                                     </TouchableOpacity>
                                                 )}
-                                                {choices.ai.map((c) => renderRow('ai', c))}
-                                                {!!aiKey && !modelUnderstandsRequests(aiKey) && (
-                                                    <>
-                                                        <Text style={styles.hint}>
-                                                            {t('settings.models.fastQualityHint', 'The small AI model can miss details or get facts wrong. Check text improvements; consider the cloud for complex notes.')}
-                                                        </Text>
-                                                        <Text style={styles.hint}>
-                                                            {t('settings.models.fastNoRequests', 'Without internet, Fast does not take voice requests: recordings stay plain text. Balanced understands them.')}
-                                                        </Text>
-                                                    </>
-                                                )}
+                                                {choices.ai.filter((c) => c.supported || c.current).map((c) => renderRow('ai', c))}
                                             </>
                                         )}
 
@@ -209,11 +203,11 @@ export const ModelPickerSheet = ({ visible, privateMode, privateVoiceOnly = fals
                                             <View style={styles.note}>
                                                 <MaterialIcons name="speed" size={20} color={colors.warning} />
                                                 <View style={{ flex: 1 }}>
-                                                    <Text style={styles.noteTitle}>{t('settings.models.heavyTitle', 'Heavy for this device')}</Text>
+                                                    <Text style={styles.noteTitle}>{t('settings.models.heavyTitle', 'May be slow on this device')}</Text>
                                                     <Text style={styles.noteText}>
                                                         {privateMode
-                                                            ? t('settings.models.heavyPrivate', 'It will work, but slower and with more battery. Vaulto cloud is faster and more accurate, and your notes stay encrypted.')
-                                                            : t('settings.models.heavy', 'It will work without internet, but slower and with more battery. Online, Vaulto cloud is used anyway.')}
+                                                            ? t('settings.models.heavyPrivate', 'The cloud is faster, but data leaves the device')
+                                                            : t('settings.models.heavy', 'Uses more battery')}
                                                     </Text>
                                                     {privateMode && (
                                                         <TouchableOpacity onPress={() => { onClose(); onUseCloud(); }} accessibilityRole="button" hitSlop={8}>

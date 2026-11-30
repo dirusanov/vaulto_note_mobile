@@ -78,6 +78,7 @@ import {
 import { loadVersionSources, recordVersionSource } from '../services/versionSources';
 import { IMPROVE_LABEL_MAX_FONT_SCALE, editorHeaderLayout } from '../utils/toolbarLayout';
 import { UNDO_WINDOW_MS, UndoSnackbar } from '../components/UndoSnackbar';
+import { announceNotice, readableTimeout } from '../utils/screenReader';
 import { notesPendingDelete } from '../utils/notesPendingDelete';
 
 import { AudioService, AudioRecording } from '../services/AudioService';
@@ -123,6 +124,8 @@ import {
     getOnDeviceTranscription,
     setAIProvider,
     setLocalModelsEnabled,
+    getAgentModeEnabled,
+    getAgentModeEnabledCached,
 } from '../utils/storage';
 import { MarkdownToolbar, MarkdownFormatType } from '../components/MarkdownToolbar';
 import { TextAppearanceModal } from '../components/TextAppearanceModal';
@@ -1039,6 +1042,7 @@ export const NoteEditScreen = () => {
             insertPendingCommandRef.current?.(pending.text, pending.variantId);
         }
         setAgentNotice(notice);
+        announceNotice(notice.message);
         // It never blocks the note. The limit and AI hints go away on their own; a
         // request that was not carried out stays until the person inserts it,
         // retries or closes it, so nothing they said disappears by itself.
@@ -1046,7 +1050,7 @@ export const NoteEditScreen = () => {
             agentNoticeTimerRef.current = setTimeout(() => {
                 agentNoticeTimerRef.current = null;
                 setAgentNotice(null);
-            }, notice.kind === 'voiceEdit' ? VOICE_EDIT_NOTICE_MS : 15000);
+            }, readableTimeout(notice.kind === 'voiceEdit' ? VOICE_EDIT_NOTICE_MS : 15000));
         }
     }, []);
     const dismissAgentNotice = useCallback(() => {
@@ -1386,17 +1390,25 @@ export const NoteEditScreen = () => {
     const rawSourceContentRef = useRef<string | null>(null);
     const pendingMicInputModeRef = useRef<MicInputMode>('agent');
     const micLongPressHandledRef = useRef(false);
-    // "Dictate" or "Edit by voice". The microphone always starts out dictating;
-    // editing by voice is chosen in the recorder and lasts while this note is
-    // open (voice edits come in bursts on one note). It never carries over to
-    // another note or the next visit, so the mic cannot silently mean
-    // something else later. Holding the mic dictates once.
-    const [voiceInputMode, setVoiceInputModeState] = useState<VoiceInputMode>(DEFAULT_VOICE_INPUT_MODE);
-    const voiceInputModeRef = useRef<VoiceInputMode>(DEFAULT_VOICE_INPUT_MODE);
-    const changeVoiceInputMode = useCallback((mode: VoiceInputMode) => {
+    // "Dictation only" or "Voice commands". The starting mode is the Voice
+    // commands switch in Settings (on by default): with it on, every recording
+    // is understood as dictation or a request ("make a checklist"), and plain
+    // speech is still inserted as is. The switch in the recorder overrides it
+    // while this note is open; holding the mic dictates once.
+    // Read synchronously from the cached setting, so a mic tap before the focus
+    // effect finishes records in the mode the setting says.
+    const initialVoiceInputMode: VoiceInputMode = getAgentModeEnabledCached() ? 'edit' : DEFAULT_VOICE_INPUT_MODE;
+    const [voiceInputMode, setVoiceInputModeState] = useState<VoiceInputMode>(initialVoiceInputMode);
+    const voiceInputModeRef = useRef<VoiceInputMode>(initialVoiceInputMode);
+    const voiceModeChosenHereRef = useRef(false);
+    const applyVoiceInputMode = useCallback((mode: VoiceInputMode) => {
         voiceInputModeRef.current = mode;
         setVoiceInputModeState(mode);
     }, []);
+    const changeVoiceInputMode = useCallback((mode: VoiceInputMode) => {
+        voiceModeChosenHereRef.current = true;
+        applyVoiceInputMode(mode);
+    }, [applyVoiceInputMode]);
     const visualSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
     const showVoiceResultStatus = useCallback((_message: string, _recordingId?: string) => {
@@ -1896,7 +1908,7 @@ export const NoteEditScreen = () => {
             t('edit.protected.modelTitle', 'Recording saved without text'),
             isProtectedRef.current
                 ? t('edit.protected.modelDesc', 'Protected notes are transcribed only on the device. Download the speech model once to get text from recordings.')
-                : t('voice.privateModelMissing', 'Device-only processing is on, but the speech model is unavailable. Your recording is saved on this device. Download the model to transcribe it.'),
+                : t('voice.privateModelMissing', 'Saved · download the speech model for text'),
             [
                 { text: t('common.cancel'), style: 'cancel' },
                 {
@@ -4153,7 +4165,7 @@ export const NoteEditScreen = () => {
             setTasksSheet({
                 visible: true,
                 loading: false,
-                error: t('edit.tasks.failed', 'Could not look for tasks. Check your connection and try again.'),
+                error: t('edit.tasks.failed', 'Couldn’t find tasks · check your connection'),
                 tasks: [],
             });
         }
@@ -4191,7 +4203,7 @@ export const NoteEditScreen = () => {
         if (result.error === 'permission') {
             appAlert(
                 t('edit.tasks.notifyOffTitle', 'Notifications are off'),
-                t('edit.tasks.notifyOffText', 'Allow notifications for Vaulto in the device settings to get reminders.'),
+                t('edit.tasks.notifyOffText', 'Allow notifications in Settings'),
                 [
                     { text: t('common.cancel', 'Cancel'), style: 'cancel' },
                     { text: t('edit.tasks.openSettings', 'Open settings'), onPress: () => { void Linking.openSettings(); } },
@@ -4412,7 +4424,7 @@ export const NoteEditScreen = () => {
             await handleVariantSelect('original');
         }
         setHiddenVariantIds(prev => (prev.includes(improvementId) ? prev : [...prev, improvementId]));
-        const timer = setTimeout(finalizePendingVariantDelete, UNDO_WINDOW_MS);
+        const timer = setTimeout(finalizePendingVariantDelete, readableTimeout(UNDO_WINDOW_MS));
         pendingVariantDeleteRef.current = { id: improvementId, noteId, timer };
         setUndoMessage(t('edit.versions.deleted', 'Version deleted'));
     }, [finalizePendingVariantDelete, handleVariantSelect, t]);
@@ -4430,7 +4442,7 @@ export const NoteEditScreen = () => {
         // seen (and kept) by the stale check.
         await tools.setVariantContentWithOptions(variantId, (committed) => {
             if (!areTextsEquivalent(committed, written)) {
-                showToast(t('edit.voiceEdit.undoStale', 'The note has changed since. Use Undo in the editor instead.'), 3500);
+                showToast(t('edit.voiceEdit.undoStale', 'Can’t undo: the note has changed'), 3500);
                 return committed;
             }
             return before;
@@ -4866,8 +4878,8 @@ export const NoteEditScreen = () => {
             return;
         }
         // This opens the recorder with its options available; it does not choose
-        // voice editing. voiceInputMode defaults to Dictate, and only the explicit
-        // Dictate / Edit by voice switch changes the session's finish behavior.
+        // voice editing. voiceInputMode starts from the Voice commands setting, and
+        // the recorder's switch changes it for this note.
         openVoiceRecorderForMode('agent');
     };
 
@@ -4895,8 +4907,8 @@ export const NoteEditScreen = () => {
         showAgentNotice({
             kind: 'command',
             message: hitLimit
-                ? t('edit.agent.commandLimit', 'AI limit reached, so this request was not carried out: “{{text}}”', { text: quoted })
-                : t('edit.agent.commandFailed', 'Could not carry out this request: “{{text}}”', { text: quoted }),
+                ? t('edit.agent.commandLimit', 'AI limit reached · command not run', { text: quoted })
+                : t('edit.agent.commandFailed', 'Couldn’t run the command: “{{text}}”', { text: quoted }),
             text,
             variantId,
         });
@@ -5373,8 +5385,8 @@ export const NoteEditScreen = () => {
                                     )[createdVersionId] || t('edit.improvement', 'Improvement');
                                     showVoiceEditSummary(
                                         madeList
-                                            ? t('edit.voiceEdit.listInNewVersion', 'List saved as “{{version}}”. Original kept.', { version: createdVersionName })
-                                            : t('edit.voiceEdit.changedInNewVersion', 'Changes saved as “{{version}}”. Original kept.', { version: createdVersionName }),
+                                            ? t('edit.voiceEdit.listInNewVersion', 'Checklist ready · “{{version}}”', { version: createdVersionName })
+                                            : t('edit.voiceEdit.changedInNewVersion', 'Done · “{{version}}”', { version: createdVersionName }),
                                         // Removing the new version is itself undoable for a few seconds.
                                         async () => { await voiceEditToolsRef.current.requestDeleteVariant(createdVersionId); },
                                     );
@@ -5425,8 +5437,8 @@ export const NoteEditScreen = () => {
                                     const editedVariantId = taskVariantId;
                                     showVoiceEditSummary(
                                         agentResult.mode === 'todo' || agentResult.mode === 'list'
-                                            ? t('edit.voiceEdit.listUpdatedIn', 'List updated in “{{version}}”', { version: editedVersionName })
-                                            : t('edit.voiceEdit.changedIn', 'Changed in “{{version}}”', { version: editedVersionName }),
+                                            ? t('edit.voiceEdit.listUpdatedIn', 'List updated · “{{version}}”', { version: editedVersionName })
+                                            : t('edit.voiceEdit.changedIn', 'Changed · “{{version}}”', { version: editedVersionName }),
                                         () => undoVoiceContentEdit(editedVariantId, contentWrittenByVoice, contentBeforeVoiceEdit),
                                     );
                                 }
@@ -5494,7 +5506,7 @@ export const NoteEditScreen = () => {
                                     const contentBeforeCheck = commandBaseContent;
                                     const contentAfterCheck = localChecklistFallbackText;
                                     showVoiceEditSummary(
-                                        t('edit.voiceEdit.checkedIn', 'Items checked off in “{{version}}”', { version: checkedVersionName }),
+                                        t('edit.voiceEdit.checkedIn', 'Checked off · “{{version}}”', { version: checkedVersionName }),
                                         () => undoVoiceContentEdit(checkedVariantId, contentAfterCheck, contentBeforeCheck),
                                     );
                                 }
@@ -5705,19 +5717,23 @@ export const NoteEditScreen = () => {
         useCallback(() => {
             let active = true;
             void (async () => {
-                const [enabled, provider] = await Promise.all([
+                const [enabled, provider, commandsOn] = await Promise.all([
                     shouldUseAgentModeGlobally(),
                     getEffectiveAIProvider(),
+                    getAgentModeEnabled(),
                 ]);
                 if (active) {
                     setAgentModeIndicatorEnabled(enabled);
                     setCurrentAIProvider(provider);
+                    if (!voiceModeChosenHereRef.current) {
+                        applyVoiceInputMode(commandsOn ? 'edit' : 'dictate');
+                    }
                 }
             })();
             return () => {
                 active = false;
             };
-        }, [shouldUseAgentModeGlobally]),
+        }, [shouldUseAgentModeGlobally, applyVoiceInputMode]),
     );
 
     const executeAgentFlow = async (
@@ -5762,7 +5778,7 @@ export const NoteEditScreen = () => {
             if (takeAiLimitNotice()) {
                 showAgentNotice({
                     kind: 'limit',
-                    message: t('edit.agent.limitNotice', 'AI limit reached for this month: recordings are added as plain text, without AI cleanup.'),
+                    message: t('edit.agent.limitNotice', 'AI limit reached · added as text'),
                 });
             }
         }
@@ -6095,7 +6111,7 @@ export const NoteEditScreen = () => {
                     });
                 } catch (error) {
                     console.warn('[Transcription] Audio saved, but could not queue retry', error);
-                    showToast(t('voice.retryManually', 'Recording saved. Retry transcription from the recordings list.'), 4500);
+                    showToast(t('voice.retryManually', 'Saved · transcribe it from Recordings'), 4500);
                 }
             }
 
@@ -6196,13 +6212,13 @@ export const NoteEditScreen = () => {
                     if (LOCAL_WHISPER_ENABLED) {
                         offlineOfferPendingRef.current = true;
                     }
-                    showToast(t('voice.savedOffline', 'Recording saved. Reopen this note with internet to transcribe it automatically.'), 4500);
+                    showToast(t('voice.savedOffline', 'Saved · text once online'), 4500);
                 } else if (isNetworkError(transcription.error)) {
                     // Online, yet the request broke on the way (a dropped connection,
                     // a weak signal): not "no internet". The recording waits as a
                     // pending transcription and is tried again shortly, a few times.
                     networkRetryCountRef.current = 0;
-                    showToast(t('voice.retryingTranscription', 'Could not reach the server. Trying again…'), 3000);
+                    showToast(t('voice.retryingTranscription', 'No connection · retrying…'), 3000);
                     scheduleNetworkRetryRef.current();
                 } else if (isAuthOrQuotaError) {
                     // Silent failure for auth/guest errors - audio is still saved
@@ -6232,7 +6248,7 @@ export const NoteEditScreen = () => {
             // 4. STOP IF NO TEXT
             if (!isTranscriptionSuccess) {
                 const status = noSpeech
-                    ? t('voice.noSpeechDetected', 'No speech detected. Recording saved.')
+                    ? t('voice.noSpeechDetected', 'No speech · recording saved')
                     : 'Saved recording (no text)';
                 setRecordingOutcomeStatus(voiceId, status);
                 showVoiceResultStatus(status, voiceId);
@@ -6315,10 +6331,10 @@ export const NoteEditScreen = () => {
                         showAgentNotice({
                             kind: 'aiHint',
                             message: requestKind === 'checklist'
-                                ? t('edit.agent.guestRequestHint', 'Sign in and the AI will turn requests like this into a checklist')
+                                ? t('edit.agent.guestRequestHint', 'Sign in to make checklists by voice')
                                 : requestKind === 'title'
-                                    ? t('edit.agent.guestRequestHintTitle', 'Sign in and the AI will rename notes when you ask like this')
-                                    : t('edit.agent.guestRequestHintEdit', 'Sign in and the AI will carry out requests like this in your note'),
+                                    ? t('edit.agent.guestRequestHintTitle', 'Sign in to rename notes by voice')
+                                    : t('edit.agent.guestRequestHintEdit', 'Sign in to use voice commands'),
                         });
                     }
                     const status = targetVariantId === 'original' ? 'Added to Original' : 'Added to Improved';
@@ -7077,8 +7093,8 @@ export const NoteEditScreen = () => {
         });
     }
     const micHintText = agentModeIndicatorEnabled && voiceInputMode === 'edit'
-        ? t('voice.mode.micHintEdit', 'Edit by voice: requests change the note. Hold to dictate once.')
-        : t('voice.mode.micHintDictate', 'Dictate: words go into the note as spoken.');
+        ? t('voice.mode.micHintEdit', 'Commands on · hold to just dictate')
+        : t('voice.mode.micHintDictate', 'Dictate · word for word');
     const floatingMicBottomOffset = editMode === 'visual' && (keyboardVisibleState || isColorPickerVisible)
         ? (keyboardVisibleState ? keyboardHeight : insets.bottom) + toolbarHeight + FLOATING_MIC_KEYBOARD_GAP
         : FLOATING_MIC_BASE_BOTTOM_OFFSET;
@@ -7144,11 +7160,16 @@ export const NoteEditScreen = () => {
     // Handle initial recording passed from navigation
     useEffect(() => {
         if (route.params?.initialRecording) {
-            handleRecordingFinish(route.params.initialRecording, route.params.initialTranscribe ?? true);
+            // A recording from the home screen follows the Voice commands setting;
+            // shared audio is always plain text.
+            const micMode: MicInputMode = route.params.initialDictateOnly || !getAgentModeEnabledCached()
+                ? 'force_text'
+                : 'agent';
+            handleRecordingFinish(route.params.initialRecording, route.params.initialTranscribe ?? true, micMode);
             // Clear the params to prevent double execution (e.g. from StrictMode or navigation updates)
-            updateRouteParamsIfCurrent({ initialRecording: undefined, initialTranscribe: undefined });
+            updateRouteParamsIfCurrent({ initialRecording: undefined, initialTranscribe: undefined, initialDictateOnly: undefined });
         }
-    }, [handleRecordingFinish, route.params?.initialRecording, route.params?.initialTranscribe, updateRouteParamsIfCurrent]);
+    }, [handleRecordingFinish, route.params?.initialRecording, route.params?.initialTranscribe, route.params?.initialDictateOnly, updateRouteParamsIfCurrent]);
 
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -7268,7 +7289,7 @@ export const NoteEditScreen = () => {
             if (!text) {
                 if (userId) await removePendingTranscription(userId, targetRecording.note_id, targetRecording.id);
                 for (const segment of options.segments ?? []) await AudioService.deleteAudioFile(segment).catch(() => undefined);
-                const message = t('voice.noSpeechDetected', 'No speech detected. Recording saved.');
+                const message = t('voice.noSpeechDetected', 'No speech · recording saved');
                 setRecordingOutcomeStatus(targetRecording.id, message);
                 if (!options.silent) {
                     showToast(message);
@@ -7388,7 +7409,7 @@ export const NoteEditScreen = () => {
         const attempt = networkRetryCountRef.current;
         if (attempt >= NETWORK_RETRY_DELAYS_MS.length) {
             if (LOCAL_WHISPER_ENABLED) scheduleOfflineOffer();
-            showToast(t('voice.savedUnreachable', 'Recording saved. The server could not be reached; it will be transcribed when you reopen this note.'), 4500);
+            showToast(t('voice.savedUnreachable', 'Saved · text will appear later'), 4500);
             return;
         }
         networkRetryCountRef.current = attempt + 1;
@@ -7737,7 +7758,7 @@ export const NoteEditScreen = () => {
                 <View style={styles.listenTip}>
                     <MaterialIcons name="record-voice-over" size={16} color={colors.primary} style={styles.listenTipIcon} />
                     <Text style={styles.listenTipText}>
-                        {t('edit.listenTip', 'Tap ▶ to listen with the text. Tap any sentence to hear it from there.')}
+                        {t('edit.listenTip', 'Tap a sentence to hear it')}
                     </Text>
                     <TouchableOpacity
                         onPress={dismissListenTip}
@@ -7771,7 +7792,7 @@ export const NoteEditScreen = () => {
                             onPress={() => noSpeechActionsRef.current.recordAgain(noSpeechPath)}
                             style={styles.noSpeechButton}
                             accessibilityRole="button"
-                            accessibilityHint={t('voice.recordAgainHint', 'Deletes this silent recording and starts a new one')}
+                            accessibilityHint={t('voice.recordAgainHint', 'Delete and record again')}
                         >
                             <MaterialIcons name="mic" size={20} color={colors.primary} />
                             <Text style={styles.noSpeechButtonText}>{t('voice.recordAgain', 'Record again')}</Text>
@@ -8717,7 +8738,7 @@ export const NoteEditScreen = () => {
                             activeOpacity={0.8}
                             accessibilityRole="button"
                             accessibilityLabel={agentModeIndicatorEnabled && voiceInputMode === 'edit'
-                                ? t('voice.mode.edit', 'Edit by voice')
+                                ? t('voice.mode.edit', 'Commands')
                                 : t('a11y.dictate', 'Dictate')}
                             accessibilityHint={micHintText}
                         >
@@ -8903,7 +8924,7 @@ export const NoteEditScreen = () => {
             <SignInRequiredModal
                 visible={showTranscriptionAuthModal}
                 title={t('voice.signInRequired', 'Sign in required')}
-                message={t('voice.agentAuthMessage', 'Editing notes by voice is available after you sign in. Recordings still turn into text without an account.')}
+                message={t('voice.agentAuthMessage', 'Sign in to use commands')}
                 onClose={() => setShowTranscriptionAuthModal(false)}
                 onSignIn={() => {
                     setShowTranscriptionAuthModal(false);
@@ -9130,7 +9151,23 @@ export const NoteEditScreen = () => {
                                                                     style={styles.recordingActionChip}
                                                                     disabled={isAnyTranscribing}
                                                                     onPress={() => {
-                                                                        void handleRetryTranscription(rec);
+                                                                        void (async () => {
+                                                                            // The mode it was recorded in wins (a meeting or a held mic
+                                                                            // stays plain text); otherwise the current mic mode. Meetings
+                                                                            // are longer than the 5-minute recording limit.
+                                                                            const scope = pendingRetryScopeRef.current;
+                                                                            const job = scope.userId && scope.noteId
+                                                                                ? (await getPendingTranscriptions(scope.userId, scope.noteId).catch(() => []))
+                                                                                    .find((item) => item.recordingId === rec.id)
+                                                                                : undefined;
+                                                                            const micMode: MicInputMode = job?.micMode
+                                                                                ?? (rec.duration > 300 || voiceInputModeRef.current === 'dictate' ? 'force_text' : 'agent');
+                                                                            await handleRetryTranscription(rec, {
+                                                                                micMode,
+                                                                                segments: job?.segments,
+                                                                                segmentsEncrypted: job?.segmentsEncrypted,
+                                                                            });
+                                                                        })();
                                                                     }}
                                                                 >
                                                                     {isTranscribingThisRecording ? (

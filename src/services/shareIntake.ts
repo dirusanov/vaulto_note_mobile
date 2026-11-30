@@ -61,6 +61,7 @@ export const useShareIntake = (
                     navigationRef.dispatch(StackActions.push('NoteEdit', {
                         initialRecording: { uri: payload.path, duration, mimeType: payload.mimeType || 'audio/m4a' },
                         initialTranscribe: true,
+                        initialDictateOnly: true,
                     }));
                 }
             } catch (error) {

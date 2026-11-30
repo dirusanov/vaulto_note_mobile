@@ -44,8 +44,8 @@ export const UsageCard: React.FC<UsageCardProps> = ({ user, aiProvider, isGuest,
     // Guests transcribe from a small free allowance; signing in adds more.
     const guestMinutesLeft = Math.max(1, Math.round(remainingSeconds / 60));
     const guestNote = isExpired
-        ? t('settings.ui.guestMinutesUsed', 'Free minutes are used up. Sign in to get more, or turn on "Work without internet" below.')
-        : t('settings.ui.guestMinutesLeft', 'Free speech-to-text left: {{minutes}} min. Sign in to get more and sync your notes.', { minutes: guestMinutesLeft });
+        ? t('settings.ui.guestMinutesUsed', 'Minutes used up · sign in or turn on “Work without internet”')
+        : t('settings.ui.guestMinutesLeft', 'Free speech-to-text left: {{minutes}} min', { minutes: guestMinutesLeft });
 
     // Pro from the no-card trial: its own title, and no "monthly" wording (it does not refill).
     const onProTrial = isPro && typeof trialDaysLeft === 'number';

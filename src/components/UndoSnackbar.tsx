@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { createStyles } from '../theme/createStyles';
+import { announceNotice } from '../utils/screenReader';
 
 /** How long an undoable action waits before it is applied for good. */
 export const UNDO_WINDOW_MS = 8000;
@@ -20,6 +21,8 @@ interface UndoSnackbarProps {
 export const UndoSnackbar = ({ message, onUndo, actionLabel }: UndoSnackbarProps) => {
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
+    // VoiceOver has no live regions: say it.
+    useEffect(() => { announceNotice(message); }, [message]);
     if (!message) return null;
     return (
         <View
@@ -29,7 +32,7 @@ export const UndoSnackbar = ({ message, onUndo, actionLabel }: UndoSnackbarProps
             accessibilityLiveRegion="polite"
         >
             <View style={styles.bar}>
-                <Text style={styles.message} numberOfLines={2}>{message}</Text>
+                <Text style={styles.message}>{message}</Text>
                 <TouchableOpacity onPress={onUndo} style={styles.undoButton} accessibilityRole="button">
                     <Text style={styles.undo}>{actionLabel || t('edit.versions.undo', 'Undo')}</Text>
                 </TouchableOpacity>

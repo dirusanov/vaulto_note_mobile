@@ -72,7 +72,7 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
                             {transcribingOnDevice && elapsed >= 30 && (
                                 <>
                                     <Text style={styles.subtitle}>
-                                        {t('voice.slowOnDevice', 'This recording is still processing on the device. For future recordings, cloud processing may be faster when online.')}
+                                        {t('voice.slowOnDevice', 'Slower on this device')}
                                     </Text>
                                     {!!onOpenSettings && (
                                         <TouchableOpacity

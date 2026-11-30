@@ -7,6 +7,8 @@ export type RootStackParamList = {
         noteId?: string;
         initialRecording?: any;
         initialTranscribe?: boolean;
+        /** Shared audio is someone else's speech: always plain text, never a command. */
+        initialDictateOnly?: boolean;
         initialStorageScope?: 'sync' | 'local_only';
         initialPrivacy?: 'normal' | 'hidden';
         /** Text shared from another app ("Share -> Vaulto"). */

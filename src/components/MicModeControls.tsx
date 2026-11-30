@@ -21,17 +21,17 @@ export const routeLabel = (
 ): { icon: IconName; text: string; tone: 'default' | 'warning' } => {
     switch (route) {
         case 'audio_only':
-            return { icon: 'graphic-eq', text: t('voice.route.audioOnly', 'Recording only · no text yet'), tone: 'default' };
+            return { icon: 'graphic-eq', text: t('voice.route.audioOnly', 'Audio only'), tone: 'default' };
         case 'device_private':
-            return { icon: 'lock-outline', text: t('voice.route.devicePrivate', 'Only on this phone · nothing is sent'), tone: 'default' };
+            return { icon: 'lock-outline', text: t('voice.route.devicePrivate', 'Only on this device'), tone: 'default' };
         case 'device_model_missing':
-            return { icon: 'lock-outline', text: t('voice.route.deviceModelMissing', 'Only on this phone · speech model not downloaded'), tone: 'warning' };
+            return { icon: 'lock-outline', text: t('voice.route.deviceModelMissing', 'Device · no speech model'), tone: 'warning' };
         case 'device_offline':
-            return { icon: 'smartphone', text: t('voice.route.deviceOffline', 'No internet · text is made on this phone'), tone: 'default' };
+            return { icon: 'smartphone', text: t('voice.route.deviceOffline', 'Offline · on this device'), tone: 'default' };
         case 'device':
-            return { icon: 'smartphone', text: t('voice.route.device', 'On this phone · works offline'), tone: 'default' };
+            return { icon: 'smartphone', text: t('voice.route.device', 'On this device'), tone: 'default' };
         case 'later':
-            return { icon: 'cloud-off', text: t('voice.route.later', 'No internet · text comes when you are online'), tone: 'warning' };
+            return { icon: 'cloud-off', text: t('voice.route.later', 'Offline · text later'), tone: 'warning' };
         case 'custom':
             return { icon: 'dns', text: t('voice.route.custom', 'Your AI service · needs internet'), tone: 'default' };
         case 'cloud':
@@ -39,7 +39,7 @@ export const routeLabel = (
             return {
                 icon: 'cloud-queue',
                 text: cloudFallback
-                    ? t('voice.route.cloudFallback', 'Vaulto cloud · this phone when offline')
+                    ? t('voice.route.cloudFallback', 'Vaulto cloud · on device when offline')
                     : t('voice.route.cloud', 'Vaulto cloud · needs internet'),
                 tone: 'default',
             };
@@ -50,10 +50,10 @@ export const routeLabel = (
 export const routeShortLabel = (t: TFunction, route: TranscriptionRoute): string => {
     switch (route) {
         case 'audio_only': return t('voice.routeShort.audioOnly', 'Audio only');
-        case 'device_private': return t('voice.routeShort.devicePrivate', 'Only on this phone');
+        case 'device_private': return t('voice.routeShort.devicePrivate', 'Only on this device');
         case 'device_model_missing': return t('voice.routeShort.deviceModelMissing', 'No speech model');
-        case 'device_offline': return t('voice.routeShort.deviceOffline', 'Offline · on this phone');
-        case 'device': return t('voice.routeShort.device', 'On this phone');
+        case 'device_offline': return t('voice.routeShort.deviceOffline', 'Offline · on this device');
+        case 'device': return t('voice.routeShort.device', 'On this device');
         case 'later': return t('voice.routeShort.later', 'Text when online');
         case 'custom': return t('voice.routeShort.custom', 'Your AI service');
         case 'cloud':
@@ -87,22 +87,22 @@ export const outcomeText = (
     mode: VoiceInputMode | null,
 ): string => {
     if (route.transcription === 'audio_only') {
-        return t('voice.outcome.audioOnly', 'Saved as audio. Make text later from the note’s recordings.');
+        return t('voice.outcome.audioOnly', 'Audio only');
     }
     if (route.transcription === 'later') {
-        return t('voice.outcome.later', 'The recording is saved now. Open the note with internet to get the text.');
+        return t('voice.outcome.later', 'Will save · text once online');
     }
     if (route.transcription === 'device_model_missing') {
-        return t('voice.outcome.modelMissing', 'The recording is saved. Download the speech model to get the text.');
+        return t('voice.outcome.modelMissing', 'Will save · download the speech model for text');
     }
     if (mode === 'dictate') {
-        return t('voice.outcome.dictate', 'Your words go into the note exactly as spoken.');
+        return t('voice.outcome.dictate', 'Word for word');
     }
     if (mode === 'edit' && route.agent === 'device') {
-        return t('voice.outcome.editDevice', 'Short requests work on this phone: make a checklist or a list, rename the note. Anything else goes in as text.');
+        return t('voice.outcome.editDevice', 'Commands: checklist, list, rename');
     }
     if (mode === 'edit' && route.agent === 'cloud') {
-        return t('voice.outcome.editCloud', 'Say a change: “make a checklist”, “remove the eggs”, “rename it Trip”. Anything else goes in as text.');
+        return t('voice.outcome.editCloud', 'Try: “make a checklist”, “rename it Trip”');
     }
     return t('voice.toTextHint', 'When you finish, the recording becomes text');
 };
@@ -111,7 +111,7 @@ const MODE_ICON: Record<VoiceInputMode, IconName> = { dictate: 'short-text', edi
 
 export const modeLabel = (t: TFunction, mode: VoiceInputMode): string => (mode === 'dictate'
     ? t('voice.mode.dictate', 'Dictate')
-    : t('voice.mode.edit', 'Edit by voice'));
+    : t('voice.mode.edit', 'Commands'));
 
 /** The two microphone modes, side by side: what is chosen is never hidden behind a gesture. */
 export const VoiceModeSwitch = ({
@@ -151,8 +151,8 @@ export const VoiceModeSwitch = ({
                         accessibilityState={{ selected, checked: selected }}
                         accessibilityLabel={modeLabel(t, mode)}
                         accessibilityHint={mode === 'dictate'
-                            ? t('voice.mode.dictateHint', 'Words go into the note as spoken')
-                            : t('voice.mode.editHint', 'Requests change the note; other speech goes in as text')}
+                            ? t('voice.mode.dictateHint', 'Word for word')
+                            : t('voice.mode.editHint', 'Commands change the note, other speech becomes text')}
                     >
                         {!bigText && (
                             <MaterialIcons
@@ -241,7 +241,7 @@ export const VoiceEditStateChip = ({ onReset }: { onReset: () => void }) => {
             }}
             activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityLabel={t('voice.mode.stateOn', 'Edit by voice is on for this note')}
+            accessibilityLabel={t('voice.mode.stateOn', 'Commands on for this note')}
             accessibilityHint={t('voice.mode.stateOffHint', 'Double tap to dictate again')}
         >
             <MaterialIcons name={MODE_ICON.edit} size={16} color={colors.primary} />

@@ -29,6 +29,8 @@ export const modelUnderstandsRequests = (key: string): boolean => key !== 'qwen3
 export const resolveVoiceAgentRoute = async (options: {
     signedIn: boolean;
     protectedNote?: boolean;
+    /** Settings asks whether commands exist at all, not whether this moment is online. */
+    assumeOnline?: boolean;
 }): Promise<VoiceAgentRoute> => {
     const provider = await getAIProvider();
     const deviceReady = (await isLocalLLMReady())
@@ -38,7 +40,7 @@ export const resolveVoiceAgentRoute = async (options: {
     if (provider === 'local' || provider === 'local_llm' || await getOnDeviceTranscription()) return deviceReady ? 'device' : null;
     // Voice-only privacy (no AI model) and Custom AI have no agent.
     if (provider === 'local_whisper' || provider === 'openai') return null;
-    if (options.signedIn && !(await isDeviceOffline())) return 'cloud';
+    if (options.signedIn && (options.assumeOnline || !(await isDeviceOffline()))) return 'cloud';
     return deviceReady ? 'device' : null;
 };
 

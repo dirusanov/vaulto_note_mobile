@@ -132,7 +132,7 @@ export const TasksSheet = ({
                                 </View>
                             ) : (
                                 <>
-                                    <Text style={styles.hint}>{t('edit.tasks.reviewHint', 'Check tasks and dates against the note before adding them.')}</Text>
+                                    <Text style={styles.hint}>{t('edit.tasks.reviewHint', 'Check tasks and dates')}</Text>
                                     <ScrollView style={styles.list} contentContainerStyle={{ paddingBottom: spacing.s }}>
                                         {tasks.map((task) => {
                                             const isSelected = selected.has(task.id);
@@ -259,7 +259,7 @@ export const TasksSheet = ({
                                     ) : (
                                     <Text style={styles.hint}>
                                         {onRemind
-                                            ? t('edit.tasks.remindHint', 'The bell sets a reminder on this device; the calendar button adds the task to your calendar.')
+                                            ? t('edit.tasks.remindHint', 'Bell: reminder · Calendar: event')
                                             : t('edit.tasks.calendarHint', 'The calendar button opens your calendar app, where you can set a reminder.')}
                                     </Text>
                                     )}

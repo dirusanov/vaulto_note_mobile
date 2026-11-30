@@ -443,7 +443,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
 
                     if (!status || isDoneRecording || !canRecord) {
                         promptRecordingInterruption(
-                            t("voice.recordingInterruptedDesc", "The recording stopped unexpectedly before it could be sent. Please try again.")
+                            t("voice.recordingInterruptedDesc", 'Recording stopped · try again')
                         );
                     }
                 } catch (error) {
@@ -665,7 +665,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                 }
                 appAlert(
                     t("voice.quietTitle", "Almost nothing was heard"),
-                    t("voice.quietDescAgain", "The microphone picked up only silence. If it is muted or busy with a call, stop that and record again."),
+                    t("voice.quietDescAgain", 'Only silence · check the mic'),
                     // The last one is the main action.
                     [
                         { text: t("common.delete"), style: "destructive", onPress: () => { void discard(); } },
@@ -862,8 +862,12 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             ? modeLabel(t, 'edit')
             : micMode === 'force_text' && voiceMode === 'edit'
                 ? t('voice.mode.dictateOnce', 'Dictate once')
-                : null;
-    const captionText = [captionMode, route ? routeShortLabel(t, route.transcription) : null]
+                : showModeSwitch && shownMode === 'dictate'
+                    ? modeLabel(t, 'dictate')
+                    : null;
+    // The usual route (Vaulto cloud) goes unsaid; only a different one is named.
+    const captionRoute = route && route.transcription !== 'cloud' ? routeShortLabel(t, route.transcription) : null;
+    const captionText = [captionMode, captionRoute]
         .filter(Boolean)
         .join(' · ');
 
@@ -881,8 +885,13 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     // repeating a shorter version of it in the switch description.
     const genericOutcome = t("voice.toTextHint", "When you finish, the recording becomes text");
     const panelOutcomeText = route && !meetingMode ? outcomeText(t, route, shownMode) : null;
-    const panelOutcome = panelOutcomeText && panelOutcomeText !== genericOutcome ? panelOutcomeText : null;
-    const toTextDescription = panelOutcome
+    // When the route line above already says it ("Offline · text later"), the
+    // outcome is not repeated underneath, nor contradicted by the generic line.
+    const routeSaysOutcome = !!route && (route.transcription === 'later'
+        || route.transcription === 'audio_only'
+        || route.transcription === 'device_model_missing');
+    const panelOutcome = panelOutcomeText && panelOutcomeText !== genericOutcome && !routeSaysOutcome ? panelOutcomeText : null;
+    const toTextDescription = panelOutcome || routeSaysOutcome
         ? null
         : transcribe
             ? genericOutcome
@@ -971,7 +980,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                         <OptionSwitchRow
                                             icon="groups"
                                             label={t("voice.chipMeeting", "Meeting")}
-                                            description={t("voice.meetingHint", "Up to 60 minutes, then a summary with decisions and tasks")}
+                                            description={t("voice.meetingHint", 'Up to 60 min · summary with tasks')}
                                             value={meetingMode}
                                             onChange={(next) => setMeetingMode(next)}
                                             disabled={meetingLocked}
@@ -996,11 +1005,11 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                         mode={shownMode}
                                         // The bar already names the route; the full line only for a warning.
                                         showRoute={hasRouteContext && !isInstruction && routeInfo?.tone === 'warning'}
-                                        alert={confirmDiscard ? t("voice.discardConfirmHint", "Tap the bin again to delete the recording") : null}
+                                        alert={confirmDiscard ? t("voice.discardConfirmHint", 'Tap again to delete') : null}
                                         outcome={isInstruction
                                             ? t("voice.instructionHint", "When you finish, the instruction appears in the field")
                                             : meetingMode && transcribe
-                                                ? t("voice.meetingHint", "Up to 60 minutes, then a summary with decisions and tasks")
+                                                ? t("voice.meetingHint", 'Up to 60 min · summary with tasks')
                                                 : !hasRouteContext
                                                     ? (transcribe || micMode === 'force_text'
                                                         ? genericOutcome
@@ -1026,7 +1035,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                 disabled={isStopping}
                                 accessibilityRole="button"
                                 accessibilityLabel={confirmDiscard
-                                    ? t("voice.discardConfirmHint", "Tap the bin again to delete the recording")
+                                    ? t("voice.discardConfirmHint", 'Tap again to delete')
                                     : t("a11y.deleteRecording", "Delete recording")}
                             >
                                 {confirmDiscard && (
@@ -1071,7 +1080,9 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                 accessibilityState={showRouteCaption ? { expanded: panelOpen } : undefined}
                                 accessibilityLabel={starting
                                     ? t('voice.starting', 'Starting…')
-                                    : showRouteCaption && routeInfo ? `${formatDuration(duration)}, ${captionText}` : undefined}
+                                    : showRouteCaption && routeInfo
+                                        ? [formatDuration(frozenSeconds ?? duration), captionText].filter(Boolean).join(', ')
+                                        : undefined}
                                 accessibilityHint={showRouteCaption ? t('voice.routeDetailsHint', 'Shows what happens to the recording') : undefined}
                             >
                                 <View style={styles.centerSection}>
@@ -1114,7 +1125,8 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                 </View>
                                 {showRouteCaption && (
                                     // Kept in place while the route is read, so nothing jumps.
-                                    <View style={[styles.routeCaption, !routeInfo && styles.invisible]}>
+                                    // Nothing to say on the usual route: the line stays empty (same height).
+                                    <View style={[styles.routeCaption, (!routeInfo || !captionText) && styles.invisible]}>
                                         <MaterialIcons
                                             name={routeInfo?.icon ?? 'cloud-queue'}
                                             size={13}

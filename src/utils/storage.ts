@@ -798,24 +798,36 @@ const AGENT_MODE_KEY = 'vaulto_agent_mode_enabled';
 // Before 1.0.78 choosing Custom AI or on-device AI silently stored "agent off"
 // (it was meant as "unavailable"), so the agent stayed off after switching back.
 // That stored value is reset once to the default; real choices are kept after.
-const AGENT_MODE_RESET_KEY = 'vaulto_agent_mode_reset_v2';
+// v3 (1.0.114): the setting came back as "Voice commands"; a value left from the
+// short-lived October switch is reset once so voice commands start on.
+const AGENT_MODE_RESET_KEY = 'vaulto_agent_mode_reset_v3';
+
+// Last known value, so screens can pick the mic mode synchronously on mount.
+let agentModeCache: boolean | null = null;
+export const getAgentModeEnabledCached = (): boolean => agentModeCache ?? true;
 
 export const getAgentModeEnabled = async (): Promise<boolean> => {
     try {
         if ((await AsyncStorage.getItem(AGENT_MODE_RESET_KEY)) !== 'done') {
             await AsyncStorage.multiSet([[AGENT_MODE_RESET_KEY, 'done'], [AGENT_MODE_KEY, 'true']]);
+            agentModeCache = true;
             return true;
         }
         const value = await AsyncStorage.getItem(AGENT_MODE_KEY);
         // Default to true if not set
-        return value === null ? true : value === 'true';
+        agentModeCache = value === null ? true : value === 'true';
+        return agentModeCache;
     } catch (e) {
         console.error('Failed to get agent mode setting', e);
         return true;
     }
 };
 
+// Warm the cache at launch, long before the first note opens.
+void getAgentModeEnabled();
+
 export const setAgentModeEnabled = async (enabled: boolean): Promise<void> => {
+    agentModeCache = enabled;
     try {
         await AsyncStorage.setItem(AGENT_MODE_KEY, enabled.toString());
     } catch (e) {
