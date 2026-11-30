@@ -71,6 +71,7 @@ import {
     traceOutline,
     traceTail,
 } from './ink';
+import type { InkImage } from './ink';
 import {
     IDENTITY_TRANSFORM, MAX_SELECTION_SCALE, MIN_SELECTION_SCALE, Selection, SelectionTransform, TextBox,
 } from './drawingModel';
@@ -139,6 +140,8 @@ type Props = {
     bottomInset: number;
     strokes: InkStroke[];
     texts: InkText[];
+    /** Photos and PDF pages, under the ink. */
+    images?: InkImage[];
     textBoxes: TextBox[];
     paper: PaperStyle;
     /** Width of the drawing's coordinate space; 0 for a new drawing (see onMeasure). */
@@ -253,6 +256,8 @@ type SceneSource = {
     sheet: SkPicture;
     pattern: SkPicture | null;
     ink: SkPicture;
+    /** Pictures under the ink, never inverted. */
+    images: SkPicture | null;
     /** Highlighters drawn over the inverted ink in dark mode, not inverted (see invertsInDark). */
     marks: SkPicture | null;
     clip: SkPath | null;
@@ -417,15 +422,18 @@ export type ExportedPage = { base64: string; width: number; height: number; docW
  * Runs on the JS thread on a CPU surface (no GPU context needed).
  */
 export const renderDrawingForExport = (
-    content: { strokes: InkStroke[]; texts: InkText[]; paper: PaperStyle },
+    content: { strokes: InkStroke[]; texts: InkText[]; paper: PaperStyle; images?: InkImage[] },
     docWidth: number,
     format: 'png' | 'jpeg',
 ): ExportedPage[] => {
     const { strokes, texts, paper } = content;
-    const bounds = drawingBounds(strokes, texts);
+    const images = content.images || [];
+    const bounds = drawingBounds(strokes, texts, images);
+    const imagesPicture = buildImagesPicture(images);
     let rects: Sheet[];
     if (paper.layout !== 'canvas') {
-        const count = pageCountFor(docWidth, bounds ? bounds.maxY : null);
+        // Without the blank page the editor keeps after the content to go on writing.
+        const count = bounds ? pageCountFor(docWidth, bounds.maxY) - 1 : 1;
         rects = Array.from({ length: Math.max(1, count) }, (_, index) => ({
             x: 0, y: index * pagePitch(docWidth), width: docWidth, height: pageHeight(docWidth),
         }));
@@ -455,6 +463,9 @@ export const renderDrawingForExport = (
         if (pictures.pattern) {
             canvas.drawPicture(pictures.pattern);
         }
+        if (imagesPicture) {
+            canvas.drawPicture(imagesPicture);
+        }
         canvas.drawPicture(ink);
         texts.forEach((item) => {
             const paragraph = paragraphFor(item);
@@ -465,6 +476,51 @@ export const renderDrawingForExport = (
         const base64 = format === 'png' ? image.encodeToBase64() : image.encodeToBase64(ImageFormat.JPEG, 88);
         return { base64, width, height, docWidth: rect.width, docHeight: rect.height };
     });
+};
+
+// Pictures are decoded once and kept while they are in use: a moved or scaled
+// picture is a new object with the same data, and decoding a page is slow.
+const decodedImages = new Map<string, SkImage | null>();
+const DECODED_LIMIT = 48;
+const decodeImage = (data: string): SkImage | null => {
+    let image = decodedImages.get(data);
+    if (image === undefined) {
+        try {
+            image = Skia.Image.MakeImageFromEncoded(Skia.Data.fromBase64(data));
+        } catch {
+            image = null;
+        }
+        if (decodedImages.size >= DECODED_LIMIT) {
+            decodedImages.delete(decodedImages.keys().next().value as string);
+        }
+        decodedImages.set(data, image);
+    }
+    return image;
+};
+
+/** The pictures, each stretched into its box, as one picture (null when there are none). */
+const buildImagesPicture = (images: InkImage[]): SkPicture | null => {
+    if (!images.length) {
+        return null;
+    }
+    const recorder = Skia.PictureRecorder();
+    const canvas = recorder.beginRecording(pictureBounds);
+    const paint = Skia.Paint();
+    paint.setAntiAlias(true);
+    images.forEach((item) => {
+        const image = decodeImage(item.data);
+        if (image) {
+            canvas.drawImageRectOptions(
+                image,
+                Skia.XYWHRect(0, 0, image.width(), image.height()),
+                Skia.XYWHRect(item.x, item.y, item.width, item.height),
+                FilterMode.Linear,
+                MipmapMode.Linear,
+                paint,
+            );
+        }
+    });
+    return recorder.finishRecordingAsPicture();
 };
 
 // Graphite texture: the ink colour through the alpha of grain.ts's tile, in
@@ -609,7 +665,7 @@ const Label: React.FC<{ item: InkText }> = ({ item }) => (
 );
 
 export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
-    bottomInset, strokes, texts, textBoxes, paper, docWidth: docWidthProp, initialView, onMeasure, mode: canvasMode, tool, color, size, stylusOnly, eraserRadius, snapShapes,
+    bottomInset, strokes, texts, images: imagesProp, textBoxes, paper, docWidth: docWidthProp, initialView, onMeasure, mode: canvasMode, tool, color, size, stylusOnly, eraserRadius, snapShapes,
     editingText, inkBlocked = false, touchesBlocked = false, onBlockedTouch, dark, themePaperColor, themeLineColor, deskColor,
     onCommit, onErase, onEraseEnd, onTextTap, onTextMove, onStylus, onUndo, onRedo,
     selection, onLasso, onSelectionTransform, fadedStrokes, onListenTap,
@@ -638,7 +694,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const baseScale = view.width > 0 ? Math.min(1, view.width / docWidth) : 1;
     const isPages = paper.layout !== 'canvas';
 
-    const bounds = useMemo(() => drawingBounds(strokes, texts), [strokes, texts]);
+    const images = useMemo(() => imagesProp || [], [imagesProp]);
+    const bounds = useMemo(() => drawingBounds(strokes, texts, images), [strokes, texts, images]);
     const pageCount = isPages ? pageCountFor(docWidth, bounds ? bounds.maxY : null) : 0;
     const pitch = pagePitch(docWidth);
     const sheets = useMemo<Sheet[]>(() => {
@@ -1709,6 +1766,15 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         () => (selectedStrokes.size ? strokes.filter((_stroke, index) => !selectedStrokes.has(index)) : strokes),
         [strokes, selectedStrokes]
     );
+    const selectedImages = useMemo(() => new Set((selection.images || []).filter((index) => index < images.length)), [selection.images, images.length]);
+    const imagesPicture = useMemo(
+        () => buildImagesPicture(selectedImages.size ? images.filter((_item, index) => !selectedImages.has(index)) : images),
+        [images, selectedImages]
+    );
+    const selectionImagesPicture = useMemo(
+        () => (selectedImages.size ? buildImagesPicture(images.filter((_item, index) => selectedImages.has(index))) : null),
+        [images, selectedImages]
+    );
     // Ink not yet written at the playing moment stays in the scene (the cached
     // scene is not rebuilt while audio plays) and is veiled with the paper's
     // colour above it, so it shows faint.
@@ -1752,7 +1818,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         }
         sceneVersion.current += 1;
         const version = sceneVersion.current;
-        const look = [paperPictures, pageClip, invertInk, deskColor, surfaceKey];
+        // Pictures are few and large: a change to them draws the whole scene again.
+        const look = [paperPictures, pageClip, invertInk, deskColor, surfaceKey, imagesPicture];
         if (look.some((item, index) => item !== sceneLook.current[index])) {
             // A new look: the whole scene is drawn again.
             sceneChanges.current = [];
@@ -1769,6 +1836,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             sheet: paperPictures.sheet,
             pattern: paperPictures.pattern,
             ink: inkPicture,
+            images: imagesPicture,
             marks: markPicture,
             clip: pageClip ?? null,
             invert: invertInk,
@@ -1776,7 +1844,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             generation: surfaceKey,
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [inkPicture, markPicture, paperPictures, pageClip, invertInk, deskColor, surfaceKey]);
+    }, [inkPicture, markPicture, paperPictures, pageClip, invertInk, deskColor, surfaceKey, imagesPicture]);
 
     // Desk, paper and finished ink drawn once into an offscreen image, which is
     // all a frame then draws of them. Without it every frame replayed every
@@ -1858,6 +1926,10 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         if (scene.clip) {
             canvas.clipPath(scene.clip, ClipOp.Intersect, true);
         }
+        if (scene.images) {
+            // Under the ink and outside the dark-mode inversion: a photo keeps its colours.
+            canvas.drawPicture(scene.images);
+        }
         if (scene.invert) {
             const paint = Skia.Paint();
             paint.setColorFilter(Skia.ColorFilter.MakeMatrix(SMART_INVERT_MATRIX));
@@ -1884,8 +1956,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     });
     useEffect(() => {
         const picked = strokes.filter((_stroke, index) => selectedStrokes.has(index));
-        const box = picked.length || selectedTexts.size
-            ? drawingBounds(picked, texts.filter((_item, index) => selectedTexts.has(index)))
+        const box = picked.length || selectedTexts.size || selectedImages.size
+            ? drawingBounds(picked, texts.filter((_item, index) => selectedTexts.has(index)), images.filter((_item, index) => selectedImages.has(index)))
             : null;
         // Labels are measured: their real box, not the estimate drawingBounds makes.
         if (box) {
@@ -1899,7 +1971,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             });
         }
         selectionBox.value = box;
-    }, [strokes, texts, textBoxes, selectedStrokes, selectedTexts, selectionBox]);
+    }, [strokes, texts, textBoxes, images, selectedStrokes, selectedTexts, selectedImages, selectionBox]);
 
     const labels = useMemo(() => texts.map((item, index) => (
         index === editingText || index === dragIndex || selectedTexts.has(index) ? null : <Label key={index} item={item} />
@@ -2016,6 +2088,16 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             <Group transform={transform}>
                 {!SCENE_CACHE && <Picture picture={paperPictures.sheet} />}
                 {!SCENE_CACHE && paperPictures.pattern && <Picture picture={paperPictures.pattern} opacity={patternOpacity} />}
+                {!SCENE_CACHE && imagesPicture && (
+                    <Group clip={pageClip}>
+                        <Picture picture={imagesPicture} />
+                    </Group>
+                )}
+                {selectionImagesPicture && (
+                    <Group clip={pageClip} transform={selectionTransform}>
+                        <Picture picture={selectionImagesPicture} />
+                    </Group>
+                )}
                 <Group layer={inkLayer} clip={pageClip}>
                     {!SCENE_CACHE && <Picture picture={directInkPicture!} />}
                     <Picture picture={pendingPicture} />
@@ -2052,7 +2134,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         <Picture picture={fadedPicture} />
                     </Group>
                 )}
-                {(selectionPicture || selectedLabels.length > 0) && (
+                {(selectionPicture || selectedLabels.length > 0 || selectionImagesPicture) && (
                     <Group transform={selectionTransform}>
                         <Rect rect={selectionRect} color="rgba(30,136,229,0.06)" />
                         <Rect rect={selectionRect} color="#1E88E5" style="stroke" strokeWidth={selectionStroke}>
@@ -2060,7 +2142,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         </Rect>
                     </Group>
                 )}
-                {(selectionPicture || selectedLabels.length > 0) && (
+                {(selectionPicture || selectedLabels.length > 0 || selectionImagesPicture) && (
                     <Group>
                         <Path path={handleStem} color="#1E88E5" style="stroke" strokeWidth={selectionStroke} />
                         <Circle cx={scaleHandleX} cy={scaleHandleY} r={handleRadius} color="#FFFFFF" />
@@ -2084,7 +2166,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         directMarkPicture, pendingMarks, liveMarkOpacity, selectionMarks,
         labels, dragIndex, texts, dragTransform, selectionPicture,
         selectedLabels, selectionTransform, selectionRect, selectionStroke, dash,
-        fadedPicture, fadedVeil,
+        fadedPicture, fadedVeil, imagesPicture, selectionImagesPicture,
         handleStem, scaleHandleX, scaleHandleY, rotateHandleX, rotateHandleY, handleRadius,
         lassoPath, eraserX, eraserY, eraserR, lineColor, eraserOpacity,
         hoverX, hoverY, hoverRadius, invertInk, tool, color, hoverOpacity,

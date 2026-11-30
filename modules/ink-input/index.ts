@@ -111,3 +111,21 @@ export const inkRecognizer: InkRecognizerModule | null = (() => {
         return null;
     }
 })();
+
+type PdfPagesModule = {
+    renderPdfPages: (source: string, width: number, maxPages: number, quality: number) => Promise<{
+        pages: { uri: string; width: number; height: number }[];
+        total: number;
+    }>;
+};
+
+/** Renders PDF pages to JPEG files (Android PdfRenderer), or null where unavailable. */
+export const pdfPages: PdfPagesModule | null = (() => {
+    if (Platform.OS !== 'android') return null;
+    try {
+        const native = requireNativeModule('InkInput') as Partial<PdfPagesModule>;
+        return typeof native.renderPdfPages === 'function' ? (native as PdfPagesModule) : null;
+    } catch {
+        return null;
+    }
+})();

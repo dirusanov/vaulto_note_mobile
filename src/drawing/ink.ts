@@ -30,6 +30,20 @@ export type InkStroke = {
     at?: number;
 };
 
+/**
+ * A picture placed on the drawing (a photo, a PDF page): its box in document
+ * coordinates, the JPEG (base64) drawn on the canvas, and a small copy for the
+ * note's preview picture. Drawn under the ink.
+ */
+export type InkImage = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    data: string;
+    thumb: string;
+};
+
 /** A typed label on the canvas; (x, y) is its top-left corner in document coordinates. */
 export type InkText = {
     x: number;

@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { InkStroke, InkText } from './ink';
+import { InkImage, InkStroke, InkText } from './ink';
 import { PaperStyle } from './paper';
 import { renderDrawingForExport } from './DrawingCanvas';
 import { buildImagePdf } from './pdfWriter';
@@ -8,7 +8,7 @@ import { buildImagePdf } from './pdfWriter';
 /** A4 width in points; pages keep the drawing's own proportions (its pages are √2, as A4). */
 const PDF_PAGE_WIDTH = 595;
 
-type Content = { strokes: InkStroke[]; texts: InkText[]; paper: PaperStyle };
+type Content = { strokes: InkStroke[]; texts: InkText[]; paper: PaperStyle; images?: InkImage[] };
 
 /**
  * Shares the drawing through the system sheet: a PDF with one page per page

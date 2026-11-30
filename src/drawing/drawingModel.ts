@@ -1,4 +1,4 @@
-import { InkStroke, InkText, eraseStroke, strokeHit } from './ink';
+import { InkImage, InkStroke, InkText, eraseStroke, strokeHit } from './ink';
 import { DEFAULT_PAPER, PaperStyle } from './paper';
 
 // The editable content of a drawing and its undo history, as a pure reducer.
@@ -9,6 +9,8 @@ export type DrawingContent = {
     strokes: InkStroke[];
     texts: InkText[];
     paper: PaperStyle;
+    /** Photos and PDF pages under the ink (absent in drawings made before them). */
+    images?: InkImage[];
 };
 
 export type DrawingState = {
@@ -25,10 +27,13 @@ export type TextBox = { width: number; height: number };
 /** The eraser rubs out the ink under it, or takes whole strokes it touches. */
 export type EraseMode = 'partial' | 'stroke';
 
-/** Strokes and labels picked with the lasso, by index. */
-export type Selection = { strokes: number[]; texts: number[] };
+/** Strokes, labels and pictures picked with the lasso, by index. */
+export type Selection = { strokes: number[]; texts: number[]; images?: number[] };
 
-export const EMPTY_SELECTION: Selection = { strokes: [], texts: [] };
+export const EMPTY_SELECTION: Selection = { strokes: [], texts: [], images: [] };
+
+const isEmptySelection = (selection: Selection): boolean =>
+    !selection.strokes.length && !selection.texts.length && !(selection.images && selection.images.length);
 
 /**
  * How a dragged selection is placed: scaled by `scale` and turned by `angle`
@@ -95,7 +100,13 @@ export const selectInLasso = (content: DrawingContent, boxes: TextBox[], polygon
             texts.push(index);
         }
     });
-    return { strokes, texts };
+    const images: number[] = [];
+    (content.images || []).forEach((item, index) => {
+        if (pointInPolygon(item.x + item.width / 2, item.y + item.height / 2, polygon)) {
+            images.push(index);
+        }
+    });
+    return { strokes, texts, images };
 };
 
 export type DrawingAction =
@@ -120,7 +131,9 @@ export type DrawingAction =
     | { type: 'transformSelection'; selection: Selection; transform: SelectionTransform; boxes: TextBox[] }
     | { type: 'deleteSelection'; selection: Selection }
     /** Ink copied from a drawing, added on top (one undo step); the copies are the last items. */
-    | { type: 'paste'; strokes: InkStroke[]; texts: InkText[]; dx: number; dy: number }
+    | { type: 'paste'; strokes: InkStroke[]; texts: InkText[]; images?: InkImage[]; dx: number; dy: number }
+    /** Pictures placed on the drawing (a photo, PDF pages), as one undo step. */
+    | { type: 'addImages'; images: InkImage[] }
     /** Handwriting read as text: these strokes give way to the label, as one undo step. */
     | { type: 'convertToText'; strokes: number[]; text: InkText }
     /** Copies the selection, offset by (dx, dy), to the top; the copies are the last items. */
@@ -131,7 +144,7 @@ export type DrawingAction =
 
 const HISTORY_LIMIT = 100;
 
-export const emptyContent = (paper: PaperStyle = DEFAULT_PAPER): DrawingContent => ({ strokes: [], texts: [], paper });
+export const emptyContent = (paper: PaperStyle = DEFAULT_PAPER): DrawingContent => ({ strokes: [], texts: [], paper, images: [] });
 
 export const initialDrawingState = (content: DrawingContent = emptyContent()): DrawingState => ({
     content,
@@ -173,6 +186,16 @@ const transformStroke = (stroke: InkStroke, t: SelectionTransform): InkStroke =>
     }
     return t.scale === 1 ? { ...stroke, points } : { ...stroke, points, size: stroke.size * t.scale };
 };
+
+const transformImage = (item: InkImage, t: SelectionTransform): InkImage => {
+    // Pictures stay upright, like labels: their centre follows, their size scales.
+    const centre = transformPoint(t, item.x + item.width / 2, item.y + item.height / 2);
+    const width = item.width * t.scale;
+    const height = item.height * t.scale;
+    return { ...item, x: centre.x - width / 2, y: centre.y - height / 2, width, height };
+};
+
+const pickedImages = (content: DrawingContent, selection: Selection) => new Set((selection.images || []).filter((index) => content.images && content.images[index]));
 
 const transformText = (item: InkText, box: TextBox | undefined, t: SelectionTransform): InkText => {
     const w = box ? box.width : 0;
@@ -296,36 +319,46 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
             return commit(state, { ...state.content, paper: action.paper });
         case 'moveSelection': {
             const { selection, dx, dy } = action;
-            if ((!dx && !dy) || (!selection.strokes.length && !selection.texts.length)) {
+            if ((!dx && !dy) || isEmptySelection(selection)) {
                 return state;
             }
             const pickedStrokes = new Set(selection.strokes);
             const pickedTexts = new Set(selection.texts);
+            const images = pickedImages(state.content, selection);
             return commit(state, {
                 ...state.content,
                 strokes: state.content.strokes.map((stroke, index) => (pickedStrokes.has(index) ? shiftStroke(stroke, dx, dy) : stroke)),
                 texts: state.content.texts.map((item, index) => (pickedTexts.has(index) ? { ...item, x: item.x + dx, y: item.y + dy } : item)),
+                ...(images.size ? { images: (state.content.images || []).map((item, index) => (images.has(index) ? { ...item, x: item.x + dx, y: item.y + dy } : item)) } : {}),
             });
         }
         case 'transformSelection': {
             const { selection, boxes } = action;
             const scale = Math.min(MAX_SELECTION_SCALE, Math.max(MIN_SELECTION_SCALE, action.transform.scale || 1));
             const transform = { ...action.transform, scale };
-            if (isIdentityTransform(transform) || (!selection.strokes.length && !selection.texts.length)) {
+            if (isIdentityTransform(transform) || isEmptySelection(selection)) {
                 return state;
             }
             const pickedStrokes = new Set(selection.strokes);
             const pickedTexts = new Set(selection.texts);
+            const images = pickedImages(state.content, selection);
             return commit(state, {
                 ...state.content,
                 strokes: state.content.strokes.map((stroke, index) => (pickedStrokes.has(index) ? transformStroke(stroke, transform) : stroke)),
                 texts: state.content.texts.map((item, index) => (pickedTexts.has(index) ? transformText(item, boxes[index], transform) : item)),
+                ...(images.size ? { images: (state.content.images || []).map((item, index) => (images.has(index) ? transformImage(item, transform) : item)) } : {}),
             });
         }
-        case 'paste': {
-            if (!action.strokes.length && !action.texts.length) {
+        case 'addImages':
+            if (!action.images.length) {
                 return state;
             }
+            return commit(state, { ...state.content, images: [...(state.content.images || []), ...action.images] });
+        case 'paste': {
+            if (!action.strokes.length && !action.texts.length && !(action.images && action.images.length)) {
+                return state;
+            }
+            const pastedImages = (action.images || []).map((item) => ({ ...item, x: item.x + action.dx, y: item.y + action.dy }));
             return commit(state, {
                 ...state.content,
                 // A recording belongs to the drawing it was made in: copies keep no times.
@@ -334,6 +367,7 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
                     return rest;
                 })],
                 texts: [...state.content.texts, ...action.texts.map((item) => ({ ...item, x: item.x + action.dx, y: item.y + action.dy }))],
+                ...(pastedImages.length ? { images: [...(state.content.images || []), ...pastedImages] } : {}),
             });
         }
         case 'convertToText': {
@@ -350,25 +384,30 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
         case 'deleteSelection': {
             const pickedStrokes = new Set(action.selection.strokes);
             const pickedTexts = new Set(action.selection.texts);
-            if (!pickedStrokes.size && !pickedTexts.size) {
+            const images = pickedImages(state.content, action.selection);
+            if (!pickedStrokes.size && !pickedTexts.size && !images.size) {
                 return state;
             }
             return commit(state, {
                 ...state.content,
                 strokes: state.content.strokes.filter((_stroke, index) => !pickedStrokes.has(index)),
                 texts: state.content.texts.filter((_item, index) => !pickedTexts.has(index)),
+                ...(images.size ? { images: (state.content.images || []).filter((_item, index) => !images.has(index)) } : {}),
             });
         }
         case 'duplicateSelection': {
             const { selection, dx, dy } = action;
-            if (!selection.strokes.length && !selection.texts.length) {
+            if (isEmptySelection(selection)) {
                 return state;
             }
             const { strokes, texts } = state.content;
+            const images = state.content.images || [];
+            const copiedImages = (selection.images || []).filter((index) => images[index]).map((index) => ({ ...images[index], x: images[index].x + dx, y: images[index].y + dy }));
             return commit(state, {
                 ...state.content,
                 strokes: [...strokes, ...selection.strokes.filter((index) => strokes[index]).map((index) => shiftStroke(strokes[index], dx, dy))],
                 texts: [...texts, ...selection.texts.filter((index) => texts[index]).map((index) => ({ ...texts[index], x: texts[index].x + dx, y: texts[index].y + dy }))],
+                ...(copiedImages.length ? { images: [...images, ...copiedImages] } : {}),
             });
         }
         case 'recolorSelection': {

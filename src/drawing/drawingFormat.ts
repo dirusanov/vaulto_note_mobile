@@ -1,4 +1,4 @@
-import { DARK_MARKER_OPACITY, INK_TEXT_LINE_HEIGHT, INK_TOOLS, INK_TOOL_ORDER, InkBounds, InkStroke, InkText, InkTool, invertedInkColor, outlineToSvgPath, shapeIsClosed, shapeWidth, strokeBounds, strokeOutlineFor } from './ink';
+import { DARK_MARKER_OPACITY, INK_TEXT_LINE_HEIGHT, INK_TOOLS, INK_TOOL_ORDER, InkBounds, InkImage, InkStroke, InkText, InkTool, invertedInkColor, outlineToSvgPath, shapeIsClosed, shapeWidth, strokeBounds, strokeOutlineFor } from './ink';
 import {
     DEFAULT_PAPER,
     LEGACY_PAPER,
@@ -30,6 +30,8 @@ export type DrawingDocument = {
     strokes: InkStroke[];
     texts?: InkText[];
     paper?: PaperStyle;
+    /** Photos and PDF pages under the ink. */
+    images?: InkImage[];
     /**
      * Recordings made while drawing (encrypted audio files of the note); strokes
      * point into this list by index (InkStroke.rec / at).
@@ -54,8 +56,14 @@ const escapeXml = (text: string): string =>
  * Extent of everything drawn or typed. Label widths are estimated (the font is
  * not known here): good enough to frame a preview, not to hit-test.
  */
-export const drawingBounds = (strokes: InkStroke[], texts: InkText[] = []): InkBounds | null => {
+export const drawingBounds = (strokes: InkStroke[], texts: InkText[] = [], images: InkImage[] = []): InkBounds | null => {
     const box = strokeBounds(strokes) || { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    images.forEach((item) => {
+        box.minX = Math.min(box.minX, item.x);
+        box.minY = Math.min(box.minY, item.y);
+        box.maxX = Math.max(box.maxX, item.x + item.width);
+        box.maxY = Math.max(box.maxY, item.y + item.height);
+    });
     texts.forEach((item) => {
         const lines = item.text.split('\n');
         const longest = lines.reduce((max, line) => Math.max(max, line.length), 1);
@@ -68,6 +76,14 @@ export const drawingBounds = (strokes: InkStroke[], texts: InkText[] = []): InkB
 };
 
 const PADDING = 16;
+/**
+ * The note's preview of a drawing with pictures is at most this many widths
+ * tall: the WebView draws an <img> as one raster, and a page-tall one at
+ * tablet width was dropped (blank after scrolling; measured on a 2560x1600 AVD).
+ */
+const PREVIEW_MAX_ASPECT = 1;
+/** Height of the fade at the bottom of a cut-off preview (document units). */
+const PREVIEW_FADE = 120;
 /** SVG coordinates are stored in half pixels: sharp on 2-3x screens, still integers. */
 const SVG_SCALE = 2;
 
@@ -174,6 +190,16 @@ export const parseDrawingSrc = (src: string | null | undefined): DrawingDocument
                 layout: PAPER_LAYOUTS[Number(parsed.p[2])] || LEGACY_PAPER.layout,
             }
             : LEGACY_PAPER;
+        const images: InkImage[] = (Array.isArray(parsed.im) ? parsed.im : [])
+            .filter((raw: unknown) => Array.isArray(raw) && raw.length >= 5 && typeof raw[4] === 'string' && raw[4])
+            .map((raw: any[]) => ({
+                x: (Number(raw[0]) || 0) / 10,
+                y: (Number(raw[1]) || 0) / 10,
+                width: Math.max(1, (Number(raw[2]) || 0) / 10),
+                height: Math.max(1, (Number(raw[3]) || 0) / 10),
+                data: raw[4],
+                thumb: typeof raw[5] === 'string' ? raw[5] : '',
+            }));
         const recordings: InkRecording[] = Array.isArray(parsed.ar)
             ? parsed.ar.filter((raw: unknown) => Array.isArray(raw) && typeof raw[0] === 'string' && raw[0])
                 .map((raw: any[]) => ({ path: raw[0], duration: Number(raw[1]) || 0 }))
@@ -200,6 +226,7 @@ export const parseDrawingSrc = (src: string | null | undefined): DrawingDocument
             strokes,
             texts,
             ...(recordings.length ? { recordings } : {}),
+            ...(images.length ? { images } : {}),
             paper,
             ...(recognized ? { recognized } : {}),
         };
@@ -266,7 +293,8 @@ export const buildDrawingSvg = (doc: DrawingDocument): string => {
     const texts = doc.texts || [];
     const paper = doc.paper || DEFAULT_PAPER;
     const hasSheet = !!paper.color || paper.pattern !== 'blank';
-    const bounds = drawingBounds(doc.strokes, texts);
+    const images = doc.images || [];
+    const bounds = drawingBounds(doc.strokes, texts, images);
     const S = SVG_SCALE;
     let left: number;
     let top: number;
@@ -285,6 +313,15 @@ export const buildDrawingSvg = (doc: DrawingDocument): string => {
         width = Math.round(doc.width);
         top = bounds && !hasSheet ? Math.max(0, Math.floor(bounds.minY - PADDING)) : 0;
         height = Math.max(MIN_HEIGHT, bounds ? Math.ceil(bounds.maxY + PADDING) - top : MIN_HEIGHT);
+    }
+    // The note shows a drawing as one picture: a tall one with pictures (PDF
+    // pages) is more than the note's WebView will draw, so the preview stops
+    // and fades out; the whole drawing opens on tap.
+    const maxHeight = Math.round(width * PREVIEW_MAX_ASPECT);
+    // Only drawings with pictures (PDF pages, photos): plain ink keeps its whole preview, as before.
+    const cut = images.length > 0 && height > maxHeight + PADDING;
+    if (cut) {
+        height = maxHeight;
     }
     let sheet = '';
     let sheetDefs = '';
@@ -335,9 +372,18 @@ export const buildDrawingSvg = (doc: DrawingDocument): string => {
             + "<feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2.6 0 0 0 -0.55'/>"
             + "<feComposite in='SourceGraphic' operator='in'/></filter>"
         : '';
-    const defs = grain || sheetDefs ? `<defs>${sheetDefs}${grain}</defs>` : '';
+    const fadeColor = paper.color || '#FFFFFF';
+    const fadeDef = cut
+        ? `<linearGradient id='f' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='${fadeColor}' stop-opacity='0'/><stop offset='1' stop-color='${fadeColor}'/></linearGradient>`
+        : '';
+    const fade = cut
+        ? `<rect x='${left * S}' y='${Math.round((top + height - PREVIEW_FADE) * S)}' width='${width * S}' height='${PREVIEW_FADE * S}' fill='url(#f)'/>`
+        : '';
+    const defs = grain || sheetDefs || fadeDef ? `<defs>${sheetDefs}${grain}${fadeDef}</defs>` : '';
+    // Pictures as their small copy: the preview stays light; the canvas uses the full one.
+    const imageNodes = images.filter((item) => item.y < top + height && item.y + item.height > top).map((item) => `<image x='${Math.round(item.x * S)}' y='${Math.round(item.y * S)}' width='${Math.round(item.width * S)}' height='${Math.round(item.height * S)}' preserveAspectRatio='none' href='data:image/jpeg;base64,${item.thumb || item.data}'/>`).join('');
     // class='vp': a sheet with its own colour must not be inverted in dark mode (see drawingEmbeds).
-    return `<svg xmlns='http://www.w3.org/2000/svg'${paper.color ? " class='vp'" : ''} width='${width}' height='${height}' viewBox='${left * S} ${top * S} ${width * S} ${height * S}'>${defs}${sheet}${paths}${textNodes}</svg>`;
+    return `<svg xmlns='http://www.w3.org/2000/svg'${paper.color ? " class='vp'" : ''} width='${width}' height='${height}' viewBox='${left * S} ${top * S} ${width * S} ${height * S}'>${defs}${sheet}${imageNodes}${paths}${textNodes}${fade}</svg>`;
 };
 
 /**
@@ -389,6 +435,10 @@ export const buildDrawingSrc = (doc: DrawingDocument): string => {
             : {}),
         ...(doc.texts && doc.texts.length
             ? { t: doc.texts.map((item) => [Math.round(item.x * 10), Math.round(item.y * 10), Math.round(item.size * 10), item.color, item.text]) }
+            : {}),
+        // Pictures [x, y, width, height, jpeg, small jpeg] (×10); older versions drop them.
+        ...(doc.images && doc.images.length
+            ? { im: doc.images.map((item) => [Math.round(item.x * 10), Math.round(item.y * 10), Math.round(item.width * 10), Math.round(item.height * 10), item.data, item.thumb]) }
             : {}),
         // Recordings [[path, seconds], ...] and stroke timings [stroke, recording, ms, ...];
         // a recording still being saved (no path yet) is left out with its timings.

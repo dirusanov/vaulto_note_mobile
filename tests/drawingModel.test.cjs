@@ -121,7 +121,7 @@ test('the lasso picks what it encloses; moving, copying, recolouring and deletin
     // A loop around the top: the first stroke and the label, not the stroke at y = 200.
     const loop = [0, 0, 100, 0, 100, 100, 0, 100];
     const picked = selectInLasso(s.content, boxes, loop);
-    assert.deepEqual(picked, { strokes: [0], texts: [0] });
+    assert.deepEqual(picked, { strokes: [0], texts: [0], images: [] });
     // A loop that only crosses part of a stroke leaves it out.
     assert.deepEqual(selectInLasso(s.content, boxes, [0, 0, 20, 0, 20, 300, 0, 300]).strokes, []);
 

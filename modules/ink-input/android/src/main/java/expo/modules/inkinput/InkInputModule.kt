@@ -37,6 +37,12 @@ class InkInputModule : Module() {
     AsyncFunction("downloadInkModel") { tag: String -> InkRecognizer.download(tag) }
     AsyncFunction("recognizeInk") { tag: String, lines: List<Map<String, Any?>> -> InkRecognizer.recognize(tag, lines) }
 
+    /** PDF pages as JPEG files in the cache (see PdfPages). */
+    AsyncFunction("renderPdfPages") { source: String, width: Int, maxPages: Int, quality: Int ->
+      val context = appContext.reactContext ?: throw IllegalStateException("No context")
+      PdfPages.render(context, source, width, maxPages, quality)
+    }
+
     View(InkInputView::class) {}
 
     View(InkLiveView::class) {

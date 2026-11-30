@@ -27,7 +27,10 @@ import { AudioRecording } from '../services/AudioService';
 import { clock, hasTimedInk, playFrom, strokesAhead, timedStrokeAt } from './inkAudio';
 import { useInkPlayer, useInkRecorder } from './useInkAudio';
 import { shareDrawing } from './drawingShare';
-import { InkText } from './ink';
+import { PDF_MAX_PAGES, pdfImportAvailable, pickPdf, pickPhoto, placePdfPages } from './insertImages';
+import { drawingBounds } from './drawingFormat';
+import { pageCountFor, pageHeight as pageHeightOf, pagePitch } from './paper';
+import { InkImage, InkText } from './ink';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
 import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
@@ -105,7 +108,7 @@ const initialSettings = (): ToolSettings => {
 // Settings survive closing the canvas, like a pen case.
 let rememberedSettings: ToolSettings | null = null;
 /** Ink copied with the lasso, for pasting into this or another drawing (kept while the app runs). */
-let inkClipboard: { strokes: InkStroke[]; texts: InkText[]; from: string } | null = null;
+let inkClipboard: { strokes: InkStroke[]; texts: InkText[]; images: InkImage[]; from: string } | null = null;
 
 let rememberedTool: ActiveTool = 'fountain';
 /** The last pen, pencil, brush or marker, which a drawing opens with. */
@@ -250,7 +253,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
      * the listen slot is counted even before there is anything to hear, so the
      * bar does not jump between layouts after the first recording).
      */
-    const inlineTools = headerWidth >= 1200 + (onRecordingFinish ? 2 : 0) * HEADER_BUTTON_WIDTH;
+    const inlineTools = headerWidth >= 1250 + (onRecordingFinish ? 2 : 0) * HEADER_BUTTON_WIDTH;
     const dark = isDarkScheme();
 
     // A drawing parked by a theme remount (see parkedDrawing) reopens here with
@@ -282,7 +285,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
     const selectionRef = useRef(selection);
     selectionRef.current = selection;
-    const hasSelection = selection.strokes.length > 0 || selection.texts.length > 0;
+    const hasSelection = selection.strokes.length > 0 || selection.texts.length > 0 || (selection.images?.length ?? 0) > 0;
     const [popover, setPopover] = useState<'tool' | 'paper' | null>(null);
     const [stylusSeen, setStylusSeen] = useState(false);
     const [stylusOnly, setStylusOnly] = useState(false);
@@ -398,7 +401,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                 content: document
                     // A parsed drawing always carries its paper; a new one (no paper
                     // yet) starts on the paper used last.
-                    ? { strokes: document.strokes, texts: document.texts || [], paper: document.paper ?? rememberedPaper }
+                    ? { strokes: document.strokes, texts: document.texts || [], paper: document.paper ?? rememberedPaper, images: document.images || [] }
                     : emptyContent(rememberedPaper),
             });
         });
@@ -531,15 +534,18 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     }, [textBoxes]);
     const duplicateSelection = () => {
         const { strokes: allStrokes, texts: allTexts } = stateRef.current.content;
+        const allImages = stateRef.current.content.images || [];
         const copied = {
             strokes: selection.strokes.filter((index) => allStrokes[index]).length,
             texts: selection.texts.filter((index) => allTexts[index]).length,
+            images: (selection.images || []).filter((index) => allImages[index]).length,
         };
         dispatch({ type: 'duplicateSelection', selection, dx: 24, dy: 24 });
         // The copies are the last items: they become the selection, ready to be moved.
         setSelection({
             strokes: Array.from({ length: copied.strokes }, (_, i) => allStrokes.length + i),
             texts: Array.from({ length: copied.texts }, (_, i) => allTexts.length + i),
+            images: Array.from({ length: copied.images }, (_, i) => allImages.length + i),
         });
     };
     const startRecording = async () => {
@@ -664,6 +670,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         inkClipboard = {
             strokes: selection.strokes.filter((index) => allStrokes[index]).map((index) => allStrokes[index]),
             texts: selection.texts.filter((index) => allTexts[index]).map((index) => allTexts[index]),
+            images: (selection.images || []).filter((index) => stateRef.current.content.images?.[index]).map((index) => (stateRef.current.content.images || [])[index]),
             from: activeDocument?.id || '',
         };
         setClipboardFull(true);
@@ -677,10 +684,12 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         const { strokes: allStrokes, texts: allTexts } = stateRef.current.content;
         // Into the same drawing: a little apart from the original, as Duplicate does.
         const offset = clip.from === (activeDocument?.id || '') ? 24 : 0;
-        dispatch({ type: 'paste', strokes: clip.strokes, texts: clip.texts, dx: offset, dy: offset });
+        const allImages = stateRef.current.content.images || [];
+        dispatch({ type: 'paste', strokes: clip.strokes, texts: clip.texts, images: clip.images, dx: offset, dy: offset });
         setSelection({
             strokes: Array.from({ length: clip.strokes.length }, (_, i) => allStrokes.length + i),
             texts: Array.from({ length: clip.texts.length }, (_, i) => allTexts.length + i),
+            images: Array.from({ length: clip.images.length }, (_, i) => allImages.length + i),
         });
     };
     const [sharing, setSharing] = useState(false);
@@ -696,6 +705,75 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         } finally {
             setSharing(false);
         }
+    };
+    const [inserting, setInserting] = useState(false);
+    /** The top of what is on screen, in document units (new pictures go there). */
+    const visibleTop = () => {
+        const view = canvasRef.current?.getView();
+        const docW = docWidth || width;
+        if (!view) {
+            return 0;
+        }
+        return Math.max(0, -view.ty / (Math.min(1, width / docW) * view.zoom));
+    };
+    const insertPhoto = async () => {
+        setInserting(true);
+        try {
+            const docW = docWidth || width;
+            const image = await pickPhoto({ x: docW * 0.25, y: visibleTop() + 40 }, docW * 0.5);
+            if (image) {
+                const count = stateRef.current.content.images?.length ?? 0;
+                dispatch({ type: 'addImages', images: [image] });
+                // Picked, ready to be moved or resized.
+                selectTool('lasso');
+                setSelection({ strokes: [], texts: [], images: [count] });
+            }
+        } catch (error) {
+            console.warn('[Drawing] Photo insert failed', error);
+            appAlert(t('drawing.insertFailedTitle', 'Can’t add it'), t('drawing.insertFailed', 'Please try again.'));
+        } finally {
+            setInserting(false);
+        }
+    };
+    const insertPdf = async () => {
+        setInserting(true);
+        try {
+            const imported = await pickPdf();
+            if (!imported || !imported.pages.length) {
+                return;
+            }
+            const content = stateRef.current.content;
+            const docW = docWidth || width;
+            const bounds = drawingBounds(content.strokes, content.texts, content.images || []);
+            const isPages = content.paper.layout !== 'canvas';
+            const placed = placePdfPages(imported.pages, {
+                pages: isPages,
+                docWidth: docW,
+                pageHeight: pageHeightOf(docW),
+                pitch: pagePitch(docW),
+                // After what is already there: an empty drawing starts on its first page.
+                // pageCountFor counts a blank page after the content: the PDF starts there.
+                firstPage: bounds ? pageCountFor(docW, bounds.maxY) - 1 : 0,
+                top: bounds ? bounds.maxY + 40 : 0,
+            });
+            dispatch({ type: 'addImages', images: placed });
+            if (imported.total > imported.pages.length) {
+                setTip(t('drawing.pdfLimited', 'Added the first {{count}} pages', { count: PDF_MAX_PAGES }));
+            }
+        } catch (error) {
+            console.warn('[Drawing] PDF import failed', error);
+            appAlert(t('drawing.insertFailedTitle', 'Can’t add it'), t('drawing.pdfFailed', 'This PDF could not be opened.'));
+        } finally {
+            setInserting(false);
+        }
+    };
+    const openInsert = () => {
+        closePopover();
+        appAlert(t('drawing.insert', 'Insert'), undefined, [
+            { text: t('drawing.insertPhoto', 'Photo'), onPress: () => void insertPhoto() },
+            ...(pdfImportAvailable() ? [{ text: t('drawing.insertPdf', 'PDF to write on'), onPress: () => void insertPdf() }] : []),
+            { text: t('common.cancel', 'Cancel'), style: 'cancel' as const },
+        ]);
     };
     const openShare = () => {
         closePopover();
@@ -1249,6 +1327,16 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             {/* Its place is kept, so the tools do not shift when the first pen touch adds it. */}
             {!stylusSeen && inlineTools && <View style={styles.headerButton} />}
             <TouchableOpacity
+                onPress={openInsert}
+                disabled={inserting}
+                style={[styles.headerButton, inserting && { opacity: 0.4 }]}
+                accessibilityRole="button"
+                accessibilityState={{ busy: inserting }}
+                accessibilityLabel={t('drawing.insert', 'Insert')}
+            >
+                <MaterialCommunityIcons name="image-plus" size={22} color={colors.textSecondary} />
+            </TouchableOpacity>
+            <TouchableOpacity
                 onPress={openShare}
                 disabled={sharing}
                 style={[styles.headerButton, sharing && { opacity: 0.4 }]}
@@ -1447,6 +1535,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 bottomInset={textEdit && keyboardTop !== null ? height - keyboardTop : 0}
                                 strokes={strokes}
                                 texts={texts}
+                                images={state.content.images}
                                 textBoxes={textBoxes}
                                 paper={paper}
                                 docWidth={docWidth}
