@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.116] - 2026-11-30
+
+### Added
+- Drawing: record while you write, then tap any ink to hear what was said at that moment; ink not yet written at the playing moment shows faint.
+- Drawing: handwriting is read on the device (Android) — notes are found by handwritten words, the AI sees them, and the lasso turns writing into typed text.
+- Drawing: insert a photo or the pages of a PDF to write on (PDF on Android).
+- Drawing: share a drawing as a PDF or an image; copy ink between drawings.
+- Lasso: resize and rotate the selection with its handles.
+
 ## [1.0.115] - 2026-11-30
 
 The changes listed under 1.0.114 below, published under a new version number.
