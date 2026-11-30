@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.115] - 2026-11-30
+
+The changes listed under 1.0.114 below, published under a new version number.
+
 ## [1.0.114] - 2026-11-30
 
 ### Changed
