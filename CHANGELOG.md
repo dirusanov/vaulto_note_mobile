@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.114] - 2026-11-30
+
+### Changed
+- Voice commands ("make a checklist", "rename it…") work right away: a new "Voice commands" switch in Settings (on by default) sets the microphone's mode in every note. Plain speech is still inserted as text; hold the mic to just dictate; the recorder's Dictate / Commands switch changes it for one note.
+- Recordings from the home screen follow the Voice commands setting; audio shared from other apps is always inserted as plain text.
+- Settings are simpler: Voice & AI comes first, the privacy card is a single "Privacy" row that expands, fewer descriptions, and a compact header appears when scrolling.
+- The Models sheet shows quality and size only (no technical model names); models this device cannot run are hidden.
+- Notices, hints and setting descriptions are much shorter in all 10 languages, with one term per idea ("device", transcription, checklist, version).
+- The recorder no longer says "Vaulto cloud" on every recording; it names the route only when it is unusual (offline, on device, no speech model).
+
+### Fixed
+- "Transcribe" on a saved recording keeps the mode it was recorded in: a meeting or a held-mic recording is never run as a voice command.
+- Tapping "Work without internet" while models download no longer cancels the download.
+- A guest can choose a smaller speech-only download before anything is downloaded.
+- The privacy row no longer breaks its title mid-word, and sizes like "148 MB" no longer split across lines.
+- Without internet the recorder says once that text will come later, instead of four times.
+
+### Accessibility
+- Switch rows in Settings announce their on/off state once; section titles are headings; theme buttons are taller.
+- New notices are read aloud by screen readers, and Undo and notices stay longer while a screen reader is on.
+
 ## [1.0.113] - 2026-11-26
 
 ### Fixed
