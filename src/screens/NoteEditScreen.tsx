@@ -143,7 +143,7 @@ import { getErrorMessage, isNetworkError } from '../utils/errorMessage';
 import { DRAWING_ENABLED, LOCAL_MODELS_ENABLED, LOCAL_WHISPER_ENABLED } from '../utils/featureFlags';
 import { DrawingEditor } from '../drawing/DrawingEditor';
 import { DRAWING_MARKER, DrawingDocument, buildDrawingSrc } from '../drawing/drawingEmbeds';
-import { upsertDrawingInHtml } from '../drawing/drawingFormat';
+import { drawingHasContent, upsertDrawingInHtml } from '../drawing/drawingFormat';
 import { generateUUID } from '../utils/uuid';
 import {
     appendPlainTextSnippetToRichContent,
@@ -3485,7 +3485,7 @@ export const NoteEditScreen = () => {
             pos: doc.pos,
             atCaret: drawingAtCaretRef.current,
             // Nothing drawn or typed left: remove the drawing from the note.
-            src: doc.strokes.length || doc.texts?.length ? buildDrawingSrc(doc) : null,
+            src: drawingHasContent(doc) ? buildDrawingSrc(doc) : null,
         });
     }, []);
     const handleDrawingSave = useCallback((doc: DrawingDocument) => {
@@ -3967,7 +3967,7 @@ export const NoteEditScreen = () => {
     // editor gets it too (its next change must not drop it); the HTML is also
     // patched directly in case the editor WebView does not answer in time.
     const handleDrawingAutosave = useCallback((doc: DrawingDocument) => {
-        const src = doc.strokes.length || doc.texts?.length ? buildDrawingSrc(doc) : null;
+        const src = drawingHasContent(doc) ? buildDrawingSrc(doc) : null;
         if (!src) {
             return;
         }

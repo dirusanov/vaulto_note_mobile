@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { NativeModules, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AudioRecording, AudioService, MAX_MEETING_DURATION_MS, MEETING_SEGMENT_MS } from '../services/AudioService';
 import { Sound } from '../services/audioPlayback';
@@ -10,20 +11,59 @@ import { Sound } from '../services/audioPlayback';
 
 export type InkRecorderState = 'idle' | 'starting' | 'recording' | 'stopping';
 
-export const useInkRecorder = () => {
+/**
+ * Parts can be joined into one file only where the native joiner exists
+ * (Android). Elsewhere a drawing records one long file: a later part could
+ * not be played from the drawing.
+ */
+const CAN_JOIN_PARTS = Platform.OS === 'android'
+    && typeof (NativeModules.AudioConcat as { concatM4a?: unknown } | undefined)?.concatM4a === 'function';
+
+const waitWhile = async (busy: () => boolean, limitMs = 5000) => {
+    const started = Date.now();
+    while (busy() && Date.now() - started < limitMs) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+};
+
+/**
+ * `onStoppedByItself`: the recording ended without the user (the length limit,
+ * the microphone lost, the editor going away); it gets what was recorded, so
+ * nothing is thrown away.
+ */
+export const useInkRecorder = ({ onStoppedByItself }: { onStoppedByItself?: (recording: AudioRecording | null) => void } = {}) => {
     const [state, setState] = useState<InkRecorderState>('idle');
     const [elapsedMs, setElapsedMs] = useState(0);
     const stateRef = useRef<InkRecorderState>('idle');
     const segments = useRef<string[]>([]);
     const segmentStart = useRef(0);
     const rolling = useRef(false);
+    /** The last position read while the recorder answered, and when (see positionMs). */
+    const lastPosition = useRef({ ms: 0, at: 0 });
+    const onStoppedRef = useRef(onStoppedByItself);
+    onStoppedRef.current = onStoppedByItself;
     const set = (next: InkRecorderState) => {
         stateRef.current = next;
         setState(next);
     };
 
-    /** Where the recording is now (ms, pauses excluded), or null when not recording. */
-    const positionMs = useCallback((): number | null => (stateRef.current === 'recording' ? AudioService.getRecordedMs() : null), []);
+    /**
+     * Where the recording is now (ms, pauses excluded), or null when not
+     * recording. While a new part starts the recorder reads 0 (or only the new
+     * part), so the position then runs on from the last good reading.
+     */
+    const positionMs = useCallback((): number | null => {
+        if (stateRef.current !== 'recording') return null;
+        const now = Date.now();
+        if (!rolling.current) {
+            const ms = AudioService.getRecordedMs();
+            if (ms >= lastPosition.current.ms) {
+                lastPosition.current = { ms, at: now };
+                return ms;
+            }
+        }
+        return lastPosition.current.ms + (now - lastPosition.current.at);
+    }, []);
 
     const start = useCallback(async (): Promise<boolean> => {
         if (stateRef.current !== 'idle') return false;
@@ -35,6 +75,7 @@ export const useInkRecorder = () => {
             }
             segments.current = [];
             segmentStart.current = 0;
+            lastPosition.current = { ms: 0, at: Date.now() };
             await AudioService.startRecording(undefined, 'meeting', { permissionGranted: true });
             setElapsedMs(0);
             set('recording');
@@ -51,6 +92,9 @@ export const useInkRecorder = () => {
         if (stateRef.current !== 'recording') return null;
         set('stopping');
         try {
+            // A part being closed and the next one started must finish first,
+            // or the new recorder would be left running with nobody to stop it.
+            await waitWhile(() => rolling.current);
             const shownMs = AudioService.getRecordedMs();
             const last = await AudioService.stopRecording();
             const parts = [...segments.current, ...(last?.uri ? [last.uri] : [])];
@@ -63,7 +107,7 @@ export const useInkRecorder = () => {
                 console.warn('[InkRecorder] Could not join the parts', error);
             }
             const duration = last?.duration || Math.round(shownMs / 100) / 10;
-            return { uri, duration, mimeType: 'audio/m4a', meeting: true, segments: parts };
+            return { uri, duration, mimeType: 'audio/m4a', meeting: true, ...(parts.length > 1 ? { segments: parts } : {}) };
         } catch (error) {
             console.warn('[InkRecorder] Could not stop recording', error);
             return null;
@@ -71,10 +115,14 @@ export const useInkRecorder = () => {
             set('idle');
         }
     }, []);
+    const stopRef = useRef(stop);
+    stopRef.current = stop;
 
     /** Drops the recording in progress and its finished parts. */
     const cancel = useCallback(async () => {
         if (stateRef.current === 'idle') return;
+        set('stopping');
+        await waitWhile(() => rolling.current);
         const parts = segments.current;
         segments.current = [];
         await AudioService.cancelRecording().catch(() => undefined);
@@ -82,34 +130,41 @@ export const useInkRecorder = () => {
         set('idle');
     }, []);
 
-    // The clock, a new part every few minutes, and the hard limit.
+    const stopByItself = useCallback(() => {
+        void stopRef.current().then((recording) => onStoppedRef.current?.(recording));
+    }, []);
+
+    // The clock, a new part every few minutes (where parts can be joined), and the hard limit.
     useEffect(() => {
         if (state !== 'recording') return;
         const timer = setInterval(() => {
+            if (stateRef.current !== 'recording') return;
             const ms = AudioService.getRecordedMs();
             setElapsedMs(ms);
             if (ms >= MAX_MEETING_DURATION_MS) {
-                void stopRef.current();
+                stopByItself();
                 return;
             }
-            if (rolling.current || ms - segmentStart.current < MEETING_SEGMENT_MS) return;
+            if (!CAN_JOIN_PARTS || rolling.current || ms - segmentStart.current < MEETING_SEGMENT_MS) return;
             rolling.current = true;
             AudioService.rollSegment().then(({ uri, restarted }) => {
                 if (uri) segments.current.push(uri);
                 segmentStart.current = ms;
-                if (!restarted) void stopRef.current();
-            }).catch((error) => console.warn('[InkRecorder] Could not start the next part', error))
-                .finally(() => { rolling.current = false; });
+                rolling.current = false;
+                if (!restarted) stopByItself();
+            }).catch((error) => {
+                rolling.current = false;
+                console.warn('[InkRecorder] Could not start the next part', error);
+            });
         }, 500);
         return () => clearInterval(timer);
-    }, [state]);
-    const stopRef = useRef(stop);
-    stopRef.current = stop;
+    }, [state, stopByItself]);
 
-    // Leaving the editor mid-recording must not leave the microphone on.
+    // The editor going away (e.g. remounted for a theme switch) keeps what was recorded.
     useEffect(() => () => {
-        if (stateRef.current !== 'idle') void AudioService.cancelRecording();
-    }, []);
+        if (stateRef.current === 'recording') stopByItself();
+        else if (stateRef.current === 'starting') void AudioService.cancelRecording();
+    }, [stopByItself]);
 
     return { state, elapsedMs, positionMs, start, stop, cancel };
 };

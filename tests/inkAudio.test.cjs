@@ -111,3 +111,13 @@ test('the note preview of a long drawing with pictures stops at a square and fad
     const short = decodeURIComponent(buildDrawingSrc({ ...doc, images: [{ ...page(0), height: 300 }] }).split('#vaulto-drawing=')[0]);
     assert.doesNotMatch(short, /url\(#f\)/);
 });
+
+test('a drawing with only pictures is not empty; the dark preview inverts the fade too', () => {
+    const { drawingHasContent, darkDrawingSvg, firstDrawingSvg } = require('../.test-build/drawing/drawing/drawingFormat');
+    const onlyPicture = { id: 'p', width: 800, strokes: [], texts: [], images: [photo()] };
+    assert.ok(drawingHasContent(onlyPicture));
+    assert.ok(!drawingHasContent({ strokes: [], texts: [], images: [] }));
+    assert.ok(firstDrawingSvg(`<img src="${buildDrawingSrc(onlyPicture)}">`), 'the card shows it');
+    const dark = darkDrawingSvg("<stop offset='1' stop-color='#FFFFFF'/>");
+    assert.doesNotMatch(dark, /#FFFFFF/i);
+});

@@ -397,7 +397,7 @@ export const darkDrawingSvg = (svg: string): string =>
         ? tag
             .replace(/ (fill|stroke)-opacity='[\d.]+'/, ` $1-opacity='${DARK_MARKER_OPACITY}'`)
             .replace('mix-blend-mode:multiply', 'mix-blend-mode:screen')
-        : tag.replace(/(fill|stroke)='(#[0-9A-Fa-f]{6})'/g, (_m, attr, hex) => `${attr}='${invertedInkColor(hex)}'`)));
+        : tag.replace(/(fill|stroke|stop-color)='(#[0-9A-Fa-f]{6})'/g, (_m, attr, hex) => `${attr}='${invertedInkColor(hex)}'`)));
 
 const encodeRecordings = (doc: DrawingDocument): { ar?: (string | number)[][]; at?: number[] } => {
     const recordings = doc.recordings || [];
@@ -418,6 +418,10 @@ const encodeRecordings = (doc: DrawingDocument): { ar?: (string | number)[][]; a
     });
     return at.length ? { ar, at } : { ar };
 };
+
+/** True when a drawing has anything in it: ink, labels or pictures (an empty one is removed). */
+export const drawingHasContent = (doc: Pick<DrawingDocument, 'strokes' | 'texts' | 'images'>): boolean =>
+    doc.strokes.length > 0 || (doc.texts?.length ?? 0) > 0 || (doc.images?.length ?? 0) > 0;
 
 export const buildDrawingSrc = (doc: DrawingDocument): string => {
     const payload = {
@@ -469,7 +473,7 @@ export const firstDrawingSvg = (html: string): string | null => {
     const quote = start > 0 ? html[start - 1] : '"';
     const end = html.indexOf(quote === "'" ? "'" : '"', markerAt);
     const doc = start === -1 ? null : parseDrawingSrc(html.slice(start, end === -1 ? undefined : end));
-    if (!doc || (!doc.strokes.length && !(doc.texts && doc.texts.length))) {
+    if (!doc || !drawingHasContent(doc)) {
         return null;
     }
     return buildDrawingSvg({ ...doc, paper: { ...(doc.paper || DEFAULT_PAPER), layout: 'canvas' } });

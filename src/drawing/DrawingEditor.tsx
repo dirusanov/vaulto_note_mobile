@@ -28,7 +28,7 @@ import { clock, hasTimedInk, playFrom, strokesAhead, timedStrokeAt } from './ink
 import { useInkPlayer, useInkRecorder } from './useInkAudio';
 import { shareDrawing } from './drawingShare';
 import { PDF_MAX_PAGES, pdfImportAvailable, pickPdf, pickPhoto, placePdfPages } from './insertImages';
-import { drawingBounds } from './drawingFormat';
+import { drawingBounds, drawingHasContent } from './drawingFormat';
 import { pageCountFor, pageHeight as pageHeightOf, pagePitch } from './paper';
 import { InkImage, InkText } from './ink';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
@@ -302,9 +302,17 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const [recordingsVersion, setRecordingsVersion] = useState(0);
     /** Index in recordingsRef of the recording in progress. */
     const recordingIndex = useRef(-1);
-    /** Saving of the last recording, awaited before the drawing is saved. */
-    const recordingSaved = useRef<Promise<void> | null>(null);
-    const recorder = useInkRecorder();
+    /** Recordings still being stored, awaited before the drawing is saved. */
+    const recordingsSaving = useRef(new Set<Promise<void>>());
+    /** Stores a finished recording in the note and links it to the drawing it was made in. */
+    const saveRecordingRef = useRef<(recording: AudioRecording | null, index: number) => void>(() => undefined);
+    const recorder = useInkRecorder({
+        onStoppedByItself: (recording) => {
+            const index = recordingIndex.current;
+            recordingIndex.current = -1;
+            saveRecordingRef.current(recording, index);
+        },
+    });
     const player = useInkPlayer();
     const [listening, setListening] = useState(false);
     useEffect(() => {
@@ -563,6 +571,33 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             appAlert(t('drawing.recordFailedTitle', 'Can’t record'), t('drawing.recordFailed', 'Allow microphone access for Vaulto Note and try again.'));
         }
     };
+    saveRecordingRef.current = (recording, index) => {
+        // The list of the drawing it was made in: a save that ends after another
+        // drawing was opened must not write into that one.
+        const target = recordingsRef.current;
+        const forget = () => {
+            // Nothing saved: the ink keeps no times that point nowhere (the encoder drops them).
+            if (index >= 0 && recordingsRef.current === target) {
+                target[index] = { path: '', duration: 0 };
+                setRecordingsVersion((v) => v + 1);
+            }
+        };
+        if (!recording || !onRecordingFinish) {
+            forget();
+            return;
+        }
+        const saving: Promise<void> = onRecordingFinish(recording).then((path) => {
+            if (!path) {
+                forget();
+            } else if (index >= 0 && recordingsRef.current === target) {
+                target[index] = { path, duration: recording.duration };
+                setRecordingsVersion((v) => v + 1);
+            }
+        }).catch(forget).finally(() => {
+            recordingsSaving.current.delete(saving);
+        });
+        recordingsSaving.current.add(saving);
+    };
     /** Stops the recording in progress and saves it to the note in the background. */
     const finishRecording = async () => {
         const index = recordingIndex.current;
@@ -570,26 +605,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             return;
         }
         recordingIndex.current = -1;
-        const recording = await recorder.stop();
-        const forget = () => {
-            // Nothing saved: the ink keeps no times that point nowhere (the encoder drops them).
-            recordingsRef.current[index] = { path: '', duration: 0 };
-            setRecordingsVersion((v) => v + 1);
-        };
-        if (!recording || !onRecordingFinish) {
-            forget();
-            return;
-        }
-        recordingSaved.current = onRecordingFinish(recording).then((path) => {
-            if (path) {
-                recordingsRef.current[index] = { path, duration: recording.duration };
-                setRecordingsVersion((v) => v + 1);
-            } else {
-                forget();
-            }
-        }).catch(forget).finally(() => {
-            recordingSaved.current = null;
-        });
+        saveRecordingRef.current(await recorder.stop(), index);
     };
     const handleListenTap = useCallback((x: number, y: number, radius: number) => {
         const ink = stateRef.current.content.strokes;
@@ -903,7 +919,10 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         const action = textEditAction(textEdit);
         const latest = stateRef.current;
         const content = action ? drawingReducer(latest, action).content : latest.content;
-        const recognized = recognizedRef.current;
+        // Text read from older ink is not kept for writing that has changed since
+        // (it would stay findable after the words were erased).
+        const read = recognizedRef.current;
+        const recognized = read && read.sig === inkSignature(content.strokes) ? read : undefined;
         const recordings = recordingsRef.current;
         return {
             id: activeDocument?.id || '', width: docWidth || width, pos: activeDocument?.pos, ...content,
@@ -958,7 +977,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                 return;
             }
             const doc = latestDocument.current();
-            const hasContent = doc.strokes.length > 0 || (doc.texts?.length ?? 0) > 0;
+            const hasContent = drawingHasContent(doc);
             // Only when something changed since opening (or since the last
             // autosave), and never to delete: an empty canvas is not a draft.
             if (hasContent && stateRef.current.undo.length !== savedUndoDepth.current) {
@@ -971,9 +990,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
 
     const handleDone = async () => {
         await finishRecording();
-        if (recordingSaved.current) {
-            await recordingSaved.current;
-        }
+        await Promise.all([...recordingsSaving.current]);
         await player.close();
         setListening(false);
         // Writing added in the last moment is read before saving (briefly; a
