@@ -5951,6 +5951,8 @@ export const NoteEditScreen = () => {
         recording: AudioRecording,
         transcribe: boolean = true,
         micMode: MicInputMode = 'agent',
+        /** `onSaved`: the recording is stored and its card is in the note (before transcription). */
+        options: { onSaved?: (path: string) => void } = {},
     ) => {
         setShowVoiceRecorder(false);
         recordingFlowsInFlightRef.current++;
@@ -6057,6 +6059,7 @@ export const NoteEditScreen = () => {
             setPlayingRecordingId(null);
 
             await appendAudioEmbedToVariant(targetVariantId, savedPath, recording.duration);
+            options.onSaved?.(savedPath);
 
             const onDeviceTranscription = await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive();
             const protectedNote = isProtectedRef.current;
@@ -8872,6 +8875,13 @@ export const NoteEditScreen = () => {
                     onSave={handleDrawingSave}
                     onAutosave={handleDrawingAutosave}
                     onClose={handleDrawingClose}
+                    onRecordingFinish={(recording) => new Promise<string | null>((resolve) => {
+                        // Written-while-recorded ink: the audio is kept like any recording
+                        // (card, sync, transcript as plain text); the drawing links to it.
+                        handleRecordingFinish(recording, true, 'force_text', { onSaved: resolve })
+                            .catch(() => undefined)
+                            .finally(() => resolve(null));
+                    })}
                 />
             )}
 

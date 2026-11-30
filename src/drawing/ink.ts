@@ -21,6 +21,13 @@ export type InkStroke = {
      * width with round joins, not as pen ink (no smoothing, nib or pressure).
      */
     shape?: boolean;
+    /**
+     * Written while a recording ran: which of the drawing's recordings (`rec`,
+     * an index) and how far into it, in ms (`at`), so a tap on the ink plays
+     * what was being said.
+     */
+    rec?: number;
+    at?: number;
 };
 
 /** A typed label on the canvas; (x, y) is its top-left corner in document coordinates. */
@@ -748,6 +755,7 @@ export const eraseStroke = (stroke: InkStroke, x: number, y: number, radius: num
             points,
             ...(cut ? { cut: true } : {}),
             ...(stroke.shape ? { shape: true } : {}),
+            ...(stroke.at !== undefined ? { rec: stroke.rec, at: stroke.at } : {}),
         });
     });
     return kept;

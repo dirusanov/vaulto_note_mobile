@@ -20,6 +20,9 @@ import {
 export const DRAWING_MARKER = '#vaulto-drawing=';
 export const DRAWING_OPEN_MESSAGE_TYPE = 'vaulto-open-drawing';
 
+/** A recording made in the drawing: its audio file in the note and length in seconds. */
+export type InkRecording = { path: string; duration: number };
+
 export type DrawingDocument = {
     id: string;
     /** Width of the document coordinate space (the canvas width it was started on). */
@@ -27,6 +30,11 @@ export type DrawingDocument = {
     strokes: InkStroke[];
     texts?: InkText[];
     paper?: PaperStyle;
+    /**
+     * Recordings made while drawing (encrypted audio files of the note); strokes
+     * point into this list by index (InkStroke.rec / at).
+     */
+    recordings?: InkRecording[];
     /** Handwriting read on the device, for search and AI (see handwriting.ts). */
     recognized?: { sig: string; text: string };
     /**
@@ -166,14 +174,32 @@ export const parseDrawingSrc = (src: string | null | undefined): DrawingDocument
                 layout: PAPER_LAYOUTS[Number(parsed.p[2])] || LEGACY_PAPER.layout,
             }
             : LEGACY_PAPER;
+        const recordings: InkRecording[] = Array.isArray(parsed.ar)
+            ? parsed.ar.filter((raw: unknown) => Array.isArray(raw) && typeof raw[0] === 'string' && raw[0])
+                .map((raw: any[]) => ({ path: raw[0], duration: Number(raw[1]) || 0 }))
+            : [];
+        const strokes = decodeStrokes(parsed.s, parsed.c, parsed.g);
+        // Timings [strokeIndex, recordingIndex, ms, ...]; ones pointing nowhere are dropped.
+        if (recordings.length && Array.isArray(parsed.at)) {
+            for (let i = 0; i + 2 < parsed.at.length; i += 3) {
+                const stroke = strokes[Number(parsed.at[i])];
+                const rec = Number(parsed.at[i + 1]);
+                const at = Number(parsed.at[i + 2]);
+                if (stroke && recordings[rec] && Number.isFinite(at) && at >= 0) {
+                    stroke.rec = rec;
+                    stroke.at = at;
+                }
+            }
+        }
         const recognized = Array.isArray(parsed.r) && typeof parsed.r[0] === 'string' && typeof parsed.r[1] === 'string'
             ? { sig: parsed.r[0], text: parsed.r[1] }
             : undefined;
         return {
             id: parsed.id,
             width: Number(parsed.w) || 800,
-            strokes: decodeStrokes(parsed.s, parsed.c, parsed.g),
+            strokes,
             texts,
+            ...(recordings.length ? { recordings } : {}),
             paper,
             ...(recognized ? { recognized } : {}),
         };
@@ -327,6 +353,26 @@ export const darkDrawingSvg = (svg: string): string =>
             .replace('mix-blend-mode:multiply', 'mix-blend-mode:screen')
         : tag.replace(/(fill|stroke)='(#[0-9A-Fa-f]{6})'/g, (_m, attr, hex) => `${attr}='${invertedInkColor(hex)}'`)));
 
+const encodeRecordings = (doc: DrawingDocument): { ar?: (string | number)[][]; at?: number[] } => {
+    const recordings = doc.recordings || [];
+    const kept: number[] = [];
+    const ar: (string | number)[][] = [];
+    recordings.forEach((rec, index) => {
+        if (rec && rec.path) {
+            kept[index] = ar.length;
+            ar.push([rec.path, Math.round(rec.duration * 10) / 10]);
+        }
+    });
+    if (!ar.length) return {};
+    const at: number[] = [];
+    doc.strokes.forEach((stroke, index) => {
+        if (stroke.at !== undefined && stroke.rec !== undefined && kept[stroke.rec] !== undefined) {
+            at.push(index, kept[stroke.rec], Math.round(stroke.at));
+        }
+    });
+    return at.length ? { ar, at } : { ar };
+};
+
 export const buildDrawingSrc = (doc: DrawingDocument): string => {
     const payload = {
         v: 1,
@@ -344,6 +390,9 @@ export const buildDrawingSrc = (doc: DrawingDocument): string => {
         ...(doc.texts && doc.texts.length
             ? { t: doc.texts.map((item) => [Math.round(item.x * 10), Math.round(item.y * 10), Math.round(item.size * 10), item.color, item.text]) }
             : {}),
+        // Recordings [[path, seconds], ...] and stroke timings [stroke, recording, ms, ...];
+        // a recording still being saved (no path yet) is left out with its timings.
+        ...encodeRecordings(doc),
         // Recognized handwriting [signature of the ink, text]; older versions drop it.
         ...(doc.recognized && doc.recognized.text ? { r: [doc.recognized.sig, doc.recognized.text] } : {}),
         // Always stored: a drawing without `p` predates pages and opens as a canvas.

@@ -22,7 +22,10 @@ import { colors, getColorScheme, isDarkScheme } from '../theme/colors';
 import { createStyles } from '../theme/createStyles';
 import { CanvasMode, CanvasView, DrawingCanvas, DrawingCanvasHandle, TextTap } from './DrawingCanvas';
 import { ColorPanel } from './ColorPanel';
-import { DrawingDocument } from './drawingFormat';
+import { DrawingDocument, InkRecording } from './drawingFormat';
+import { AudioRecording } from '../services/AudioService';
+import { clock, hasTimedInk, playFrom, strokesAhead, timedStrokeAt } from './inkAudio';
+import { useInkPlayer, useInkRecorder } from './useInkAudio';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
 import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
@@ -45,6 +48,12 @@ type Props = {
      */
     onAutosave: (doc: DrawingDocument) => void;
     onClose: () => void;
+    /**
+     * Keeps a recording made while drawing in the note (audio card, sync,
+     * transcription); resolves with its stored file once saved, or null.
+     * Without it the drawing offers no recording.
+     */
+    onRecordingFinish?: (recording: AudioRecording) => Promise<string | null>;
 };
 
 type ActiveTool = InkTool | 'eraser' | 'text' | 'lasso';
@@ -126,6 +135,10 @@ const peekParkedDrawing = (): ParkedDrawing | null =>
     parkedDrawing && Date.now() - parkedDrawing.at < PARKED_TTL_MS ? parkedDrawing : null;
 /** How long the app's own window must keep focus before the canvas counts as gone (see B2 effect). */
 const LOST_WINDOW_MS = 400;
+
+/** Stroke start ≈ lift time minus its samples × this (ms); capped for long strokes. */
+const SAMPLE_MS = 6;
+const STROKE_TIME_CAP_MS = 4000;
 
 /** Writing is read this long after the last change (ms). */
 const RECOGNIZE_DELAY_MS = 1500;
@@ -214,7 +227,7 @@ const prefsReady = loadDrawingPrefs().then((saved) => {
     prefsLoaded = true;
 });
 
-export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAutosave, onClose }) => {
+export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAutosave, onClose, onRecordingFinish }) => {
     const { t } = useTranslation();
     const { width, height, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
@@ -268,8 +281,22 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     /** What the device last read in the writing (stored with the drawing for search and AI). */
     const recognizedRef = useRef<RecognizedInk | undefined>(undefined);
     const [converting, setConverting] = useState(false);
+    /** The drawing's recordings; the one in progress has no path until it is saved. */
+    const recordingsRef = useRef<InkRecording[]>([]);
+    const [recordingsVersion, setRecordingsVersion] = useState(0);
+    /** Index in recordingsRef of the recording in progress. */
+    const recordingIndex = useRef(-1);
+    /** Saving of the last recording, awaited before the drawing is saved. */
+    const recordingSaved = useRef<Promise<void> | null>(null);
+    const recorder = useInkRecorder();
+    const player = useInkPlayer();
+    const [listening, setListening] = useState(false);
     useEffect(() => {
         recognizedRef.current = activeDocument?.recognized;
+        recordingsRef.current = (activeDocument?.recordings || []).slice();
+        setRecordingsVersion((v) => v + 1);
+        // The editor stays mounted between drawings: each one opens for writing.
+        setListening(false);
     }, [activeDocument]);
     // Reads the writing a moment after the pen stops, on the device, so a save
     // already carries the text. Nothing runs where there is no recognizer.
@@ -427,7 +454,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const inkTool: InkTool = activeTool === 'text' || activeTool === 'eraser' || activeTool === 'lasso' ? 'fountain' : activeTool;
     const sizes = activeTool === 'text' ? TEXT_SIZES : INK_TOOLS[inkTool].sizes;
     const size = sizes[current.sizeIndex] ?? sizes[1];
-    const mode: CanvasMode = activeTool === 'eraser' ? 'erase' : activeTool === 'text' ? 'text' : activeTool === 'lasso' ? 'select' : 'ink';
+    const mode: CanvasMode = listening ? 'listen' : activeTool === 'eraser' ? 'erase' : activeTool === 'text' ? 'text' : activeTool === 'lasso' ? 'select' : 'ink';
 
     /** The action that stores the label being typed, if any. */
     const textEditAction = useCallback((edit: TextEdit | null): DrawingAction | null => {
@@ -457,9 +484,15 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     }, [settings, settingsKey]);
 
     const handleCommit = useCallback((stroke: InkStroke) => {
-        dispatch({ type: 'addStroke', stroke });
+        // Written during a recording: remember when, so a tap on it plays that moment.
+        // The stroke is committed as the pen lifts; its start is a little earlier.
+        const position = recorder.positionMs();
+        const timed = position !== null && recordingIndex.current >= 0
+            ? { ...stroke, rec: recordingIndex.current, at: Math.max(0, Math.round(position - Math.min(STROKE_TIME_CAP_MS, (stroke.points.length / 3) * SAMPLE_MS))) }
+            : stroke;
+        dispatch({ type: 'addStroke', stroke: timed });
         closePopover();
-    }, [closePopover]);
+    }, [closePopover, recorder.positionMs]);
 
     const handleErase = useCallback((x: number, y: number, radius: number, path?: number[]) => {
         setSelection(EMPTY_SELECTION);
@@ -496,6 +529,85 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             texts: Array.from({ length: copied.texts }, (_, i) => allTexts.length + i),
         });
     };
+    const startRecording = async () => {
+        if (!onRecordingFinish || recorder.state !== 'idle') {
+            return;
+        }
+        await player.close();
+        setListening(false);
+        if (await recorder.start()) {
+            recordingIndex.current = recordingsRef.current.length;
+            recordingsRef.current.push({ path: '', duration: 0 });
+            setRecordingsVersion((v) => v + 1);
+            setTip(t('drawing.recordingTip', 'Recording. Later, tap any ink to hear what was said as it was written.'));
+        } else {
+            appAlert(t('drawing.recordFailedTitle', 'Can’t record'), t('drawing.recordFailed', 'Allow microphone access for Vaulto Note and try again.'));
+        }
+    };
+    /** Stops the recording in progress and saves it to the note in the background. */
+    const finishRecording = async () => {
+        const index = recordingIndex.current;
+        if (recorder.state !== 'recording' || index < 0) {
+            return;
+        }
+        recordingIndex.current = -1;
+        const recording = await recorder.stop();
+        const forget = () => {
+            // Nothing saved: the ink keeps no times that point nowhere (the encoder drops them).
+            recordingsRef.current[index] = { path: '', duration: 0 };
+            setRecordingsVersion((v) => v + 1);
+        };
+        if (!recording || !onRecordingFinish) {
+            forget();
+            return;
+        }
+        recordingSaved.current = onRecordingFinish(recording).then((path) => {
+            if (path) {
+                recordingsRef.current[index] = { path, duration: recording.duration };
+                setRecordingsVersion((v) => v + 1);
+            } else {
+                forget();
+            }
+        }).catch(forget).finally(() => {
+            recordingSaved.current = null;
+        });
+    };
+    const handleListenTap = useCallback((x: number, y: number, radius: number) => {
+        const ink = stateRef.current.content.strokes;
+        const index = timedStrokeAt(ink, x, y, radius);
+        const stroke = ink[index];
+        const recording = stroke && stroke.rec !== undefined ? recordingsRef.current[stroke.rec] : undefined;
+        if (!stroke || stroke.at === undefined || !recording?.path) {
+            setTip(t('drawing.listenMiss', 'Tap ink written during a recording'));
+            return;
+        }
+        void player.playAt(stroke.rec as number, recording.path, playFrom(stroke.at));
+    }, [player.playAt, t]);
+    const toggleListening = () => {
+        if (listening) {
+            setListening(false);
+            void player.close();
+            return;
+        }
+        closePopover();
+        setSelection(EMPTY_SELECTION);
+        setListening(true);
+        canvasRef.current?.applyTool({ mode: 'listen', tool: inkTool, color: current.color, size });
+        setTip(t('drawing.listenTip', 'Tap ink to hear that moment'));
+    };
+    // While a recording plays, ink written after that moment is faint.
+    const playbackRec = player.playback?.rec;
+    const playbackPosition = player.playback?.positionMs ?? 0;
+    const fadedStrokes = useMemo(
+        () => (listening && playbackRec !== undefined ? strokesAhead(strokes, playbackRec, playbackPosition) : undefined),
+        [listening, strokes, playbackRec, playbackPosition]
+    );
+    const fadedKey = fadedStrokes ? fadedStrokes.join(',') : '';
+    // Same list, same object: the canvas rebuilds the faint layer only when it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const stableFaded = useMemo(() => fadedStrokes, [fadedKey]);
+    const canListen = useMemo(() => hasTimedInk(strokes, recordingsRef.current), [strokes, recordingsVersion]);
+
     const convertSelectionToText = async () => {
         const picked = selection.strokes;
         const ink = stateRef.current.content.strokes;
@@ -596,6 +708,10 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         if (textEdit) {
             commitTextEdit();
         }
+        if (listening) {
+            setListening(false);
+            void player.close();
+        }
         if (next === activeTool && next !== 'eraser' && next !== 'lasso') {
             if (popover === 'tool') {
                 closePopover();
@@ -645,9 +761,11 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         const latest = stateRef.current;
         const content = action ? drawingReducer(latest, action).content : latest.content;
         const recognized = recognizedRef.current;
+        const recordings = recordingsRef.current;
         return {
             id: activeDocument?.id || '', width: docWidth || width, pos: activeDocument?.pos, ...content,
             ...(recognized && recognized.text ? { recognized } : {}),
+            ...(recordings.length ? { recordings: recordings.slice() } : {}),
         };
     };
     const latestDocument = useRef(currentDocument);
@@ -709,6 +827,12 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     }, [open, onAutosave]);
 
     const handleDone = async () => {
+        await finishRecording();
+        if (recordingSaved.current) {
+            await recordingSaved.current;
+        }
+        await player.close();
+        setListening(false);
         // Writing added in the last moment is read before saving (briefly; a
         // missing model or a slow read never holds the save up for long).
         const ink = stateRef.current.content.strokes;
@@ -727,6 +851,15 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     };
 
     const closeEditor = () => {
+        // Leaving without saving drops a recording still running; a finished
+        // one is already in the note (its audio card stays).
+        void recorder.cancel();
+        if (recordingIndex.current >= 0) {
+            recordingsRef.current.splice(recordingIndex.current, 1);
+            recordingIndex.current = -1;
+        }
+        void player.close();
+        setListening(false);
         setRestored(null);
         onClose();
     };
@@ -1017,6 +1150,37 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                     <MaterialCommunityIcons name={stylusOnly ? 'hand-back-right-off' : 'hand-back-right'} size={22} color={stylusOnly ? colors.textSecondary : colors.primary} />
                 </TouchableOpacity>
             )}
+            {onRecordingFinish && (
+                <TouchableOpacity
+                    onPress={recorder.state === 'recording' ? finishRecording : startRecording}
+                    disabled={recorder.state === 'starting' || recorder.state === 'stopping'}
+                    style={[styles.headerButton, recorder.state === 'recording' && styles.recordingButton]}
+                    accessibilityRole="button"
+                    accessibilityLabel={recorder.state === 'recording'
+                        ? t('drawing.stopRecording', 'Stop recording')
+                        : t('drawing.record', 'Record while writing')}
+                >
+                    {recorder.state === 'recording' ? (
+                        <View style={styles.recordingInner}>
+                            <View style={[styles.recordingDot, { backgroundColor: colors.error }]} />
+                            <Text style={[styles.recordingClock, { color: colors.error }]}>{clock(recorder.elapsedMs)}</Text>
+                        </View>
+                    ) : (
+                        <MaterialCommunityIcons name="microphone-outline" size={22} color={colors.textSecondary} />
+                    )}
+                </TouchableOpacity>
+            )}
+            {canListen && recorder.state === 'idle' && (
+                <TouchableOpacity
+                    onPress={toggleListening}
+                    style={[styles.headerButton, listening && styles.toolButtonActive]}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: listening }}
+                    accessibilityLabel={t('drawing.listen', 'Listen to the ink')}
+                >
+                    <MaterialCommunityIcons name="headphones" size={22} color={listening ? colors.primary : colors.textSecondary} />
+                </TouchableOpacity>
+            )}
             {/* Its place is kept, so the tools do not shift when the first pen touch adds it. */}
             {!stylusSeen && inlineTools && <View style={styles.headerButton} />}
             <TouchableOpacity
@@ -1048,6 +1212,32 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                 {colorButtons}
             </>
         );
+
+    const playerBar = listening && (
+        <View style={styles.selectionBar}>
+            <TouchableOpacity
+                onPress={() => void player.toggle()}
+                disabled={!player.playback || player.playback.loading}
+                style={styles.selectionButton}
+                accessibilityRole="button"
+                accessibilityLabel={player.playback?.playing ? t('a11y.pause', 'Pause') : t('a11y.play', 'Play')}
+            >
+                <MaterialCommunityIcons
+                    name={player.playback?.playing ? 'pause' : 'play'}
+                    size={22}
+                    color={player.playback && !player.playback.loading ? colors.text : colors.textSecondary}
+                />
+                <Text style={[styles.selectionText, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                    {player.playback
+                        ? `${clock(player.playback.positionMs)} / ${clock(player.playback.durationMs)}`
+                        : t('drawing.listenTip', 'Tap ink to hear that moment')}
+                </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={toggleListening} style={styles.selectionButton} accessibilityRole="button" accessibilityLabel={t('drawing.listenDone', 'Stop listening')}>
+                <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+        </View>
+    );
 
     const selectionBar = hasSelection && (
         <View style={styles.selectionBar}>
@@ -1200,6 +1390,8 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 selection={selection}
                                 onLasso={handleLasso}
                                 onSelectionTransform={handleSelectionTransform}
+                                fadedStrokes={stableFaded}
+                                onListenTap={handleListenTap}
                             />
                             {textEdit && (
                                 <TextInput
@@ -1224,6 +1416,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 />
                             )}
                             {selectionBar}
+                            {playerBar}
                             {tip && (
                                 <View pointerEvents="none" style={styles.tip}>
                                     <Text style={styles.tipText}>{tip}</Text>
@@ -1300,6 +1493,10 @@ const styles = createStyles(() => ({
         shadowOffset: { width: 0, height: 3 },
         elevation: 5,
     },
+    recordingButton: { width: 'auto' as any, paddingHorizontal: 10 },
+    recordingInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    recordingDot: { width: 10, height: 10, borderRadius: 5 },
+    recordingClock: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
     selectionButton: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, paddingHorizontal: 12, borderRadius: 22 },
     selectionText: { fontSize: 14, fontWeight: '600' },
     disabled: { opacity: 0.35 },

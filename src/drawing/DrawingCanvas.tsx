@@ -91,7 +91,8 @@ import {
 } from './paper';
 import { LABEL_LAYOUT_WIDTH, paragraphFor } from './textLayout';
 
-export type CanvasMode = 'ink' | 'erase' | 'text' | 'select';
+/** 'listen': a tap on ink written during a recording plays that moment. */
+export type CanvasMode = 'ink' | 'erase' | 'text' | 'select' | 'listen';
 
 type ToolConfig = {
     mode: CanvasMode;
@@ -174,6 +175,10 @@ type Props = {
     onLasso: (polygon: number[]) => void;
     /** The selection was dragged, scaled with the corner handle or turned with the top one. */
     onSelectionTransform: (transform: SelectionTransform) => void;
+    /** Strokes shown faded (written later than the recording now playing). */
+    fadedStrokes?: number[];
+    /** Listen mode: a tap at (x, y) in document units; `radius` is a finger's reach there. */
+    onListenTap?: (x: number, y: number, radius: number) => void;
     onEraseEnd: () => void;
     onTextTap: (tap: TextTap) => void;
     onTextMove: (index: number, dx: number, dy: number) => void;
@@ -201,6 +206,10 @@ const SHAPE_HOLD_MS = 700;
 const SHAPE_STILL_PX = 6;
 /** Screen distance a text-mode touch must travel before it drags the label. */
 const DRAG_SLOP = 6;
+/** Listen mode: how far from a tap (screen points) a stroke still counts as tapped. */
+const LISTEN_REACH = 18;
+/** Opacity of ink not yet written at the moment being played. */
+const FADED_INK_OPACITY = 0.18;
 /** Selection handles: drawn radius and touch reach, in screen points. */
 const HANDLE_RADIUS = 9;
 const HANDLE_HIT = 26;
@@ -537,7 +546,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     bottomInset, strokes, texts, textBoxes, paper, docWidth: docWidthProp, initialView, onMeasure, mode: canvasMode, tool, color, size, stylusOnly, eraserRadius, snapShapes,
     editingText, inkBlocked = false, touchesBlocked = false, onBlockedTouch, dark, themePaperColor, themeLineColor, deskColor,
     onCommit, onErase, onEraseEnd, onTextTap, onTextMove, onStylus, onUndo, onRedo,
-    selection, onLasso, onSelectionTransform,
+    selection, onLasso, onSelectionTransform, fadedStrokes, onListenTap,
 }, ref) => {
     const [view, setView] = useState({ width: 0, height: 0 });
     // Android drops the GPU surface while the app is in the background and Skia
@@ -610,7 +619,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const still = useSharedValue({ x: 0, y: 0, t: 0 });
     const snapped = useSharedValue(false);
     const lastSample = useSharedValue({ x: 0, y: 0, t: 0, p: 0.5 });
-    const gestureMode = useSharedValue<'draw' | 'erase' | 'scroll' | 'text' | 'lasso' | 'move' | 'scale' | 'rotate' | 'none'>('none');
+    const gestureMode = useSharedValue<'draw' | 'erase' | 'scroll' | 'text' | 'listen' | 'lasso' | 'move' | 'scale' | 'rotate' | 'none'>('none');
     /** The lasso loop being drawn, in document coordinates. */
     const lasso = useSharedValue<number[]>([]);
     /** Box around the selection (document units), or null; and how far it is being dragged. */
@@ -1061,6 +1070,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const jsHandlers = {
         onStylus, onErase, onEraseEnd, onTextTap, onUndo, onRedo, commitLive, finishTextDrag, setDragIndex,
         onLasso, finishMove, onBlockedTouch: () => onBlockedTouch?.(),
+        onListenTap: (x: number, y: number, radius: number) => onListenTap?.(x, y, radius),
     };
     const jsHandlersRef = useRef(jsHandlers);
     jsHandlersRef.current = jsHandlers;
@@ -1133,7 +1143,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 // The pen's eraser end or side button (see InkInputView) erases with any tool.
                 const penErases = isStylus && !!e.stylusData && e.stylusData.pressure <= ERASER_PRESSURE / 2;
                 // Typing a label is fine with a finger; drawing obeys pen-only mode.
-                if (cfg.stylusOnly && !isStylus && cfg.mode !== 'text') {
+                if (cfg.stylusOnly && !isStylus && cfg.mode !== 'text' && cfg.mode !== 'listen') {
                     gestureMode.value = 'scroll';
                     return;
                 }
@@ -1158,6 +1168,11 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         screenY: e.y,
                         moved: false,
                     };
+                    return;
+                }
+                if (cfg.mode === 'listen' && !penErases) {
+                    gestureMode.value = 'listen';
+                    textGesture.value = { index: -1, startX: pt.x, startY: pt.y, screenX: e.x, screenY: e.y, moved: false };
                     return;
                 }
                 if (cfg.mode === 'select' && !penErases) {
@@ -1231,6 +1246,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         runOnJS(callJs)('setDragIndex', g.index);
                     }
                     dragOffset.value = { dx: pt.x - g.startX, dy: pt.y - g.startY };
+                    return;
+                }
+                if (current === 'listen') {
+                    const g = textGesture.value;
+                    if (!g.moved && Math.hypot(e.x - g.screenX, e.y - g.screenY) >= DRAG_SLOP) {
+                        textGesture.value = { ...g, moved: true };
+                    }
                     return;
                 }
                 if (current === 'lasso') {
@@ -1375,6 +1397,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                             screenY: g.screenY,
                             scale: scaleSV.value * zoom.value,
                         });
+                    }
+                    return;
+                }
+                if (current === 'listen') {
+                    const g = textGesture.value;
+                    if (!g.moved && !multiTouch.value) {
+                        runOnJS(callJs)('onListenTap', g.startX, g.startY, LISTEN_REACH / (scaleSV.value * zoom.value));
                     }
                     return;
                 }
@@ -1614,6 +1643,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         () => (selectedStrokes.size ? strokes.filter((_stroke, index) => !selectedStrokes.has(index)) : strokes),
         [strokes, selectedStrokes]
     );
+    // Ink not yet written at the playing moment stays in the scene (the cached
+    // scene is not rebuilt while audio plays) and is veiled with the paper's
+    // colour above it, so it shows faint.
+    const fadedPicture = useMemo(() => {
+        const list = (fadedStrokes || []).filter((index) => strokes[index] && !selectedStrokes.has(index)).map((index) => strokes[index]);
+        return list.length ? buildInkPicture({ chunks: [], picture: null }, list).picture : null;
+    }, [strokes, fadedStrokes, selectedStrokes]);
     // In dark mode on the theme paper highlighters are drawn apart, over the
     // inverted ink and not inverted themselves (see invertsInDark).
     const splitMarks = useCallback((list: InkStroke[]): [InkStroke[], InkStroke[]] => (invertInk
@@ -1897,6 +1933,12 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     // the element stable avoids rebuilding Skia's recorder and synchronously
     // reading all UI shared values on every eraser edit.
     const directInkPicture = SCENE_CACHE ? null : inkPicture;
+    // What the page shows under the ink: the sheet's own colour, or the theme's.
+    const fadedVeil = useMemo(() => (
+        <Paint opacity={1 - FADED_INK_OPACITY}>
+            <BlendColor color={paper.color && !invertInk ? paper.color : themePaperColor} mode="srcIn" />
+        </Paint>
+    ), [paper.color, invertInk, themePaperColor]);
     const directMarkPicture = SCENE_CACHE ? null : markPicture;
     const canvasElement = useMemo(() => view.width > 0 ? (
         <Canvas key={surfaceKey} style={styles.fill} opaque>
@@ -1939,6 +1981,11 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         )}
                     </Group>
                 )}
+                {fadedPicture && (
+                    <Group clip={pageClip} layer={fadedVeil}>
+                        <Picture picture={fadedPicture} />
+                    </Group>
+                )}
                 {(selectionPicture || selectedLabels.length > 0) && (
                     <Group transform={selectionTransform}>
                         <Rect rect={selectionRect} color="rgba(30,136,229,0.06)" />
@@ -1971,6 +2018,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         directMarkPicture, pendingMarks, liveMarkOpacity, selectionMarks,
         labels, dragIndex, texts, dragTransform, selectionPicture,
         selectedLabels, selectionTransform, selectionRect, selectionStroke, dash,
+        fadedPicture, fadedVeil,
         handleStem, scaleHandleX, scaleHandleY, rotateHandleX, rotateHandleY, handleRadius,
         lassoPath, eraserX, eraserY, eraserR, lineColor, eraserOpacity,
         hoverX, hoverY, hoverRadius, invertInk, tool, color, hoverOpacity,
