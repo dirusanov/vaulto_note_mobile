@@ -23,7 +23,7 @@ import { createStyles } from '../theme/createStyles';
 import { CanvasMode, CanvasView, DrawingCanvas, DrawingCanvasHandle, TextTap } from './DrawingCanvas';
 import { ColorPanel } from './ColorPanel';
 import { DrawingDocument } from './drawingFormat';
-import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
+import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
 import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
 import { StoredDrawingPrefs, loadDrawingPrefs, saveDrawingPrefs } from './drawingPrefs';
@@ -447,9 +447,9 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const handleLasso = useCallback((polygon: number[]) => {
         setSelection(selectInLasso(stateRef.current.content, textBoxes, polygon));
     }, [textBoxes]);
-    const handleSelectionMove = useCallback((dx: number, dy: number) => {
-        dispatch({ type: 'moveSelection', selection: selectionRef.current, dx, dy });
-    }, []);
+    const handleSelectionTransform = useCallback((transform: SelectionTransform) => {
+        dispatch({ type: 'transformSelection', selection: selectionRef.current, transform, boxes: textBoxes });
+    }, [textBoxes]);
     const duplicateSelection = () => {
         const { strokes: allStrokes, texts: allTexts } = stateRef.current.content;
         const copied = {
@@ -1105,7 +1105,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 onRedo={handleRedo}
                                 selection={selection}
                                 onLasso={handleLasso}
-                                onSelectionMove={handleSelectionMove}
+                                onSelectionTransform={handleSelectionTransform}
                             />
                             {textEdit && (
                                 <TextInput

@@ -30,6 +30,30 @@ export type Selection = { strokes: number[]; texts: number[] };
 
 export const EMPTY_SELECTION: Selection = { strokes: [], texts: [] };
 
+/**
+ * How a dragged selection is placed: scaled by `scale` and turned by `angle`
+ * (radians) about the pivot (px, py), then moved by (dx, dy).
+ */
+export type SelectionTransform = { dx: number; dy: number; scale: number; angle: number; px: number; py: number };
+
+export const IDENTITY_TRANSFORM: SelectionTransform = { dx: 0, dy: 0, scale: 1, angle: 0, px: 0, py: 0 };
+
+/** The smallest and largest a selection may be scaled in one drag. */
+export const MIN_SELECTION_SCALE = 0.1;
+export const MAX_SELECTION_SCALE = 10;
+
+export const isIdentityTransform = (t: SelectionTransform): boolean =>
+    !t.dx && !t.dy && t.scale === 1 && !t.angle;
+
+/** Where (x, y) lands under the transform. */
+export const transformPoint = (t: SelectionTransform, x: number, y: number): { x: number; y: number } => {
+    const cos = Math.cos(t.angle) * t.scale;
+    const sin = Math.sin(t.angle) * t.scale;
+    const rx = x - t.px;
+    const ry = y - t.py;
+    return { x: t.px + rx * cos - ry * sin + t.dx, y: t.py + rx * sin + ry * cos + t.dy };
+};
+
 const pointInPolygon = (x: number, y: number, polygon: number[]): boolean => {
     let inside = false;
     for (let i = 0, j = polygon.length - 2; i < polygon.length; j = i, i += 2) {
@@ -88,6 +112,12 @@ export type DrawingAction =
     | { type: 'setPaper'; paper: PaperStyle }
     /** Moves the selected strokes and labels by (dx, dy). */
     | { type: 'moveSelection'; selection: Selection; dx: number; dy: number }
+    /**
+     * Scales, turns and moves the selection as one undo step. Strokes keep their
+     * look (width scales with them); labels stay upright, their centre follows
+     * and their font scales. `boxes`: measured label sizes, to find centres.
+     */
+    | { type: 'transformSelection'; selection: Selection; transform: SelectionTransform; boxes: TextBox[] }
     | { type: 'deleteSelection'; selection: Selection }
     /** Copies the selection, offset by (dx, dy), to the top; the copies are the last items. */
     | { type: 'duplicateSelection'; selection: Selection; dx: number; dy: number }
@@ -128,6 +158,28 @@ const shiftStroke = (stroke: InkStroke, dx: number, dy: number): InkStroke => {
         points[i + 1] += dy;
     }
     return { ...stroke, points };
+};
+
+const transformStroke = (stroke: InkStroke, t: SelectionTransform): InkStroke => {
+    const points = stroke.points.slice();
+    for (let i = 0; i + 1 < points.length; i += 3) {
+        const p = transformPoint(t, points[i], points[i + 1]);
+        points[i] = p.x;
+        points[i + 1] = p.y;
+    }
+    return t.scale === 1 ? { ...stroke, points } : { ...stroke, points, size: stroke.size * t.scale };
+};
+
+const transformText = (item: InkText, box: TextBox | undefined, t: SelectionTransform): InkText => {
+    const w = box ? box.width : 0;
+    const h = box ? box.height : 0;
+    const centre = transformPoint(t, item.x + w / 2, item.y + h / 2);
+    return {
+        ...item,
+        x: centre.x - (w * t.scale) / 2,
+        y: centre.y - (h * t.scale) / 2,
+        size: item.size * t.scale,
+    };
 };
 
 export const drawingReducer = (state: DrawingState, action: DrawingAction): DrawingState => {
@@ -249,6 +301,21 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
                 ...state.content,
                 strokes: state.content.strokes.map((stroke, index) => (pickedStrokes.has(index) ? shiftStroke(stroke, dx, dy) : stroke)),
                 texts: state.content.texts.map((item, index) => (pickedTexts.has(index) ? { ...item, x: item.x + dx, y: item.y + dy } : item)),
+            });
+        }
+        case 'transformSelection': {
+            const { selection, boxes } = action;
+            const scale = Math.min(MAX_SELECTION_SCALE, Math.max(MIN_SELECTION_SCALE, action.transform.scale || 1));
+            const transform = { ...action.transform, scale };
+            if (isIdentityTransform(transform) || (!selection.strokes.length && !selection.texts.length)) {
+                return state;
+            }
+            const pickedStrokes = new Set(selection.strokes);
+            const pickedTexts = new Set(selection.texts);
+            return commit(state, {
+                ...state.content,
+                strokes: state.content.strokes.map((stroke, index) => (pickedStrokes.has(index) ? transformStroke(stroke, transform) : stroke)),
+                texts: state.content.texts.map((item, index) => (pickedTexts.has(index) ? transformText(item, boxes[index], transform) : item)),
             });
         }
         case 'deleteSelection': {

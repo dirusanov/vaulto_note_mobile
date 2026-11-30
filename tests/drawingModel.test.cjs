@@ -184,3 +184,40 @@ test('a batched eraser path matches individual passes for both modes and undoes 
         assert.equal(drawingReducer(undone, { type: 'redo' }).content, batched.content);
     }
 });
+
+test('transformSelection scales a stroke about the pivot and widens its line, as one undo step', () => {
+    let s = run([{ type: 'addStroke', stroke: stroke(10) }, { type: 'addStroke', stroke: stroke(40) }]);
+    const picked = { strokes: [0], texts: [] };
+    s = drawingReducer(s, { type: 'transformSelection', selection: picked, boxes: [], transform: { dx: 0, dy: 0, scale: 2, angle: 0, px: 10, py: 10 } });
+    assert.deepEqual(s.content.strokes[0].points, [10, 10, 0.5, 90, 10, 0.5], 'pivot stays, the far end doubles its distance, pressure kept');
+    assert.equal(s.content.strokes[0].size, 4);
+    assert.deepEqual(s.content.strokes[1], stroke(40), 'unselected strokes are untouched');
+    s = drawingReducer(s, { type: 'undo' });
+    assert.deepEqual(s.content.strokes[0], stroke(10));
+});
+
+test('transformSelection turns strokes about the pivot and keeps labels upright around their centre', () => {
+    let s = run([{ type: 'addStroke', stroke: stroke(10) }, { type: 'addText', text: label('hi', 100) }]);
+    const boxes = [{ width: 40, height: 20 }];
+    s = drawingReducer(s, {
+        type: 'transformSelection', selection: { strokes: [0], texts: [0] }, boxes,
+        transform: { dx: 0, dy: 0, scale: 1, angle: Math.PI / 2, px: 10, py: 10 },
+    });
+    const pts = s.content.strokes[0].points.map((v) => Math.round(v * 1000) / 1000);
+    assert.deepEqual(pts, [10, 10, 0.5, 10, 50, 0.5], 'a quarter turn sends +x to +y');
+    const t = s.content.texts[0];
+    // Label centre (40, 110) turns about (10, 10) to (-90, 40); the box stays upright.
+    assert.ok(Math.abs(t.x - (-90 - 20)) < 1e-9 && Math.abs(t.y - (40 - 10)) < 1e-9);
+    assert.equal(t.size, 20);
+});
+
+test('transformSelection scales labels and clamps extreme scales; a no-op adds no undo step', () => {
+    let s = run([{ type: 'addText', text: label('hi', 100) }]);
+    const boxes = [{ width: 40, height: 20 }];
+    const before = s.undo.length;
+    s = drawingReducer(s, { type: 'transformSelection', selection: { strokes: [], texts: [0] }, boxes, transform: { dx: 0, dy: 0, scale: 1, angle: 0, px: 0, py: 0 } });
+    assert.equal(s.undo.length, before);
+    s = drawingReducer(s, { type: 'transformSelection', selection: { strokes: [], texts: [0] }, boxes, transform: { dx: 5, dy: 0, scale: 1000, angle: 0, px: 40, py: 110 } });
+    assert.equal(s.content.texts[0].size, 200, 'scale is clamped to 10x');
+    assert.equal(s.content.texts[0].x, 40 - 200 + 5, 'the centre stays (plus the move)');
+});

@@ -70,7 +70,9 @@ import {
     traceOutline,
     traceTail,
 } from './ink';
-import { Selection, TextBox } from './drawingModel';
+import {
+    IDENTITY_TRANSFORM, MAX_SELECTION_SCALE, MIN_SELECTION_SCALE, Selection, SelectionTransform, TextBox, isIdentityTransform,
+} from './drawingModel';
 import { InkChunk, updateInkChunks } from './inkChunks';
 import { drawingBounds } from './drawingFormat';
 import { GRAIN_PER_UNIT, GRAIN_SIZE, GRAIN_UNITS } from './grain';
@@ -170,8 +172,8 @@ type Props = {
     selection: Selection;
     /** A lasso loop was drawn: [x, y, ...] in document coordinates. */
     onLasso: (polygon: number[]) => void;
-    /** The selection was dragged by (dx, dy) document units. */
-    onSelectionMove: (dx: number, dy: number) => void;
+    /** The selection was dragged, scaled with the corner handle or turned with the top one. */
+    onSelectionTransform: (transform: SelectionTransform) => void;
     onEraseEnd: () => void;
     onTextTap: (tap: TextTap) => void;
     onTextMove: (index: number, dx: number, dy: number) => void;
@@ -199,6 +201,33 @@ const SHAPE_HOLD_MS = 700;
 const SHAPE_STILL_PX = 6;
 /** Screen distance a text-mode touch must travel before it drags the label. */
 const DRAG_SLOP = 6;
+/** Selection handles: drawn radius and touch reach, in screen points. */
+const HANDLE_RADIUS = 9;
+const HANDLE_HIT = 26;
+/** How far above the selection the turn handle sits, in screen points. */
+const ROTATE_STEM = 30;
+/** Turning snaps to a multiple of 45° within this many radians (3°). */
+const ROTATE_SNAP = (3 * Math.PI) / 180;
+
+/**
+ * Where the selection's handles are, in document units: the corner one scales
+ * about the opposite (top-left) corner, the one on a stem above turns about the
+ * centre. `scale` is document→screen, so handles keep their screen size.
+ */
+const selectionHandles = (box: { minX: number; minY: number; maxX: number; maxY: number }, scale: number) => {
+    'worklet';
+    const pad = 6 / scale;
+    const left = box.minX - pad;
+    const top = box.minY - pad;
+    const right = box.maxX + pad;
+    const bottom = box.maxY + pad;
+    const centreX = (left + right) / 2;
+    return {
+        left, top, centreX, centreY: (top + bottom) / 2,
+        scaleX: right, scaleY: bottom,
+        rotateX: centreX, rotateY: top - ROTATE_STEM / scale,
+    };
+};
 /**
  * Desk, paper and finished ink are drawn into an offscreen image (see
  * sceneImage). Android only for now: it is where it was measured.
@@ -508,7 +537,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     bottomInset, strokes, texts, textBoxes, paper, docWidth: docWidthProp, initialView, onMeasure, mode: canvasMode, tool, color, size, stylusOnly, eraserRadius, snapShapes,
     editingText, inkBlocked = false, touchesBlocked = false, onBlockedTouch, dark, themePaperColor, themeLineColor, deskColor,
     onCommit, onErase, onEraseEnd, onTextTap, onTextMove, onStylus, onUndo, onRedo,
-    selection, onLasso, onSelectionMove,
+    selection, onLasso, onSelectionTransform,
 }, ref) => {
     const [view, setView] = useState({ width: 0, height: 0 });
     // Android drops the GPU surface while the app is in the background and Skia
@@ -581,12 +610,16 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const still = useSharedValue({ x: 0, y: 0, t: 0 });
     const snapped = useSharedValue(false);
     const lastSample = useSharedValue({ x: 0, y: 0, t: 0, p: 0.5 });
-    const gestureMode = useSharedValue<'draw' | 'erase' | 'scroll' | 'text' | 'lasso' | 'move' | 'none'>('none');
+    const gestureMode = useSharedValue<'draw' | 'erase' | 'scroll' | 'text' | 'lasso' | 'move' | 'scale' | 'rotate' | 'none'>('none');
     /** The lasso loop being drawn, in document coordinates. */
     const lasso = useSharedValue<number[]>([]);
     /** Box around the selection (document units), or null; and how far it is being dragged. */
     const selectionBox = useSharedValue<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
-    const selectionDrag = useSharedValue({ dx: 0, dy: 0, startX: 0, startY: 0 });
+    /**
+     * The selection's live transform while it is dragged, scaled or turned, and
+     * where the gesture started (document units; `startAngle` for turning).
+     */
+    const selectionDrag = useSharedValue({ ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 });
     const eraser = useSharedValue({ x: -100, y: -100, visible: false });
     // Input samples must not invalidate Skia: RNGH flushes its mappers after
     // every sample, which would synchronously present the whole canvas at pen
@@ -867,16 +900,16 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
 
     // The dragged selection keeps its offset until the moved strokes are rendered.
     const movePending = useRef(false);
-    const finishMove = useCallback((dx: number, dy: number) => {
+    const finishMove = useCallback((transform: SelectionTransform) => {
         movePending.current = true;
-        onSelectionMove(dx, dy);
-    }, [onSelectionMove]);
+        onSelectionTransform(transform);
+    }, [onSelectionTransform]);
     useEffect(() => {
         if (movePending.current) {
             movePending.current = false;
             runOnUI(() => {
                 'worklet';
-                selectionDrag.value = { dx: 0, dy: 0, startX: 0, startY: 0 };
+                selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
             })();
         }
     }, [strokes, texts, selectionDrag]);
@@ -1130,9 +1163,25 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 if (cfg.mode === 'select' && !penErases) {
                     const box = selectionBox.value;
                     const pad = 12 / scale;
-                    if (box && pt.x >= box.minX - pad && pt.x <= box.maxX + pad && pt.y >= box.minY - pad && pt.y <= box.maxY + pad) {
+                    const handles = box ? selectionHandles(box, scale) : null;
+                    const reach = HANDLE_HIT / scale;
+                    if (handles && Math.hypot(pt.x - handles.scaleX, pt.y - handles.scaleY) <= reach) {
+                        // Corner handle: scale about the opposite corner.
+                        gestureMode.value = 'scale';
+                        selectionDrag.value = {
+                            ...IDENTITY_TRANSFORM, px: handles.left, py: handles.top,
+                            startX: handles.scaleX, startY: handles.scaleY, startAngle: 0,
+                        };
+                    } else if (handles && Math.hypot(pt.x - handles.rotateX, pt.y - handles.rotateY) <= reach) {
+                        // Top handle: turn about the centre.
+                        gestureMode.value = 'rotate';
+                        selectionDrag.value = {
+                            ...IDENTITY_TRANSFORM, px: handles.centreX, py: handles.centreY,
+                            startX: pt.x, startY: pt.y, startAngle: Math.atan2(pt.y - handles.centreY, pt.x - handles.centreX),
+                        };
+                    } else if (box && pt.x >= box.minX - pad && pt.x <= box.maxX + pad && pt.y >= box.minY - pad && pt.y <= box.maxY + pad) {
                         gestureMode.value = 'move';
-                        selectionDrag.value = { dx: 0, dy: 0, startX: pt.x, startY: pt.y };
+                        selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: pt.x, startY: pt.y, startAngle: 0 };
                     } else {
                         gestureMode.value = 'lasso';
                         lasso.value = [pt.x, pt.y];
@@ -1199,6 +1248,28 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 if (current === 'move') {
                     const drag = selectionDrag.value;
                     selectionDrag.value = { ...drag, dx: pt.x - drag.startX, dy: pt.y - drag.startY };
+                    return;
+                }
+                if (current === 'scale') {
+                    // Uniform: the pen's progress along the pivot→handle diagonal.
+                    const drag = selectionDrag.value;
+                    const hx = drag.startX - drag.px;
+                    const hy = drag.startY - drag.py;
+                    const length2 = hx * hx + hy * hy;
+                    const along = length2 > 0 ? ((pt.x - drag.px) * hx + (pt.y - drag.py) * hy) / length2 : 1;
+                    selectionDrag.value = { ...drag, scale: Math.min(MAX_SELECTION_SCALE, Math.max(MIN_SELECTION_SCALE, along)) };
+                    return;
+                }
+                if (current === 'rotate') {
+                    const drag = selectionDrag.value;
+                    let angle = Math.atan2(pt.y - drag.py, pt.x - drag.px) - drag.startAngle;
+                    // Snaps to right angles (and 45°) when close, so text lines can be put back level.
+                    const step = Math.PI / 4;
+                    const nearest = Math.round(angle / step) * step;
+                    if (Math.abs(angle - nearest) < ROTATE_SNAP) {
+                        angle = nearest;
+                    }
+                    selectionDrag.value = { ...drag, angle };
                     return;
                 }
                 if (current === 'erase') {
@@ -1320,13 +1391,14 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     }
                     return;
                 }
-                if (current === 'move') {
+                if (current === 'move' || current === 'scale' || current === 'rotate') {
                     const drag = selectionDrag.value;
-                    if (multiTouch.value || (!drag.dx && !drag.dy)) {
-                        selectionDrag.value = { dx: 0, dy: 0, startX: 0, startY: 0 };
+                    const transform = { dx: drag.dx, dy: drag.dy, scale: drag.scale, angle: drag.angle, px: drag.px, py: drag.py };
+                    if (multiTouch.value || isIdentityTransform(transform)) {
+                        selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
                         return;
                     }
-                    runOnJS(callJs)('finishMove', drag.dx, drag.dy);
+                    runOnJS(callJs)('finishMove', transform);
                     return;
                 }
                 if (current !== 'draw') {
@@ -1733,10 +1805,53 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         () => [...selectedTexts].map((index) => <Label key={index} item={texts[index]} />),
         [texts, selectedTexts]
     );
-    const selectionTransform = useDerivedValue(() => [
-        { translateX: selectionDrag.value.dx },
-        { translateY: selectionDrag.value.dy },
-    ]);
+    const selectionTransform = useDerivedValue(() => {
+        const d = selectionDrag.value;
+        return [
+            { translateX: d.px + d.dx },
+            { translateY: d.py + d.dy },
+            { rotate: d.angle },
+            { scale: d.scale },
+            { translateX: -d.px },
+            { translateY: -d.py },
+        ];
+    });
+    // Handles are drawn outside the transformed group, at their transformed
+    // places, so they keep their size on screen while the selection scales.
+    const handleGeometry = useDerivedValue(() => {
+        const box = selectionBox.value;
+        const scale = scaleSV.value * zoom.value;
+        if (!box) {
+            return null;
+        }
+        const h = selectionHandles(box, scale);
+        const d = selectionDrag.value;
+        const place = (x: number, y: number) => {
+            const cos = Math.cos(d.angle) * d.scale;
+            const sin = Math.sin(d.angle) * d.scale;
+            return { x: d.px + (x - d.px) * cos - (y - d.py) * sin + d.dx, y: d.py + (x - d.px) * sin + (y - d.py) * cos + d.dy };
+        };
+        return {
+            scaleAt: place(h.scaleX, h.scaleY),
+            rotateAt: place(h.rotateX, h.rotateY),
+            stemAt: place(h.centreX, h.top),
+            radius: HANDLE_RADIUS / scale,
+        };
+    });
+    const scaleHandleX = useDerivedValue(() => (handleGeometry.value ? handleGeometry.value.scaleAt.x : -1e6));
+    const scaleHandleY = useDerivedValue(() => (handleGeometry.value ? handleGeometry.value.scaleAt.y : -1e6));
+    const rotateHandleX = useDerivedValue(() => (handleGeometry.value ? handleGeometry.value.rotateAt.x : -1e6));
+    const rotateHandleY = useDerivedValue(() => (handleGeometry.value ? handleGeometry.value.rotateAt.y : -1e6));
+    const handleRadius = useDerivedValue(() => (handleGeometry.value ? handleGeometry.value.radius : 0));
+    const handleStem = useDerivedValue(() => {
+        const g = handleGeometry.value;
+        const builder = Skia.PathBuilder.Make();
+        if (g) {
+            builder.moveTo(g.stemAt.x, g.stemAt.y);
+            builder.lineTo(g.rotateAt.x, g.rotateAt.y);
+        }
+        return builder.build();
+    });
     const selectionRect = useDerivedValue(() => {
         const box = selectionBox.value;
         const pad = 6 / (scaleSV.value * zoom.value);
@@ -1831,6 +1946,15 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         </Rect>
                     </Group>
                 )}
+                {(selectionPicture || selectedLabels.length > 0) && (
+                    <Group>
+                        <Path path={handleStem} color="#1E88E5" style="stroke" strokeWidth={selectionStroke} />
+                        <Circle cx={scaleHandleX} cy={scaleHandleY} r={handleRadius} color="#FFFFFF" />
+                        <Circle cx={scaleHandleX} cy={scaleHandleY} r={handleRadius} color="#1E88E5" style="stroke" strokeWidth={selectionStroke} />
+                        <Circle cx={rotateHandleX} cy={rotateHandleY} r={handleRadius} color="#FFFFFF" />
+                        <Circle cx={rotateHandleX} cy={rotateHandleY} r={handleRadius} color="#1E88E5" style="stroke" strokeWidth={selectionStroke} />
+                    </Group>
+                )}
                 <Path path={lassoPath} color="rgba(30,136,229,0.08)" />
                 <Path path={lassoPath} color="#1E88E5" style="stroke" strokeWidth={selectionStroke}>
                     <DashPathEffect intervals={dash} />
@@ -1846,6 +1970,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         directMarkPicture, pendingMarks, liveMarkOpacity, selectionMarks,
         labels, dragIndex, texts, dragTransform, selectionPicture,
         selectedLabels, selectionTransform, selectionRect, selectionStroke, dash,
+        handleStem, scaleHandleX, scaleHandleY, rotateHandleX, rotateHandleY, handleRadius,
         lassoPath, eraserX, eraserY, eraserR, lineColor, eraserOpacity,
         hoverX, hoverY, hoverRadius, invertInk, tool, color, hoverOpacity,
     ]);
