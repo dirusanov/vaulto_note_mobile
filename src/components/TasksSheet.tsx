@@ -15,6 +15,8 @@ export interface TaskSheetItem extends ExtractedTask {
     inNote: boolean;
     /** Where the task's words were said, if the sentence still matches the recording. */
     source?: PhraseLink | null;
+    /** A reminder for this task is already waiting. */
+    reminded?: boolean;
 }
 
 interface TasksSheetProps {
@@ -29,6 +31,8 @@ interface TasksSheetProps {
     onAddToCalendar: (task: ExtractedTask) => Promise<boolean>;
     /** Schedules a local notification; only offered for tasks with a date. */
     onRemind?: (task: ExtractedTask) => Promise<{ ok: boolean; message?: string }>;
+    /** Takes back a reminder set earlier (a second tap on the bell). */
+    onCancelReminder?: (task: ExtractedTask) => Promise<{ ok: boolean; message?: string }>;
     /** The note's recordings, to play a task's source phrase. */
     audio?: PhraseAudio[];
 }
@@ -37,7 +41,7 @@ const NO_AUDIO: PhraseAudio[] = [];
 
 /** Action items the AI found in the note: add them as a checklist or to the calendar. */
 export const TasksSheet = ({
-    visible, loading, error, tasks, formatDue, onClose, onRetry, onAddToNote, onAddToCalendar, onRemind, audio,
+    visible, loading, error, tasks, formatDue, onClose, onRetry, onAddToNote, onAddToCalendar, onRemind, onCancelReminder, audio,
 }: TasksSheetProps) => {
     const { t } = useTranslation();
     const player = usePhrasePlayer(audio || NO_AUDIO, visible);
@@ -61,7 +65,7 @@ export const TasksSheet = ({
     useEffect(() => {
         setSelected(new Set(tasks.filter((task) => !task.inNote).map((task) => task.id)));
         setScheduled(new Set());
-        setReminded(new Set());
+        setReminded(new Set(tasks.filter((task) => task.reminded).map((task) => task.id)));
         setNotice(null);
     }, [tasks]);
 
@@ -72,6 +76,19 @@ export const TasksSheet = ({
     }, [notice]);
 
     const remind = async (task: ExtractedTask) => {
+        if (reminded.has(task.id)) {
+            if (!onCancelReminder) return;
+            const result = await onCancelReminder(task);
+            if (result.ok) {
+                setReminded((prev) => {
+                    const next = new Set(prev);
+                    next.delete(task.id);
+                    return next;
+                });
+            }
+            if (result.message) setNotice({ text: result.message, ok: result.ok });
+            return;
+        }
         if (!onRemind) return;
         const result = await onRemind(task);
         if (result.ok) setReminded((prev) => new Set(prev).add(task.id));
@@ -177,9 +194,11 @@ export const TasksSheet = ({
                                                         <TouchableOpacity
                                                             style={styles.calendarButton}
                                                             onPress={() => { void remind(task); }}
-                                                            disabled={reminded.has(task.id)}
+                                                            disabled={reminded.has(task.id) && !onCancelReminder}
                                                             accessibilityRole="button"
-                                                            accessibilityLabel={t('edit.tasks.remind', 'Remind me')}
+                                                            accessibilityLabel={reminded.has(task.id)
+                                                                ? t('edit.tasks.cancelReminder', 'Cancel reminder')
+                                                                : t('edit.tasks.remind', 'Remind me')}
                                                         >
                                                             <MaterialIcons
                                                                 name={reminded.has(task.id) ? 'notifications-active' : 'notifications-none'}

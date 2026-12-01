@@ -746,6 +746,8 @@
       "remind": "ذكّرني",
       "remindHint": "الجرس: تذكير · التقويم: حدث",
       "reminderSet": "تذكير: {{when}}",
+      "reminderCancelled": "تم إلغاء التذكير",
+      "cancelReminder": "إلغاء التذكير",
       "notifyOffTitle": "الإشعارات متوقفة",
       "notifyOffText": "اسمح بالإشعارات من الإعدادات",
       "openSettings": "فتح الإعدادات",

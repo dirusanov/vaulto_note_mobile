@@ -738,6 +738,8 @@
       "remind": "याद दिलाएँ",
       "remindHint": "घंटी: रिमाइंडर · कैलेंडर: इवेंट",
       "reminderSet": "रिमाइंडर: {{when}}",
+      "reminderCancelled": "रिमाइंडर रद्द किया गया",
+      "cancelReminder": "रिमाइंडर रद्द करें",
       "notifyOffTitle": "सूचनाएँ बंद हैं",
       "notifyOffText": "सेटिंग्स में सूचनाएँ चालू करें",
       "openSettings": "सेटिंग्स खोलें",

@@ -738,6 +738,8 @@
       "remind": "Erinnern",
       "remindHint": "Glocke: Erinnerung · Kalender: Termin",
       "reminderSet": "Erinnerung: {{when}}",
+      "reminderCancelled": "Erinnerung gelöscht",
+      "cancelReminder": "Erinnerung löschen",
       "notifyOffTitle": "Benachrichtigungen sind aus",
       "notifyOffText": "Erlaube Benachrichtigungen in den Einstellungen",
       "openSettings": "Einstellungen öffnen",

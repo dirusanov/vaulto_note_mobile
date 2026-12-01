@@ -27,7 +27,10 @@ import { useAuth } from './useAuth';
 import { generateUUID } from '../utils/uuid';
 import { syncService } from '../services/SyncService';
 import { AudioService } from '../services/AudioService';
-import { drawingWordsIn, hasMeaningfulRichContent, richContentToPlainText } from '../utils/richContent';
+import { drawingWordsIn, hasMeaningfulRichContent, richContentToMarkdown, richContentToPlainText } from '../utils/richContent';
+import { reconcileReminders } from '../services/notifications';
+import { isUnreadableNote } from '../utils/unreadableNote';
+import type { ReminderNoteState } from '../utils/taskReminders';
 import { listSearchTerms, matchesListQuery } from '../utils/noteSearch';
 import { plainVariantTitle } from '../i18n/variantLabels';
 import { sanitizeStepLabel } from '../i18n/variantLabels';
@@ -41,6 +44,21 @@ export interface NoteAudio {
     duration: number;
     transcription?: string;
 }
+
+const reminderNoteStates = (notes: Note[]) => {
+    const byId = new Map(notes.map((note) => [note.id, note]));
+    return (noteId: string): ReminderNoteState => {
+        const note = byId.get(noteId);
+        if (!note) return notes.length > 0 ? { kind: 'deleted' } : { kind: 'unknown' };
+        if (note.deleted || note.pending_delete) return { kind: 'deleted' };
+        if (note.locked || isUnreadableNote(note)) return { kind: 'unknown' };
+        const texts = [note.content || '', ...(note.improvements || [])
+            .filter((imp) => !imp.deleted)
+            .map((imp) => imp.content || '')]
+            .map((text) => richContentToMarkdown(text));
+        return { kind: 'readable', texts };
+    };
+};
 
 export const useNotes = () => {
     const { isAuthenticated, userId } = useAuth();
@@ -334,6 +352,8 @@ export const useNotes = () => {
 
         const refreshSeq = ++refreshSeqRef.current;
         const localNotes = await getNotesLocal(userId);
+        // A reminder ends with its task: deleted note, ticked or removed checkbox.
+        void reconcileReminders(userId, reminderNoteStates(localNotes)).catch(() => undefined);
         const visibleMain = await filterAndCleanupNotes(localNotes);
         // Reads overlap (key restored, sync finished): an older read must not
         // replace a newer one.

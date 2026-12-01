@@ -739,6 +739,8 @@
       "remind": "Lembrar-me",
       "remindHint": "Sino: lembrete · Calendário: evento",
       "reminderSet": "Lembrete: {{when}}",
+      "reminderCancelled": "Lembrete cancelado",
+      "cancelReminder": "Cancelar lembrete",
       "notifyOffTitle": "As notificações estão desativadas",
       "notifyOffText": "Permita as notificações nas Configurações",
       "openSettings": "Abrir configurações",

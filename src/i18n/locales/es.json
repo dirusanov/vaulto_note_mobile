@@ -739,6 +739,8 @@
       "remind": "Recordarme",
       "remindHint": "Campana: recordatorio · Calendario: evento",
       "reminderSet": "Recordatorio: {{when}}",
+      "reminderCancelled": "Recordatorio cancelado",
+      "cancelReminder": "Cancelar recordatorio",
       "notifyOffTitle": "Las notificaciones están desactivadas",
       "notifyOffText": "Permite las notificaciones en Ajustes",
       "openSettings": "Abrir ajustes",

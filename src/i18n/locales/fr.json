@@ -739,6 +739,8 @@
       "remind": "Me rappeler",
       "remindHint": "Cloche : rappel · Calendrier : événement",
       "reminderSet": "Rappel : {{when}}",
+      "reminderCancelled": "Rappel annulé",
+      "cancelReminder": "Annuler le rappel",
       "notifyOffTitle": "Les notifications sont désactivées",
       "notifyOffText": "Autorisez les notifications dans les Réglages",
       "openSettings": "Ouvrir les réglages",

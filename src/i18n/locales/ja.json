@@ -735,6 +735,8 @@
       "remind": "リマインド",
       "remindHint": "ベル：リマインダー · カレンダー：予定",
       "reminderSet": "リマインダー：{{when}}",
+      "reminderCancelled": "リマインダーを取り消しました",
+      "cancelReminder": "リマインダーを取り消す",
       "notifyOffTitle": "通知がオフです",
       "notifyOffText": "設定で通知を許可してください",
       "openSettings": "設定を開く",

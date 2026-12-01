@@ -4,11 +4,14 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
 import { handleDeepLink } from '../navigation/deepLinks';
+import { isSameTask, reconcileTaskReminders, type ReminderNoteState, type TaskReminderEntry } from '../utils/taskReminders';
 
 const REMINDER_CHANNEL = 'reminders';
 const DIGEST_CHANNEL = 'digest';
 const DIGEST_ID_KEY = 'vaulto_digest_notification_id';
 const DIGEST_ENABLED_KEY = 'vaulto_weekly_digest_enabled';
+/** Scheduled task reminders with their note and task, so they can be cancelled. */
+const TASK_REMINDERS_KEY = 'vaulto_task_reminders';
 /** Reminders without a time ring at 9:00 on their day. */
 const DEFAULT_REMINDER_HOUR = 9;
 
@@ -56,26 +59,98 @@ export const reminderDateFor = (date: string, time?: string | null): Date | null
 
 export type ReminderResult = { id: string; at: Date } | { error: 'permission' | 'past' | 'invalid' };
 
+const readReminders = async (): Promise<TaskReminderEntry[]> => {
+    try {
+        const parsed = JSON.parse((await AsyncStorage.getItem(TASK_REMINDERS_KEY)) || '[]');
+        return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.id === 'string') : [];
+    } catch {
+        return [];
+    }
+};
+
+// Registry writes run one after another: a reconcile must not overwrite a
+// reminder scheduled while it was reading.
+let registryQueue: Promise<unknown> = Promise.resolve();
+const withRegistry = <T>(work: (entries: TaskReminderEntry[]) => Promise<{ entries: TaskReminderEntry[] | null; result: T }>): Promise<T> => {
+    const run = registryQueue.then(async () => {
+        const { entries, result } = await work(await readReminders());
+        if (entries) await AsyncStorage.setItem(TASK_REMINDERS_KEY, JSON.stringify(entries)).catch(() => undefined);
+        return result;
+    });
+    registryQueue = run.catch(() => undefined);
+    return run;
+};
+
+const cancelNotifications = async (ids: string[]) => {
+    for (const id of ids) {
+        await Notifications.cancelScheduledNotificationAsync(id).catch(() => undefined);
+    }
+};
+
 export const scheduleTaskReminder = async (task: {
+    /** Shown in the notification (a protected note hides the task's words). */
     title: string;
+    /** The task's own title, used to find it in the note's checklist. */
+    taskTitle: string;
     date: string;
     time?: string | null;
     noteId?: string | null;
+    userId?: string | null;
 }): Promise<ReminderResult> => {
     const at = reminderDateFor(task.date, task.time);
     if (!at) return { error: 'invalid' };
     if (at.getTime() <= Date.now() + 30_000) return { error: 'past' };
     if (!(await ensureNotificationPermission())) return { error: 'permission' };
-    const id = await Notifications.scheduleNotificationAsync({
-        content: {
-            title: task.title,
-            body: i18n.t('notify.reminderBody', 'Reminder from your note'),
-            data: { url: task.noteId ? `vaultonote://note/${encodeURIComponent(task.noteId)}` : 'vaultonote://home' },
-        },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: REMINDER_CHANNEL },
+    const { noteId, userId } = task;
+    return withRegistry(async (entries) => {
+        // Reminding the same task again moves its reminder instead of adding a second one.
+        const previous = noteId ? entries.filter((entry) => isSameTask(entry, noteId, task.taskTitle)) : [];
+        await cancelNotifications(previous.map((entry) => entry.id));
+        const id = await Notifications.scheduleNotificationAsync({
+            content: {
+                title: task.title,
+                body: i18n.t('notify.reminderBody', 'Reminder from your note'),
+                data: { url: noteId ? `vaultonote://note/${encodeURIComponent(noteId)}` : 'vaultonote://home' },
+            },
+            trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: REMINDER_CHANNEL },
+        });
+        const kept = entries.filter((entry) => !previous.includes(entry));
+        const next = noteId && userId
+            ? [...kept, { id, userId, noteId, title: task.taskTitle, at: at.toISOString() }]
+            : kept;
+        return { entries: next, result: { id, at } };
     });
-    return { id, at };
 };
+
+/** Task titles of this note that have a reminder waiting. */
+export const getNoteReminderTitles = async (noteId: string): Promise<string[]> => {
+    const now = Date.now();
+    return (await readReminders())
+        .filter((entry) => entry.noteId === noteId && new Date(entry.at).getTime() > now)
+        .map((entry) => entry.title);
+};
+
+/** Cancels the reminder of one task of a note. */
+export const cancelTaskReminder = (noteId: string, taskTitle: string): Promise<boolean> =>
+    withRegistry(async (entries) => {
+        const matching = entries.filter((entry) => isSameTask(entry, noteId, taskTitle));
+        if (matching.length === 0) return { entries: null, result: false };
+        await cancelNotifications(matching.map((entry) => entry.id));
+        return { entries: entries.filter((entry) => !matching.includes(entry)), result: true };
+    });
+
+/**
+ * Cancels reminders whose task is gone: the note was deleted, the task's
+ * checkbox was ticked, or the task was taken out of the checklist. Notes this
+ * phone cannot read right now are left alone.
+ */
+export const reconcileReminders = (userId: string, noteState: (noteId: string) => ReminderNoteState): Promise<void> =>
+    withRegistry(async (entries) => {
+        if (entries.length === 0) return { entries: null, result: undefined };
+        const result = reconcileTaskReminders(entries, userId, noteState);
+        await cancelNotifications(result.cancel);
+        return { entries: result.changed ? result.entries : null, result: undefined };
+    });
 
 export const isWeeklyDigestEnabled = async (): Promise<boolean> =>
     (await AsyncStorage.getItem(DIGEST_ENABLED_KEY).catch(() => null)) === 'true';

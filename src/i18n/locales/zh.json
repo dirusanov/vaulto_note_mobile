@@ -735,6 +735,8 @@
       "remind": "提醒我",
       "remindHint": "铃铛：提醒 · 日历：日程",
       "reminderSet": "提醒：{{when}}",
+      "reminderCancelled": "提醒已取消",
+      "cancelReminder": "取消提醒",
       "notifyOffTitle": "通知已关闭",
       "notifyOffText": "请在设置中允许通知",
       "openSettings": "打开设置",

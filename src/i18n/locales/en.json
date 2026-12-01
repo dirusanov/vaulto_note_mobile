@@ -739,6 +739,8 @@
       "remind": "Remind me",
       "remindHint": "Bell: reminder · Calendar: event",
       "reminderSet": "Reminder: {{when}}",
+      "reminderCancelled": "Reminder cancelled",
+      "cancelReminder": "Cancel reminder",
       "notifyOffTitle": "Notifications are off",
       "notifyOffText": "Allow notifications in Settings",
       "openSettings": "Open settings",

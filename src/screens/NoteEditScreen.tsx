@@ -216,7 +216,7 @@ import { isDeviceOffline } from '../utils/connectivity';
 import { contentDateOf } from '../utils/contentDate';
 import { takeSlowTranscriptionHint } from '../services/localSpeechSpeed';
 import NetInfo from '@react-native-community/netinfo';
-import { scheduleTaskReminder } from '../services/notifications';
+import { cancelTaskReminder, getNoteReminderTitles, scheduleTaskReminder } from '../services/notifications';
 import { appAlert } from '../components/AppAlert';
 import { showMicPermissionDenied } from '../utils/micPermission';
 import { isSessionExpiredError } from '../utils/sessionErrors';
@@ -4141,6 +4141,11 @@ export const NoteEditScreen = () => {
             const found = markdown ? await extractTasks(markdown) : [];
             if (request !== tasksRequestRef.current) return;
             const existing = checklistTitlesFromMarkdown(markdown);
+            const noteIdForReminders = localNoteIdRef.current;
+            const remindedTitles = noteIdForReminders
+                ? (await getNoteReminderTitles(noteIdForReminders).catch(() => [] as string[])).map((value) => value.trim().toLowerCase())
+                : [];
+            if (request !== tasksRequestRef.current) return;
             // A task can be heard where its words are still the recorded ones.
             const phrases = timingSources.length && found.some((task) => task.quote)
                 ? linkTextToRecordings(richContentToPlainText(markdown), timingSources)
@@ -4152,6 +4157,7 @@ export const NoteEditScreen = () => {
                 tasks: found.map((task) => ({
                     ...task,
                     inNote: isTaskInNote(task, existing),
+                    reminded: remindedTitles.includes(task.title.trim().toLowerCase()),
                     source: findQuoteLink(task.quote, phrases)?.link ?? null,
                 })),
             });
@@ -4194,7 +4200,14 @@ export const NoteEditScreen = () => {
         if (!task.date) return { ok: false };
         // A protected note's text must not appear on the lock screen.
         const reminderTitle = isProtectedRef.current ? t('notify.protectedReminder', 'Reminder from a protected note') : task.title;
-        const result = await scheduleTaskReminder({ title: reminderTitle, date: task.date, time: task.time, noteId: localNoteIdRef.current });
+        const result = await scheduleTaskReminder({
+            title: reminderTitle,
+            taskTitle: task.title,
+            date: task.date,
+            time: task.time,
+            noteId: localNoteIdRef.current,
+            userId,
+        });
         if ('id' in result) {
             haptics.success();
             const when = result.at.toLocaleString(i18n.language, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -4215,7 +4228,13 @@ export const NoteEditScreen = () => {
             return { ok: false, message: t('edit.tasks.reminderPast', 'This time has already passed') };
         }
         return { ok: false };
-    }, [i18n.language, t]);
+    }, [i18n.language, t, userId]);
+
+    const handleCancelTaskReminder = useCallback(async (task: ExtractedTask): Promise<{ ok: boolean; message?: string }> => {
+        const noteId = localNoteIdRef.current;
+        if (!noteId || !(await cancelTaskReminder(noteId, task.title))) return { ok: false };
+        return { ok: true, message: t('edit.tasks.reminderCancelled', 'Reminder cancelled') };
+    }, [t]);
 
     const handleAddTasksToNote = useCallback(async (tasks: ExtractedTask[]) => {
         if (tasks.length === 0) return;
@@ -8768,6 +8787,7 @@ export const NoteEditScreen = () => {
                 onAddToNote={(tasks) => { void handleAddTasksToNote(tasks); }}
                 onAddToCalendar={handleAddTaskToCalendar}
                 onRemind={handleRemindTask}
+                onCancelReminder={handleCancelTaskReminder}
                 audio={phraseAudio}
             />
 
