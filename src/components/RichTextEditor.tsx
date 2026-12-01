@@ -170,7 +170,15 @@ const getChecklistCss = (baseFontSize: number, checklistScaleFactor: number) => 
     const checkmarkHeight = Math.max(6, Math.round(checkboxSize * 0.32));
     const checkboxTopOffset = Math.max(1, Math.round((checklistLineHeight - checkboxSize) / 2) + 1);
     const checkboxSpacing = Math.max(8, Math.round(baseFontSize * 0.55 * checklistScaleFactor));
-    const checklistItemSpacing = Math.max(4, Math.round(baseFontSize * 0.2 * checklistScaleFactor));
+    // Rows at least 44 px apart (as Google Keep and other list apps): each
+    // checkbox gets a finger-sized target that does not reach the next row.
+    const checklistRowPitch = Math.max(44, checklistLineHeight + Math.round(baseFontSize * 0.2 * checklistScaleFactor));
+    const checklistItemSpacing = Math.max(4, checklistRowPitch - checklistLineHeight);
+    const checkboxHitVertical = Math.max(0, Math.floor((checklistRowPitch - checkboxSize) / 2));
+    // The editor's left edge is 4 px away (the list's own padding), so the
+    // width comes from the right: the gap plus the first letter or so, 44 px in all.
+    const checkboxHitStart = 4;
+    const checkboxHitEnd = Math.max(checkboxSpacing, 44 - checkboxSize - checkboxHitStart);
 
     return `
   .ProseMirror ul[data-type="taskList"] {
@@ -206,9 +214,15 @@ const getChecklistCss = (baseFontSize: number, checklistScaleFactor: number) => 
     appearance: none;
     -webkit-appearance: none;
     position: absolute;
-    inset: 0;
-    width: ${checkboxSize}px;
-    height: ${checkboxSize}px;
+    /* The tap area is the whole row height beside the box, not the 22 px box:
+       it stops short of the item text, so tapping the text still edits it. */
+    top: -${checkboxHitVertical}px;
+    bottom: -${checkboxHitVertical}px;
+    left: -${checkboxHitStart}px;
+    right: -${checkboxHitEnd}px;
+    width: auto;
+    height: auto;
+    z-index: 1;
     margin: 0;
     accent-color: ${colors.primary};
     background: transparent;

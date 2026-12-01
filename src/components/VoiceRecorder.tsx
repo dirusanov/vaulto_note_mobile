@@ -1292,10 +1292,10 @@ const styles = createStyles(() => ({
         alignItems: 'center',
     },
     moreButton: {
-        width: 44,
+        width: 48,
     },
     moreButtonOpen: {
-        borderRadius: 22,
+        borderRadius: 24,
         backgroundColor: colors.primaryLight,
     },
     discardRing: {
@@ -1387,10 +1387,11 @@ const styles = createStyles(() => ({
         width: 5,
         borderRadius: 2.5,
     },
+    // The main action, as large as the microphone that opened the recorder.
     finishButtonCompact: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
+        width: 56,
+        height: 56,
+        borderRadius: 28,
         backgroundColor: colors.primary,
         justifyContent: 'center',
         alignItems: 'center',

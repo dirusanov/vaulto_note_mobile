@@ -135,9 +135,9 @@ const styles = createStyles(() => ({
         flexWrap: 'wrap',
         gap: spacing.xs,
     },
-    // 44dp tall while the pill itself stays slim.
+    // 48 dp tall (Material minimum) while the pill itself stays slim.
     actionButton: {
-        minHeight: 44,
+        minHeight: 48,
         justifyContent: 'center',
         paddingHorizontal: spacing.s,
         marginVertical: -spacing.s,

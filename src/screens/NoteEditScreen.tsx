@@ -561,7 +561,9 @@ const formatClock = (seconds: number) => {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 };
 
-const META_CHIP_HIT_SLOP = { top: 6, bottom: 6, left: 3, right: 3 };
+// 32 dp chips + 8 above and below = 48 dp, the Material minimum; the side
+// slop stays under half the 8 dp gap so neighbours never share a touch.
+const META_CHIP_HIT_SLOP = { top: 8, bottom: 8, left: 3, right: 3 };
 
 const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecording, withText, onTasks, children }: {
     dateStr: string;
