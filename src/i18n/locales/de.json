@@ -584,7 +584,7 @@
       "savedRecording": "Aufnahme gespeichert",
       "cancelled": "Änderung abgebrochen",
       "commandLimit": "KI-Limit erreicht · Befehl nicht ausgeführt",
-      "commandFailed": "Befehl konnte nicht ausgeführt werden: „{{text}}“",
+      "commandFailed": "Hat nicht geklappt: „{{text}}“",
       "limitNotice": "KI-Limit erreicht · als Text eingefügt",
       "insertAsText": "Als Text einfügen",
       "guestRequestHint": "Anmelden, um Checklisten per Stimme zu erstellen",
@@ -811,9 +811,9 @@
       "playerInserted": "Aufnahme zur Notiz hinzugefügt"
     },
     "slowDevice": {
-      "message": "Die Transkription auf diesem Gerät ist langsam. Die Cloud ist schneller.",
+      "message": "Langsam? Die Cloud ist schneller",
       "useCloud": "Cloud nutzen",
-      "switched": "Aufnahmen gehen jetzt in die Cloud. Ohne Internet transkribiert weiterhin das Gerät."
+      "switched": "Fertig"
     },
     "customInstructionPlaceholder": "Zum Beispiel: mach es kürzer oder übersetze es ins Englische",
     "customInstructionCollapsed": "Schreib deine eigene Anweisung…",
@@ -831,12 +831,12 @@
       "leave": "Ohne Speichern verlassen"
     },
     "voiceEdit": {
-      "renamed": "Notiz umbenannt in „{{title}}“",
-      "listInNewVersion": "Checkliste fertig · „{{version}}“",
-      "changedInNewVersion": "Fertig · „{{version}}“",
-      "listUpdatedIn": "Liste aktualisiert · „{{version}}“",
-      "changedIn": "Geändert · „{{version}}“",
-      "checkedIn": "Abgehakt · „{{version}}“",
+      "renamed": "Umbenannt",
+      "listInNewVersion": "Checkliste fertig",
+      "changedInNewVersion": "Neue Version fertig",
+      "listUpdatedIn": "Liste aktualisiert",
+      "changedIn": "Fertig",
+      "checkedIn": "Abgehakt",
       "undoStale": "Rückgängig nicht möglich: Die Notiz wurde geändert"
     },
     "improveAction": "Verbessern",
@@ -943,7 +943,8 @@
     "playRecording": "Aufnahme abspielen",
     "micAllowTitle": "Mikrofon zum Aufnehmen erlauben",
     "micAllowText": "Zum Aufnehmen braucht Vaulto das Mikrofon",
-    "micOpenSettings": "Einstellungen öffnen"
+    "micOpenSettings": "Einstellungen öffnen",
+    "transcribing": "Transkribiere…"
   },
   "aux": {
     "emailVerified": "E-Mail bestätigt!",
@@ -1103,7 +1104,9 @@
     "forgotPassphrase": "Passphrase vergessen?",
     "forgotTitle": "Passphrase vergessen?",
     "forgotText": "Deine Notizen sind damit verschlüsselt, ohne sie kann niemand sie lesen, auch Vaulto nicht. Wenn du den Wiederherstellungscode gespeichert hast, nutze ihn: Die Notizen bleiben erhalten. Hast du beides nicht, kannst du die Verschlüsselung zurücksetzen: Die verschlüsselten Notizen auf dem Server werden gelöscht und du fängst neu an.",
-    "forgotReset": "Verschlüsselung zurücksetzen…"
+    "forgotReset": "Verschlüsselung zurücksetzen…",
+    "aiWorkingShort": "Wird ausgeführt…",
+    "aiWorkingCount": "Wird ausgeführt · {{count}}"
   },
   "a11y": {
     "checked": "erledigt",

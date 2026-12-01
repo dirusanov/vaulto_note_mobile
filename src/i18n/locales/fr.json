@@ -584,7 +584,7 @@
       "savedRecording": "Enregistrement sauvegardé",
       "cancelled": "Modification annulée",
       "commandLimit": "Limite d’IA · commande non exécutée",
-      "commandFailed": "Impossible d’exécuter la commande : « {{text}} »",
+      "commandFailed": "Échec : « {{text}} »",
       "limitNotice": "Limite d’IA atteinte · ajouté en texte",
       "insertAsText": "Insérer comme texte",
       "guestRequestHint": "Connectez-vous pour créer des checklists à la voix",
@@ -812,9 +812,9 @@
       "playerInserted": "Enregistrement ajouté à la note"
     },
     "slowDevice": {
-      "message": "La transcription sur cet appareil est lente. Le cloud est plus rapide.",
+      "message": "Lent ? Le cloud est plus rapide",
       "useCloud": "Utiliser le cloud",
-      "switched": "Les enregistrements passent désormais par le cloud. Sans internet, l'appareil transcrit toujours."
+      "switched": "C’est fait"
     },
     "customInstructionPlaceholder": "Par exemple : raccourcis-le ou traduis-le en anglais",
     "customInstructionCollapsed": "Écrivez votre propre consigne…",
@@ -832,12 +832,12 @@
       "leave": "Quitter sans enregistrer"
     },
     "voiceEdit": {
-      "renamed": "Note renommée « {{title}} »",
-      "listInNewVersion": "Checklist prête · « {{version}} »",
-      "changedInNewVersion": "Terminé · « {{version}} »",
-      "listUpdatedIn": "Liste mise à jour · « {{version}} »",
-      "changedIn": "Modifié · « {{version}} »",
-      "checkedIn": "Coché · « {{version}} »",
+      "renamed": "Renommée",
+      "listInNewVersion": "Liste prête",
+      "changedInNewVersion": "Nouvelle version prête",
+      "listUpdatedIn": "Liste mise à jour",
+      "changedIn": "C’est fait",
+      "checkedIn": "Coché",
       "undoStale": "Annulation impossible : la note a changé"
     },
     "improveAction": "Améliorer",
@@ -944,7 +944,8 @@
     "playRecording": "Écouter l’enregistrement",
     "micAllowTitle": "Autorisez le micro pour enregistrer",
     "micAllowText": "Vaulto a besoin du micro pour enregistrer",
-    "micOpenSettings": "Ouvrir les réglages"
+    "micOpenSettings": "Ouvrir les réglages",
+    "transcribing": "Transcription…"
   },
   "aux": {
     "emailVerified": "E-mail vérifié !",
@@ -1106,7 +1107,9 @@
     "forgotPassphrase": "Phrase secrète oubliée ?",
     "forgotTitle": "Phrase secrète oubliée ?",
     "forgotText": "Vos notes sont chiffrées avec elle : sans elle, personne ne peut les lire, pas même Vaulto. Si vous avez enregistré le code de récupération, utilisez-le : les notes sont conservées. Si vous n’avez ni l’un ni l’autre, vous pouvez réinitialiser le chiffrement : les notes chiffrées sur le serveur sont supprimées et vous repartez de zéro.",
-    "forgotReset": "Réinitialiser le chiffrement…"
+    "forgotReset": "Réinitialiser le chiffrement…",
+    "aiWorkingShort": "En cours…",
+    "aiWorkingCount": "En cours · {{count}}"
   },
   "a11y": {
     "checked": "coché",

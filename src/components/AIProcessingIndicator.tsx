@@ -1,11 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
+import { Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
-import { spacing } from '../theme/spacing';
-import { typography } from '../theme/typography';
 import { createStyles } from '../theme/createStyles';
+import { announceNotice } from '../utils/screenReader';
+import {
+    STATUS_PILL_ENTERING,
+    STATUS_PILL_EXITING,
+    statusPillStyle,
+    statusPillText,
+    useSettledVisibility,
+} from './statusPill';
 
 export interface AIActiveTask {
     id: string;
@@ -20,24 +27,27 @@ interface AIProcessingIndicatorProps {
     tasks: AIActiveTask[];
     onCancelTask?: (taskId: string) => void;
     transcribing?: boolean;
-    transcribingOnDevice?: boolean;
-    onOpenSettings?: () => void;
 }
 
-/** A quiet, in-flow activity area under the editor header; never a floating card. */
+const formatElapsed = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+/**
+ * One small floating pill above the microphone while something is being done:
+ * "Transcribing…", then "Working…" for a voice command. One line, no details
+ * about where it runs, and it never takes layout space, so the note stays put.
+ */
 export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     visible,
     tasks = [],
     onCancelTask,
     transcribing = false,
-    transcribingOnDevice = false,
-    onOpenSettings,
 }) => {
     const { t } = useTranslation();
     const [elapsed, setElapsed] = useState(0);
-    const transcriptionTask = tasks.find((task) => task.isTranscribing);
-    const activityTasks = tasks.filter((task) => !task.isTranscribing);
-    const transcriptionActive = transcribing || !!transcriptionTask;
+    const workTasks = tasks.filter((task) => !task.isTranscribing);
+    const transcriptionActive = transcribing || tasks.some((task) => task.isTranscribing);
+    const active = visible && (workTasks.length > 0 || transcriptionActive);
+    const shown = useSettledVisibility(active);
 
     useEffect(() => {
         setElapsed(0);
@@ -47,152 +57,74 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
         return () => clearInterval(timer);
     }, [transcriptionActive]);
 
-    if (!visible || (tasks.length === 0 && !transcribing)) return null;
+    let label: string;
+    if (workTasks.length > 1) {
+        label = t('aux.aiWorkingCount', 'Working · {{count}}', { count: workTasks.length });
+    } else if (workTasks.length === 1 && workTasks[0].kind === 'improvement' && workTasks[0].text) {
+        label = `${workTasks[0].text}…`;
+    } else if (workTasks.length === 1) {
+        label = t('aux.aiWorkingShort', 'Working…');
+    } else {
+        // Long recordings: a quiet clock says it is still going.
+        label = t('voice.transcribing', 'Transcribing…')
+            + (elapsed >= 10 ? ` ${formatElapsed(elapsed)}` : '');
+    }
 
-    const transcriptionLabel = transcriptionTask?.text || (transcribingOnDevice
-        ? t('voice.transcribingLocal', 'Transcribing on this device…')
-        : t('voice.transcribingCloud', 'Transcribing in the cloud…'));
+    // While fading out after the work ended, keep saying the last thing.
+    const lastRef = useRef({ label, cancellable: false, spinner: false });
+    if (active) {
+        lastRef.current = {
+            label,
+            cancellable: workTasks.length > 0 && !!onCancelTask,
+            spinner: workTasks.length > 0,
+        };
+    }
+    const content = lastRef.current;
+
+    // Said once when it appears, not on every tick of the clock.
+    const announcedRef = useRef(false);
+    useEffect(() => {
+        if (shown && !announcedRef.current) {
+            announcedRef.current = true;
+            announceNotice(lastRef.current.label);
+        }
+        if (!shown) announcedRef.current = false;
+    }, [shown]);
+
+    if (!shown) return null;
 
     return (
-        <View style={styles.inlineContainer}>
-            <ScrollView
-                style={styles.activityList}
-                contentContainerStyle={styles.activityContent}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-            >
-                {transcriptionActive && (
-                    <View style={styles.taskRow}>
-                        <MaterialIcons name="graphic-eq" size={20} color={colors.primary} style={styles.activityIcon} />
-                        <View style={styles.textContainer}>
-                            <Text style={styles.title}>
-                                {transcriptionLabel}
-                                {elapsed >= 3 ? ` · ${t('voice.processingSeconds', '{{seconds}} s', { seconds: elapsed })}` : ''}
-                            </Text>
-                            {transcribingOnDevice && elapsed >= 30 && (
-                                <>
-                                    <Text style={styles.subtitle}>
-                                        {t('voice.slowOnDevice', 'Slower on this device')}
-                                    </Text>
-                                    {!!onOpenSettings && (
-                                        <TouchableOpacity
-                                            onPress={onOpenSettings}
-                                            accessibilityRole="button"
-                                            style={styles.settingsButton}
-                                        >
-                                            <Text style={styles.settingsText}>{t('common.settings', 'Settings')}</Text>
-                                        </TouchableOpacity>
-                                    )}
-                                </>
-                            )}
-                        </View>
-                    </View>
-                )}
-                {activityTasks.map((task, index) => {
-                    const isImprovement = task.kind === 'improvement';
-                    const title = isImprovement && task.text
-                        ? task.text
-                        : t('aux.aiWorking', 'Working on your text…');
-                    const detail = isImprovement
-                        ? (task.text ? t('aux.aiWorking', 'Working on your text…') : '')
-                        : task.text;
-
-                    return (
-                        <View key={task.id} style={[styles.taskRow, (transcriptionActive || index > 0) && styles.taskRowFollowing]}>
-                            <ActivityIndicator size="small" color={colors.primary} style={styles.activityIcon} />
-                            <View style={styles.textContainer}>
-                                <Text style={styles.title}>{title}</Text>
-                                {!!detail && (
-                                    <Text style={styles.subtitle}>
-                                        {isImprovement
-                                            ? detail
-                                            : t('edit.tasks.quoted', '“{{quote}}”', { quote: detail })}
-                                    </Text>
-                                )}
-                            </View>
-                            {!!onCancelTask && (
-                                <TouchableOpacity
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('a11y.cancelTask', 'Cancel task')}
-                                    onPress={() => onCancelTask(task.id)}
-                                    activeOpacity={0.7}
-                                    style={styles.taskCancelButton}
-                                >
-                                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
-                                </TouchableOpacity>
-                            )}
-                        </View>
-                    );
-                })}
-            </ScrollView>
-        </View>
+        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} style={styles.pill}>
+            {content.spinner ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+                <MaterialIcons name="graphic-eq" size={18} color={colors.primary} />
+            )}
+            <Text style={styles.text} numberOfLines={1}>{content.label}</Text>
+            {content.cancellable && (
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={t('a11y.cancelTask', 'Cancel task')}
+                    onPress={() => workTasks.forEach((task) => onCancelTask?.(task.id))}
+                    hitSlop={8}
+                    style={styles.cancel}
+                >
+                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                </TouchableOpacity>
+            )}
+        </Animated.View>
     );
 };
 
 const styles = createStyles(() => ({
-    inlineContainer: {
-        width: '100%',
-        maxWidth: 760,
-        alignSelf: 'center',
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        marginBottom: spacing.xs,
-    },
-    activityList: {
-        flexGrow: 0,
-        // A long queue remains usable without pushing the editor off screen.
-        maxHeight: 220,
-    },
-    activityContent: {
-        paddingBottom: spacing.xs,
-    },
-    taskRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        minHeight: 44,
-        paddingVertical: spacing.xs,
-        gap: spacing.s,
-    },
-    taskRowFollowing: {
-        marginTop: spacing.xs,
-    },
-    activityIcon: {
-        width: 20,
-        height: 20,
+    pill: statusPillStyle(),
+    text: statusPillText(),
+    cancel: {
+        width: 36,
+        height: 36,
         alignItems: 'center',
         justifyContent: 'center',
-        textAlign: 'center',
-    },
-    textContainer: {
-        flex: 1,
-        flexShrink: 1,
-    },
-    title: {
-        ...typography.bodySmall,
-        fontWeight: '500',
-        color: colors.text,
-    },
-    subtitle: {
-        ...typography.caption,
-        color: colors.textSecondary,
-        marginTop: 2,
-    },
-    taskCancelButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginEnd: -spacing.s,
-    },
-    settingsButton: {
-        minHeight: 44,
-        alignSelf: 'flex-start',
-        justifyContent: 'center',
-        paddingVertical: spacing.xs,
-    },
-    settingsText: {
-        ...typography.bodySmall,
-        color: colors.primary,
-        fontWeight: '600',
+        marginVertical: -4,
+        marginEnd: -10,
     },
 }));

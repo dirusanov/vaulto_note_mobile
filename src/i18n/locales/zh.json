@@ -583,7 +583,7 @@
       "savedRecording": "已保存录音",
       "cancelled": "已取消更改",
       "commandLimit": "AI 额度用完 · 指令未执行",
-      "commandFailed": "无法执行指令：“{{text}}”",
+      "commandFailed": "未完成：“{{text}}”",
       "limitNotice": "AI 额度已用完 · 已作为文字添加",
       "insertAsText": "作为文本插入",
       "guestRequestHint": "登录后可用语音生成清单",
@@ -808,9 +808,9 @@
       "playerInserted": "录音已添加到笔记"
     },
     "slowDevice": {
-      "message": "此设备上的转写速度较慢。云端更快。",
+      "message": "太慢？云端更快",
       "useCloud": "使用云端",
-      "switched": "录音现在在云端转写。没有网络时仍由设备转写。"
+      "switched": "已完成"
     },
     "customInstructionPlaceholder": "例如：写得更简短，或翻译成英文",
     "customInstructionCollapsed": "写下你自己的指令…",
@@ -828,12 +828,12 @@
       "leave": "不保存并离开"
     },
     "voiceEdit": {
-      "renamed": "笔记已重命名为“{{title}}”",
-      "listInNewVersion": "清单已就绪 · “{{version}}”",
-      "changedInNewVersion": "完成 · “{{version}}”",
-      "listUpdatedIn": "列表已更新 · “{{version}}”",
-      "changedIn": "已修改 · “{{version}}”",
-      "checkedIn": "已勾选 · “{{version}}”",
+      "renamed": "已重命名",
+      "listInNewVersion": "清单已完成",
+      "changedInNewVersion": "新版本已完成",
+      "listUpdatedIn": "清单已更新",
+      "changedIn": "已完成",
+      "checkedIn": "已勾选",
       "undoStale": "无法撤销：笔记已更改"
     },
     "improveAction": "改进",
@@ -940,7 +940,8 @@
     "playRecording": "播放录音",
     "micAllowTitle": "允许使用麦克风以录音",
     "micAllowText": "录音需要使用麦克风",
-    "micOpenSettings": "打开设置"
+    "micOpenSettings": "打开设置",
+    "transcribing": "正在转写…"
   },
   "aux": {
     "emailVerified": "邮箱已验证！",
@@ -1098,7 +1099,9 @@
     "forgotPassphrase": "忘记密码短语？",
     "forgotTitle": "忘记密码短语？",
     "forgotText": "你的笔记是用它加密的，没有它任何人都无法读取，包括 Vaulto。如果你保存了恢复码，请改用恢复码：笔记会保留。如果两者都没有，可以重置加密：服务器上的加密笔记会被删除，一切从头开始。",
-    "forgotReset": "重置加密…"
+    "forgotReset": "重置加密…",
+    "aiWorkingShort": "处理中…",
+    "aiWorkingCount": "处理中 · {{count}}"
   },
   "a11y": {
     "checked": "已完成",

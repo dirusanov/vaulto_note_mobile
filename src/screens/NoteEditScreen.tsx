@@ -180,7 +180,7 @@ import {
     type VariantHistory,
 } from '../utils/editHistory';
 import { getLocalizedPresetDescription, getLocalizedPresetLabel } from '../i18n/presetLabels';
-import { getListenTipSeen, getVersionSwipeHintSeen, setListenTipSeen, setVersionSwipeHintSeen } from '../utils/storage';
+import { getMicHintSeen, getVersionSwipeHintSeen, setListenTipSeen, setMicHintSeen, setVersionSwipeHintSeen } from '../utils/storage';
 import {
     agentOptionIdForMode,
     buildLineageLabel,
@@ -235,7 +235,9 @@ const FLOATING_MIC_BUTTON_SIZE = 56;
 // (keyboard open) and the Android navigation bar (keyboard closed).
 const EDITOR_CONTENT_BOTTOM_GAP = 24;
 /** The "sign in and the AI will act on requests" hint shows once per app session. */
+// "Sign in to use voice commands" is said once, ever: not on every launch.
 let guestRequestHintShown = false;
+void getMicHintSeen('guestRequestHint').then((seen) => { if (seen) guestRequestHintShown = true; });
 
 const normalizeTextForComparison = (value: string): string =>
     value.replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim();
@@ -321,7 +323,11 @@ const normalizeStructuredListLine = (value: string): string =>
         .replace(/^\s*[-*]\s+/, '')
         .replace(/^\s*\d+[\.\)]\s+/, '')
         .replace(/\s+/g, ' ')
-        .trim();
+        .trim()
+        // "Call mom tonight." and "call mom tonight" are the same item: a model
+        // that adds a full stop must not make the list go in a second time.
+        .replace(/[.,;:!?…]+$/u, '')
+        .toLocaleLowerCase();
 
 const extractStructuredListLines = (value: string): string[] =>
     (value || '')
@@ -555,8 +561,10 @@ const formatClock = (seconds: number) => {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 };
 
-const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecording, withText, onTasks }: {
+const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecording, withText, onTasks, children }: {
     dateStr: string;
+    /** The version chip, in the same row: a new version never adds a row above the text. */
+    children?: React.ReactNode;
     /** Length of the note's latest recording; null when it has none. */
     recordingDuration?: number | null;
     playerOpen?: boolean;
@@ -612,6 +620,7 @@ const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecordi
                     <Text style={styles.recordingPillText}>{t('edit.tasks.chip', 'Tasks')}</Text>
                 </TouchableOpacity>
             )}
+            {children}
         </View>
     );
 });
@@ -644,32 +653,31 @@ const VersionBar = memo(({
 }) => {
     const { t } = useTranslation();
     const { fontScale } = useWindowDimensions();
-    const iconSize = Math.round(16 * Math.min(Math.max(fontScale, 1), 1.6));
+    const iconSize = Math.round(14 * Math.min(Math.max(fontScale, 1), 1.8));
     if (versionCount < 2) return null;
     const position = t('edit.versions.position', '{{index}} of {{count}}', { index: shownIndex + 1, count: versionCount });
     return (
-        <View style={styles.versionBar}>
-            <TouchableOpacity
-                style={styles.versionButton}
-                onPress={onOpenAllVersions}
-                accessibilityRole="button"
-                accessibilityState={{ busy: pending }}
-                accessibilityLabel={t('edit.versions.barA11y', 'Version: {{name}}, {{position}}', { name: shownLabel, position })}
-                accessibilityHint={t('edit.versions.barHint', 'Shows all versions')}
-            >
-                {pending ? (
-                    <View style={[styles.versionButtonIconBox, { width: iconSize, height: iconSize }]}>
-                        <ActivityIndicator size="small" color={colors.textSecondary} style={{ transform: [{ scale: 0.7 }] }} />
-                    </View>
-                ) : (
-                    <MaterialIcons name={shownIcon as any} size={iconSize} color={colors.textSecondary} />
-                )}
-                <Text style={styles.versionButtonText} numberOfLines={1}>{shownLabel}</Text>
-                {/* No visible "2/2": it reads as tasks-done progress. The
-                    position stays in the accessibility label and the sheet. */}
-                <MaterialIcons name="expand-more" size={iconSize + 2} color={colors.textSecondary} />
-            </TouchableOpacity>
-        </View>
+        // A small chip beside the date and the recording, not a row of its own:
+        // the first version a voice command makes does not push the text down.
+        <TouchableOpacity
+            style={[styles.recordingPill, styles.versionChip]}
+            onPress={onOpenAllVersions}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityState={{ busy: pending }}
+            accessibilityLabel={t('edit.versions.barA11y', 'Version: {{name}}, {{position}}', { name: shownLabel, position })}
+            accessibilityHint={t('edit.versions.barHint', 'Shows all versions')}
+        >
+            {pending ? (
+                <ActivityIndicator size="small" color={colors.primary} style={{ width: iconSize, height: iconSize, transform: [{ scale: 0.6 }] }} />
+            ) : (
+                <MaterialIcons name={shownIcon as any} size={iconSize} color={colors.primary} />
+            )}
+            <Text style={[styles.recordingPillText, styles.versionChipText]} numberOfLines={1}>{shownLabel}</Text>
+            {/* No visible "2/2": it reads as tasks-done progress. The
+                position stays in the accessibility label and the sheet. */}
+            <MaterialIcons name="expand-more" size={iconSize} color={colors.primary} />
+        </TouchableOpacity>
     );
 });
 
@@ -798,7 +806,7 @@ export const NoteEditScreen = () => {
     // (transcription + agent), otherwise it aborts work that is still healthy.
     const AGENT_TASK_TIMEOUT_MS = 240000;
     // A voice edit's summary keeps its Undo long enough to read the change first.
-    const VOICE_EDIT_NOTICE_MS = 30000;
+    const VOICE_EDIT_NOTICE_MS = 8000;
     const navigation = useNavigation<NoteEditScreenNavigationProp>();
     const route = useRoute<NoteEditScreenRouteProp>();
     const insets = useSafeAreaInsets();
@@ -1009,7 +1017,7 @@ export const NoteEditScreen = () => {
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     }, []);
 
-    const showToast = (message: string, duration = 3000, _isError = false) => {
+    const showToast = (message: string, duration = 2500, _isError = false) => {
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
         setToastMessage(message);
         toastTimerRef.current = setTimeout(() => {
@@ -1025,6 +1033,8 @@ export const NoteEditScreen = () => {
         // 'voiceEdit': what a voice request changed and where, with Undo.
         kind: 'command' | 'limit' | 'aiHint' | 'voiceEdit';
         message: string;
+        /** A request not run for lack of AI allowance: no Retry, it would fail again. */
+        hitLimit?: boolean;
         text?: string;
         variantId?: string;
     } | null>(null);
@@ -1253,7 +1263,8 @@ export const NoteEditScreen = () => {
     const [recordingsPreviewUri, setRecordingsPreviewUri] = useState<string | null>(null);
     const [recordingsPreviewDuration, setRecordingsPreviewDuration] = useState<number>(0);
     const [isTranscribing, setIsTranscribingState] = useState(false);
-    const [transcribingOnDevice, setTranscribingOnDevice] = useState(false);
+    // Where it runs is not shown while it runs; only the slow-device hint uses the route.
+    const [, setTranscribingOnDevice] = useState(false);
     const [, setIsRecordingFlowActive] = useState(false);
 
     const lastSavedTitle = useRef(stripStoredTitleMarkdown(existingNote?.title || ''));
@@ -1900,7 +1911,7 @@ export const NoteEditScreen = () => {
             await setAIProvider('vaulto_ai');
         }
         void getEffectiveAIProvider().then(setCurrentAIProvider).catch(() => undefined);
-        showToast(t('edit.slowDevice.switched', 'Recordings now go to the cloud. Without internet the device still transcribes.'), 3500);
+        showToast(t('edit.slowDevice.switched', 'Done'));
     }, [t]);
 
     const promptOnDeviceModelRequired = useCallback(() => {
@@ -3680,7 +3691,7 @@ export const NoteEditScreen = () => {
                 setReparseTrigger(prev => prev + 1);
                 setIsEditing(true);
                 closeRecordingsList();
-                showToast(t('edit.toast.transcriptInserted', 'Text added to the note'));
+                // Seen in the note itself: no toast.
                 return;
             }
 
@@ -3704,7 +3715,7 @@ export const NoteEditScreen = () => {
             });
             setIsEditing(true);
             closeRecordingsList();
-            showToast(t('edit.toast.playerInserted', 'Recording added to the note'));
+            // Seen in the note itself: no toast.
             return;
         }
 
@@ -3728,7 +3739,7 @@ export const NoteEditScreen = () => {
         if (changed) {
             setIsEditing(true);
             closeRecordingsList();
-            showToast(t('edit.toast.playerInserted', 'Recording added to the note'));
+            // Seen in the note itself: no toast.
             return;
         }
 
@@ -4930,6 +4941,7 @@ export const NoteEditScreen = () => {
                 : t('edit.agent.commandFailed', 'Couldn’t run the command: “{{text}}”', { text: quoted }),
             text,
             variantId,
+            hitLimit,
         });
     };
 
@@ -6077,7 +6089,9 @@ export const NoteEditScreen = () => {
             });
             setPlayingRecordingId(null);
 
-            await appendAudioEmbedToVariant(targetVariantId, savedPath, recording.duration);
+            // The recording's card goes into the text only when no text comes of it
+            // (offline, silence, a failure): a card that flashes in and is swapped for
+            // the transcript a second later makes the whole note jump.
             options.onSaved?.(savedPath);
 
             const onDeviceTranscription = await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive();
@@ -6240,7 +6254,7 @@ export const NoteEditScreen = () => {
                     // a weak signal): not "no internet". The recording waits as a
                     // pending transcription and is tried again shortly, a few times.
                     networkRetryCountRef.current = 0;
-                    showToast(t('voice.retryingTranscription', 'No connection · retrying…'), 3000);
+                    // Retried quietly; only the final outcome is said.
                     scheduleNetworkRetryRef.current();
                 } else if (isAuthOrQuotaError) {
                     // Silent failure for auth/guest errors - audio is still saved
@@ -6269,6 +6283,7 @@ export const NoteEditScreen = () => {
 
             // 4. STOP IF NO TEXT
             if (!isTranscriptionSuccess) {
+                await appendAudioEmbedToVariant(targetVariantId, savedPath, recording.duration);
                 const status = noSpeech
                     ? t('voice.noSpeechDetected', 'No speech · recording saved')
                     : 'Saved recording (no text)';
@@ -6348,6 +6363,7 @@ export const NoteEditScreen = () => {
                         })
                     ) {
                         guestRequestHintShown = true;
+                        void setMicHintSeen('guestRequestHint');
                         // Name what the AI would have done with this request.
                         const requestKind = voiceRequestKind(transcribedText);
                         showAgentNotice({
@@ -7056,7 +7072,7 @@ export const NoteEditScreen = () => {
     };
     const agentNoticeActions: InlineNoticeAction[] = [];
     if (agentNotice?.kind === 'command' && agentNotice.text) {
-        const { text: noticeText, variantId: noticeVariantId } = agentNotice;
+        const { text: noticeText, variantId: noticeVariantId, hitLimit: noticeHitLimit } = agentNotice;
         agentNoticeActions.push(
             {
                 label: t('edit.agent.insertAsText', 'Insert as text'),
@@ -7065,7 +7081,18 @@ export const NoteEditScreen = () => {
                     void applyPlainTextToVariant(noticeVariantId || activeVariantIdRef.current, noticeText);
                 },
             },
-            {
+        );
+        const canUpgrade = isAuthenticated && !isGuest && !user?.is_pro && (user?.plan || '').toLowerCase() !== 'pro';
+        if (noticeHitLimit && canUpgrade) {
+            agentNoticeActions.push({
+                label: t('aux.upgrade', 'Upgrade'),
+                onPress: () => {
+                    dismissAgentNotice();
+                    (navigation as any).navigate('Paywall');
+                },
+            });
+        } else if (!noticeHitLimit) {
+            agentNoticeActions.push({
                 label: t('voice.retry', 'Retry'),
                 onPress: () => {
                     dismissAgentNotice();
@@ -7075,8 +7102,8 @@ export const NoteEditScreen = () => {
                         ignoreKnownLimit: true,
                     });
                 },
-            },
-        );
+            });
+        }
     } else if (agentNotice?.kind === 'voiceEdit') {
         agentNoticeActions.push({
             label: t('edit.versions.undo', 'Undo'),
@@ -7096,15 +7123,6 @@ export const NoteEditScreen = () => {
                 navigation.navigate('SignIn');
             },
         });
-        if (LOCAL_MODELS_ENABLED) {
-            agentNoticeActions.push({
-                label: t('alerts.aiSetUpOnDevice', 'Set up AI on this device'),
-                onPress: () => {
-                    dismissAgentNotice();
-                    navigation.navigate('Settings', { section: 'voice' });
-                },
-            });
-        }
     } else if (agentNotice?.kind === 'limit' && isAuthenticated && !isGuest && !user?.is_pro && (user?.plan || '').toLowerCase() !== 'pro') {
         agentNoticeActions.push({
             label: t('aux.upgrade', 'Upgrade'),
@@ -7662,12 +7680,12 @@ export const NoteEditScreen = () => {
     );
     // With versions the pill stays on every one of them (the original may hold
     // the recording's own card): the line above the text never jumps (P2-9).
-    const recordingPillShown = !!latestRecording && !isTranscribing
+    const recordingPillShown = !!latestRecording
         && (!latestRecordingInText || visibleImprovements.length > 0);
     // Tasks where the eyes already are: any note with text (voice or typed) or
     // tasks already found. A typed plan deserves the same one tap.
     const tasksFound = tasksSheet.tasks.length > 0 && !tasksSheet.loading;
-    const tasksChipShown = !isProtected && !isTranscribing
+    const tasksChipShown = !isProtected
         && (tasksFound || plainContent.trim().length > 0);
     const openTasksFromChip = useCallback(() => {
         if (tasksFound) {
@@ -7680,22 +7698,13 @@ export const NoteEditScreen = () => {
     // The note's speech knows its times: the pill is the one place to listen,
     // with the text alongside (tap a sentence to hear it from there).
     const listenWithText = timingSources.length > 0;
-    const [showListenTip, setShowListenTip] = useState(false);
+    const [showListenTip, setShowListenTip] = useState(false); // stays false; see below
     const dismissListenTip = useCallback(() => {
         setShowListenTip(false);
         void setListenTipSeen();
     }, []);
-    // Said once, the first time such a note is open (after the swipe hint, never with it).
-    useEffect(() => {
-        if (!recordingPillShown || !listenWithText || showListenTip) return;
-        let cancelled = false;
-        void getListenTipSeen().then((seen) => {
-            if (cancelled || seen) return;
-            setShowListenTip(true);
-            void setListenTipSeen();
-        });
-        return () => { cancelled = true; };
-    }, [listenWithText, recordingPillShown, showListenTip]);
+    // No "tap a sentence to hear it" banner over the text: it pushed the note
+    // down right after a recording. The listen sheet says it where it applies.
 
     const toggleTopPlayer = useCallback(() => {
         if (topPlayer) {
@@ -7775,7 +7784,20 @@ export const NoteEditScreen = () => {
                 playerOpen={!!topPlayer}
                 onPlayRecording={toggleTopPlayer}
                 withText={listenWithText}
-            />
+            >
+                <VersionBar
+                    versionCount={visibleImprovements.length + 1}
+                    shownIndex={Math.max(0, variantOrder.indexOf(shownVariantId))}
+                    shownLabel={shownVariantId === 'original'
+                        ? t('edit.original', 'Original')
+                        : chipTextForLabel(versionLabelOf(shownVariantId))}
+                    shownIcon={shownVariantId === 'original'
+                        ? 'article'
+                        : variantIconFor(visibleImprovements.find((imp: any) => imp.id === shownVariantId) || { id: shownVariantId }, improvementOptionIcons)}
+                    pending={!!pendingVariantId && pendingVariantId !== activeVariantId}
+                    onOpenAllVersions={openVersionsSheet}
+                />
+            </HeaderMeta>
             {showListenTip && recordingPillShown && !topPlayer && (
                 <View style={styles.listenTip}>
                     <MaterialIcons name="record-voice-over" size={16} color={colors.primary} style={styles.listenTipIcon} />
@@ -7834,18 +7856,6 @@ export const NoteEditScreen = () => {
                 </View>
             )}
 
-            <VersionBar
-                versionCount={visibleImprovements.length + 1}
-                shownIndex={Math.max(0, variantOrder.indexOf(shownVariantId))}
-                shownLabel={shownVariantId === 'original'
-                    ? t('edit.original', 'Original')
-                    : chipTextForLabel(versionLabelOf(shownVariantId))}
-                shownIcon={shownVariantId === 'original'
-                    ? 'article'
-                    : variantIconFor(visibleImprovements.find((imp: any) => imp.id === shownVariantId) || { id: shownVariantId }, improvementOptionIcons)}
-                pending={!!pendingVariantId && pendingVariantId !== activeVariantId}
-                onOpenAllVersions={openVersionsSheet}
-            />
         </View>
     ), [
         activeVariantId,
@@ -8006,27 +8016,6 @@ export const NoteEditScreen = () => {
                     )}
                 </View>
             </View>
-
-            {/* In-flow editor chrome: progress takes layout space and never
-                covers the note, microphone, keyboard or formatting toolbar. */}
-            {(() => {
-                const indicatorTasks: AIActiveTask[] = [];
-                if (activeImprovementTask) indicatorTasks.push(activeImprovementTask);
-                indicatorTasks.push(...activeAITasks);
-
-                return (
-                    <AIProcessingIndicator
-                        visible={aiIndicatorVisible}
-                        tasks={indicatorTasks}
-                        transcribing={isTranscribing}
-                        transcribingOnDevice={transcribingOnDevice}
-                        onOpenSettings={() => navigation.navigate('Settings')}
-                        onCancelTask={(taskId) => {
-                            void cancelAgentTask(taskId);
-                        }}
-                    />
-                );
-            })()}
 
             {/* AI result preview: review before anything is written to the note */}
             <Modal
@@ -8905,23 +8894,42 @@ export const NoteEditScreen = () => {
                 />
             )}
 
-            <UndoSnackbar
-                message={transientResultSurface === 'undo' ? undoMessage : null}
-                onUndo={undoVariantDelete}
-            />
-            {transientResultSurface === 'slowDeviceHint' && (
-                <UndoSnackbar
-                    message={t('edit.slowDevice.message', 'Transcription on this device is slow. The cloud is faster.')}
-                    onUndo={() => { void switchToCloudTranscription(); }}
-                    actionLabel={t('edit.slowDevice.useCloud', 'Use cloud')}
-                />
-            )}
-            {(transientResultSurface === 'toast' || transientResultSurface === 'inlineNotice') && (
-                <InlineNotice
-                    message={transientResultSurface === 'toast' ? toastMessage : agentNotice?.message ?? null}
-                    actions={transientResultSurface === 'inlineNotice' ? agentNoticeActions : []}
-                    onDismiss={transientResultSurface === 'toast' ? dismissToast : dismissAgentNotice}
-                />
+            {/* One place above the microphone for everything said in passing:
+                progress, a result with Undo, a short confirmation. They replace
+                each other here and float over the note, so the text never moves. */}
+            {!blockingModalVisible && (
+                <View
+                    pointerEvents="box-none"
+                    style={[styles.bottomStatus, { bottom: floatingMicBottomOffset + FLOATING_MIC_BUTTON_SIZE + 12 }]}
+                >
+                    {transientResultSurface === 'undo' ? (
+                        <UndoSnackbar docked message={undoMessage} onUndo={undoVariantDelete} />
+                    ) : transientResultSurface === 'slowDeviceHint' ? (
+                        <UndoSnackbar
+                            docked
+                            message={t('edit.slowDevice.message', 'Slow? The cloud is faster')}
+                            onUndo={() => { void switchToCloudTranscription(); }}
+                            actionLabel={t('edit.slowDevice.useCloud', 'Use cloud')}
+                        />
+                    ) : transientResultSurface === 'toast' || transientResultSurface === 'inlineNotice' ? (
+                        <InlineNotice
+                            docked
+                            message={transientResultSurface === 'toast' ? toastMessage : agentNotice?.message ?? null}
+                            actions={transientResultSurface === 'inlineNotice' ? agentNoticeActions : []}
+                            dismissible={transientResultSurface === 'inlineNotice' && agentNotice?.kind === 'command'}
+                            onDismiss={transientResultSurface === 'toast' ? dismissToast : dismissAgentNotice}
+                        />
+                    ) : (
+                        <AIProcessingIndicator
+                            visible={aiIndicatorVisible}
+                            tasks={[...(activeImprovementTask ? [activeImprovementTask] : []), ...activeAITasks]}
+                            transcribing={isTranscribing}
+                            onCancelTask={(taskId) => {
+                                void cancelAgentTask(taskId);
+                            }}
+                        />
+                    )}
+                </View>
             )}
 
             <DeleteConfirmationDialog
@@ -9029,13 +9037,13 @@ export const NoteEditScreen = () => {
                     if (whisperModalPurpose === 'enable') {
                         setWhisperModalPurpose('dictate');
                         void setOnDeviceTranscription(true);
-                        showToast(t('edit.onDeviceOffer.enabled', 'Recordings are now transcribed on this device'));
+                        showToast(t('edit.protected.modelReady', 'Speech model ready'));
                         return;
                     }
                     if (whisperModalPurpose === 'offline') {
                         // The cloud stays the default; the model takes over without internet.
                         setWhisperModalPurpose('dictate');
-                        showToast(t('edit.onDeviceOffer.offlineReady', 'Done: recordings now turn into text even without internet'));
+                        showToast(t('edit.protected.modelReady', 'Speech model ready'));
                         return;
                     }
                     if (whisperModalPurpose === 'protected') {
@@ -9632,34 +9640,13 @@ const styles = createStyles(() => ({
     shareList: {
         flexGrow: 0,
     },
-    versionBar: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        columnGap: spacing.s,
-        marginBottom: spacing.s,
-    },
-    versionButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
+    versionChip: {
+        maxWidth: 200,
         flexShrink: 1,
-        maxWidth: '100%',
-        minHeight: 44,
-        paddingStart: spacing.s + 2,
-        paddingEnd: spacing.xs + 2,
-        marginStart: -2,
-        borderRadius: 12,
-        backgroundColor: colors.backgroundSecondary,
     },
-    versionButtonIconBox: {
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    versionButtonText: {
+    versionChipText: {
         flexShrink: 1,
-        fontSize: 15,
-        fontWeight: '600',
-        color: colors.text,
+        fontVariant: undefined,
     },
     variantRow: {
         flexDirection: 'row',
@@ -9915,6 +9902,14 @@ const styles = createStyles(() => ({
         color: colors.text,
         minHeight: 200,
         padding: 0,
+    },
+    bottomStatus: {
+        position: 'absolute',
+        left: spacing.m,
+        right: spacing.m,
+        alignItems: 'center',
+        zIndex: 1000,
+        elevation: 12,
     },
     micFloatingContainer: {
         position: 'absolute',

@@ -583,7 +583,7 @@
       "savedRecording": "録音を保存しました",
       "cancelled": "変更をキャンセルしました",
       "commandLimit": "AI上限 · コマンド未実行",
-      "commandFailed": "コマンドを実行できませんでした：「{{text}}」",
+      "commandFailed": "できませんでした:「{{text}}」",
       "limitNotice": "AI上限に達しました · テキストとして追加",
       "insertAsText": "テキストとして挿入",
       "guestRequestHint": "サインインで音声からチェックリスト作成",
@@ -808,9 +808,9 @@
       "playerInserted": "録音をノートに追加しました"
     },
     "slowDevice": {
-      "message": "このデバイスでの文字起こしは遅いです。クラウドの方が速いです。",
+      "message": "遅い場合はクラウドが速いです",
       "useCloud": "クラウドを使う",
-      "switched": "録音はクラウドで文字起こしされます。インターネットがないときは引き続きデバイスで処理します。"
+      "switched": "完了"
     },
     "customInstructionPlaceholder": "例：もっと短くして、英語に翻訳して",
     "customInstructionCollapsed": "自分で指示を書く…",
@@ -828,12 +828,12 @@
       "leave": "保存せずに閉じる"
     },
     "voiceEdit": {
-      "renamed": "メモ名を「{{title}}」に変更しました",
-      "listInNewVersion": "チェックリスト完成 · 「{{version}}」",
-      "changedInNewVersion": "完了 · 「{{version}}」",
-      "listUpdatedIn": "リストを更新 · 「{{version}}」",
-      "changedIn": "変更しました · 「{{version}}」",
-      "checkedIn": "チェックしました · 「{{version}}」",
+      "renamed": "名前を変更しました",
+      "listInNewVersion": "チェックリスト完成",
+      "changedInNewVersion": "新しいバージョンができました",
+      "listUpdatedIn": "リストを更新しました",
+      "changedIn": "完了",
+      "checkedIn": "チェック済み",
       "undoStale": "元に戻せません：メモが変更されています"
     },
     "improveAction": "改善",
@@ -940,7 +940,8 @@
     "playRecording": "録音を再生",
     "micAllowTitle": "録音するにはマイクを許可してください",
     "micAllowText": "録音にはマイクへのアクセスが必要です",
-    "micOpenSettings": "設定を開く"
+    "micOpenSettings": "設定を開く",
+    "transcribing": "文字起こし中…"
   },
   "aux": {
     "emailVerified": "メールを確認しました！",
@@ -1098,7 +1099,9 @@
     "forgotPassphrase": "パスフレーズを忘れた場合",
     "forgotTitle": "パスフレーズを忘れましたか？",
     "forgotText": "メモはこのパスフレーズで暗号化されているため、Vaulto を含め誰もパスフレーズなしでは読めません。リカバリーコードを保存している場合はそちらを使ってください。メモはそのまま残ります。どちらもない場合は暗号化をリセットできます。サーバー上の暗号化されたメモは削除され、最初からやり直しになります。",
-    "forgotReset": "暗号化をリセット…"
+    "forgotReset": "暗号化をリセット…",
+    "aiWorkingShort": "実行中…",
+    "aiWorkingCount": "実行中 · {{count}}"
   },
   "a11y": {
     "checked": "完了",

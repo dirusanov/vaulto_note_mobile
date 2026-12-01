@@ -1,11 +1,18 @@
 import React, { useEffect } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { createStyles } from '../theme/createStyles';
 import { announceNotice } from '../utils/screenReader';
+import {
+    STATUS_PILL_ENTERING,
+    STATUS_PILL_EXITING,
+    statusPillAction,
+    statusPillStyle,
+    statusPillText,
+} from './statusPill';
 
 /** How long an undoable action waits before it is applied for good. */
 export const UNDO_WINDOW_MS = 8000;
@@ -15,28 +22,33 @@ interface UndoSnackbarProps {
     onUndo: () => void;
     /** Button text; "Undo" by default. */
     actionLabel?: string;
+    /** Laid out by the parent (the editor's bottom stack) instead of floating. */
+    docked?: boolean;
 }
 
-/** Bottom bar offering to take back an action that was applied immediately. */
-export const UndoSnackbar = ({ message, onUndo, actionLabel }: UndoSnackbarProps) => {
+/** A small pill offering to take back an action that was applied immediately. */
+export const UndoSnackbar = ({ message, onUndo, actionLabel, docked = false }: UndoSnackbarProps) => {
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
-    // VoiceOver has no live regions: say it.
+    // Announced here only: a live region as well would be read twice on TalkBack.
     useEffect(() => { announceNotice(message); }, [message]);
     if (!message) return null;
+    const pill = (
+        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} key={message} style={styles.pill}>
+            <Text style={styles.message} numberOfLines={2}>{message}</Text>
+            <TouchableOpacity onPress={onUndo} style={styles.undoButton} accessibilityRole="button">
+                <Text style={styles.undo}>{actionLabel || t('edit.versions.undo', 'Undo')}</Text>
+            </TouchableOpacity>
+        </Animated.View>
+    );
+    if (docked) return pill;
     return (
         <View
             pointerEvents="box-none"
             // Sits above the floating mic button so taps reach Undo, not the mic.
             style={[styles.wrapper, { bottom: Math.max(insets.bottom, spacing.m) + 132 }]}
-            accessibilityLiveRegion="polite"
         >
-            <View style={styles.bar}>
-                <Text style={styles.message}>{message}</Text>
-                <TouchableOpacity onPress={onUndo} style={styles.undoButton} accessibilityRole="button">
-                    <Text style={styles.undo}>{actionLabel || t('edit.versions.undo', 'Undo')}</Text>
-                </TouchableOpacity>
-            </View>
+            {pill}
         </View>
     );
 };
@@ -50,34 +62,22 @@ const styles = createStyles(() => ({
         zIndex: 1000,
         elevation: 12,
     },
-    bar: {
-        width: '100%',
-        maxWidth: 560,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: isDarkScheme() ? '#2E333A' : '#1F2328',
-        borderRadius: 12,
-        paddingVertical: 12,
-        paddingHorizontal: spacing.m,
+    pill: {
+        ...statusPillStyle(),
         gap: spacing.m,
     },
-    // 48dp tall while the bar itself stays slim.
+    // 44dp tall while the pill itself stays slim.
     undoButton: {
-        minHeight: 48,
+        minHeight: 44,
         justifyContent: 'center',
         paddingHorizontal: spacing.s,
-        marginVertical: -12,
-        marginRight: -spacing.s,
+        marginVertical: -spacing.s,
+        marginEnd: -spacing.s,
     },
     message: {
-        flex: 1,
-        color: colors.onPrimary,
-        fontSize: 14,
+        ...statusPillText(),
     },
     undo: {
-        color: '#6EA8FF',
-        fontSize: 14,
-        fontWeight: '700',
+        ...statusPillAction(),
     },
 }));

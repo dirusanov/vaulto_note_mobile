@@ -46,6 +46,14 @@ export const routeLabel = (
     }
 };
 
+/**
+ * Whether the route is worth a word while recording. The usual ways (Vaulto
+ * cloud, this device, the person's own service) go unsaid; only a route that
+ * changes what comes out is named: no text yet, no model, private, audio only.
+ */
+export const routeIsNotable = (route: TranscriptionRoute | null | undefined): boolean =>
+    route === 'later' || route === 'device_model_missing' || route === 'device_private' || route === 'audio_only';
+
 /** The route in two or three words, for the line under the recorder's timer. */
 export const routeShortLabel = (t: TFunction, route: TranscriptionRoute): string => {
     switch (route) {
@@ -203,7 +211,7 @@ export const MicRouteNote = ({
                 </Text>
             ) : (
                 <>
-                    {showRoute && (
+                    {showRoute && routeIsNotable(route?.transcription) && (
                         // Kept in place while the route is read, so nothing jumps.
                         <View style={[styles.routeLine, !label && styles.hidden]}>
                             <MaterialIcons

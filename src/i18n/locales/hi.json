@@ -584,7 +584,7 @@
       "savedRecording": "रिकॉर्डिंग सहेजी गई",
       "cancelled": "बदलाव रद्द किया गया",
       "commandLimit": "AI सीमा पूरी · कमांड नहीं चला",
-      "commandFailed": "कमांड नहीं चल सका: “{{text}}”",
+      "commandFailed": "नहीं हुआ: “{{text}}”",
       "limitNotice": "AI सीमा पूरी · टेक्स्ट के रूप में जोड़ा",
       "insertAsText": "टेक्स्ट के रूप में डालें",
       "guestRequestHint": "आवाज़ से चेकलिस्ट बनाने के लिए साइन इन करें",
@@ -811,9 +811,9 @@
       "playerInserted": "रिकॉर्डिंग नोट में जोड़ दी"
     },
     "slowDevice": {
-      "message": "इस डिवाइस पर ट्रांसक्रिप्शन धीमा है। क्लाउड तेज़ है।",
+      "message": "धीमा है? क्लाउड तेज़ है",
       "useCloud": "क्लाउड इस्तेमाल करें",
-      "switched": "अब रिकॉर्डिंग क्लाउड में जाती हैं। इंटरनेट न होने पर डिवाइस ही ट्रांसक्राइब करता है।"
+      "switched": "हो गया"
     },
     "customInstructionPlaceholder": "उदाहरण: इसे छोटा करें या अंग्रेज़ी में अनुवाद करें",
     "customInstructionCollapsed": "अपना निर्देश लिखें…",
@@ -831,12 +831,12 @@
       "leave": "सहेजे बिना बाहर जाएँ"
     },
     "voiceEdit": {
-      "renamed": "नोट का नाम “{{title}}” किया गया",
-      "listInNewVersion": "चेकलिस्ट तैयार है · “{{version}}”",
-      "changedInNewVersion": "हो गया · “{{version}}”",
-      "listUpdatedIn": "सूची अपडेट हो गई · “{{version}}”",
-      "changedIn": "बदलाव हो गया · “{{version}}”",
-      "checkedIn": "निशान लगा दिया · “{{version}}”",
+      "renamed": "नाम बदला",
+      "listInNewVersion": "सूची तैयार",
+      "changedInNewVersion": "नया संस्करण तैयार",
+      "listUpdatedIn": "सूची अपडेट हुई",
+      "changedIn": "हो गया",
+      "checkedIn": "चिह्नित",
       "undoStale": "पूर्ववत नहीं हो सकता: नोट बदल चुका है"
     },
     "improveAction": "बेहतर करें",
@@ -943,7 +943,8 @@
     "playRecording": "रिकॉर्डिंग चलाएँ",
     "micAllowTitle": "रिकॉर्ड करने के लिए माइक्रोफ़ोन की अनुमति दें",
     "micAllowText": "रिकॉर्ड करने के लिए माइक्रोफ़ोन चाहिए",
-    "micOpenSettings": "सेटिंग्स खोलें"
+    "micOpenSettings": "सेटिंग्स खोलें",
+    "transcribing": "लिख रहा है…"
   },
   "aux": {
     "emailVerified": "ईमेल सत्यापित!",
@@ -1103,7 +1104,9 @@
     "forgotPassphrase": "पासफ़्रेज़ भूल गए?",
     "forgotTitle": "पासफ़्रेज़ भूल गए?",
     "forgotText": "आपके नोट्स इसी से एन्क्रिप्ट हैं, इसलिए इसके बिना कोई उन्हें नहीं पढ़ सकता, Vaulto भी नहीं। अगर आपने रिकवरी कोड सहेजा है तो उसका इस्तेमाल करें: नोट्स बने रहेंगे। अगर दोनों में से कुछ नहीं है, तो आप एन्क्रिप्शन रीसेट कर सकते हैं: सर्वर पर एन्क्रिप्टेड नोट्स मिटा दिए जाएँगे और आप नए सिरे से शुरू करेंगे।",
-    "forgotReset": "एन्क्रिप्शन रीसेट करें…"
+    "forgotReset": "एन्क्रिप्शन रीसेट करें…",
+    "aiWorkingShort": "कर रहा है…",
+    "aiWorkingCount": "कर रहा है · {{count}}"
   },
   "a11y": {
     "checked": "पूरा",

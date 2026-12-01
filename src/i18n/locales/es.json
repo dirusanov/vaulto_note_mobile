@@ -584,7 +584,7 @@
       "savedRecording": "Grabación guardada",
       "cancelled": "Cambio cancelado",
       "commandLimit": "Límite de IA · comando no ejecutado",
-      "commandFailed": "No se pudo ejecutar el comando: «{{text}}»",
+      "commandFailed": "No funcionó: «{{text}}»",
       "limitNotice": "Límite de IA alcanzado · añadido como texto",
       "insertAsText": "Insertar como texto",
       "guestRequestHint": "Inicia sesión para crear listas por voz",
@@ -812,9 +812,9 @@
       "playerInserted": "Grabación añadida a la nota"
     },
     "slowDevice": {
-      "message": "La transcripción en este dispositivo es lenta. La nube es más rápida.",
+      "message": "¿Lento? La nube es más rápida",
       "useCloud": "Usar la nube",
-      "switched": "Ahora las grabaciones van a la nube. Sin internet, el dispositivo sigue transcribiendo."
+      "switched": "Listo"
     },
     "customInstructionPlaceholder": "Por ejemplo: hazlo más corto o tradúcelo al inglés",
     "customInstructionCollapsed": "Escribe tu propia instrucción…",
@@ -832,12 +832,12 @@
       "leave": "Salir sin guardar"
     },
     "voiceEdit": {
-      "renamed": "Nota renombrada a «{{title}}»",
-      "listInNewVersion": "Lista de tareas preparada · «{{version}}»",
-      "changedInNewVersion": "Listo · «{{version}}»",
-      "listUpdatedIn": "Lista actualizada · «{{version}}»",
-      "changedIn": "Cambiado · «{{version}}»",
-      "checkedIn": "Marcado · «{{version}}»",
+      "renamed": "Renombrada",
+      "listInNewVersion": "Lista lista",
+      "changedInNewVersion": "Nueva versión lista",
+      "listUpdatedIn": "Lista actualizada",
+      "changedIn": "Listo",
+      "checkedIn": "Marcado",
       "undoStale": "No se puede deshacer: la nota ha cambiado"
     },
     "improveAction": "Mejorar",
@@ -944,7 +944,8 @@
     "playRecording": "Reproducir la grabación",
     "micAllowTitle": "Permite el micrófono para grabar",
     "micAllowText": "Vaulto necesita el micrófono para grabar",
-    "micOpenSettings": "Abrir ajustes"
+    "micOpenSettings": "Abrir ajustes",
+    "transcribing": "Transcribiendo…"
   },
   "aux": {
     "emailVerified": "¡Correo verificado!",
@@ -1106,7 +1107,9 @@
     "forgotPassphrase": "¿Olvidaste la frase de contraseña?",
     "forgotTitle": "¿Olvidaste la frase de contraseña?",
     "forgotText": "Tus notas están cifradas con ella, así que nadie puede leerlas sin ella, ni siquiera Vaulto. Si guardaste el código de recuperación, úsalo: las notas se conservan. Si no tienes ninguno de los dos, puedes restablecer el cifrado: las notas cifradas del servidor se eliminan y empiezas de cero.",
-    "forgotReset": "Restablecer el cifrado…"
+    "forgotReset": "Restablecer el cifrado…",
+    "aiWorkingShort": "Trabajando…",
+    "aiWorkingCount": "Trabajando · {{count}}"
   },
   "a11y": {
     "checked": "marcado",

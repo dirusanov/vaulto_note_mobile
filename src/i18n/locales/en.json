@@ -584,7 +584,7 @@
       "savedRecording": "Saved recording",
       "cancelled": "Change cancelled",
       "commandLimit": "AI limit reached · command not run",
-      "commandFailed": "Couldn’t run the command: “{{text}}”",
+      "commandFailed": "Didn’t work: “{{text}}”",
       "limitNotice": "AI limit reached · added as text",
       "insertAsText": "Insert as text",
       "guestRequestHint": "Sign in to make checklists by voice",
@@ -811,9 +811,9 @@
       "playerInserted": "Recording added to the note"
     },
     "slowDevice": {
-      "message": "Transcription on this device is slow. The cloud is faster.",
+      "message": "Slow? The cloud is faster",
       "useCloud": "Use cloud",
-      "switched": "Recordings now go to the cloud. Without internet the device still transcribes."
+      "switched": "Done"
     },
     "customInstructionPlaceholder": "For example: make it shorter, or translate to Spanish",
     "customInstructionCollapsed": "Write your own instruction…",
@@ -831,12 +831,12 @@
       "leave": "Leave without saving"
     },
     "voiceEdit": {
-      "renamed": "Note renamed to “{{title}}”",
-      "listInNewVersion": "Checklist ready · “{{version}}”",
-      "changedInNewVersion": "Done · “{{version}}”",
-      "listUpdatedIn": "List updated · “{{version}}”",
-      "changedIn": "Changed · “{{version}}”",
-      "checkedIn": "Checked off · “{{version}}”",
+      "renamed": "Renamed",
+      "listInNewVersion": "Checklist ready",
+      "changedInNewVersion": "New version ready",
+      "listUpdatedIn": "List updated",
+      "changedIn": "Done",
+      "checkedIn": "Checked off",
       "undoStale": "Can’t undo: the note has changed"
     },
     "improveAction": "Improve",
@@ -943,7 +943,8 @@
     "playRecording": "Play the recording",
     "micAllowTitle": "Allow the microphone to record",
     "micAllowText": "Vaulto needs the microphone to record",
-    "micOpenSettings": "Open settings"
+    "micOpenSettings": "Open settings",
+    "transcribing": "Transcribing…"
   },
   "aux": {
     "emailVerified": "Email verified!",
@@ -1105,7 +1106,9 @@
     "forgotPassphrase": "Forgot the passphrase?",
     "forgotTitle": "Forgot the passphrase?",
     "forgotText": "Your notes are encrypted with it, so nobody can read them without it, not even Vaulto. If you saved the recovery code, use it instead: the notes stay. If you have neither, you can reset encryption: the encrypted notes on the server are deleted and you start over.",
-    "forgotReset": "Reset encryption…"
+    "forgotReset": "Reset encryption…",
+    "aiWorkingShort": "Working…",
+    "aiWorkingCount": "Working · {{count}}"
   },
   "a11y": {
     "checked": "checked",

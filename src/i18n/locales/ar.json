@@ -584,7 +584,7 @@
       "savedRecording": "تم حفظ التسجيل",
       "cancelled": "تم إلغاء التغيير",
       "commandLimit": "بلغت حد الذكاء الاصطناعي · لم يُنفَّذ الأمر",
-      "commandFailed": "تعذّر تنفيذ الأمر: «{{text}}»",
+      "commandFailed": "لم ينجح: «{{text}}»",
       "limitNotice": "بلغت حد الذكاء الاصطناعي · أُضيف كنص",
       "insertAsText": "إدراج كنص",
       "guestRequestHint": "سجّل الدخول لإنشاء قوائم المهام بالصوت",
@@ -819,9 +819,9 @@
       "playerInserted": "تمت إضافة التسجيل إلى الملاحظة"
     },
     "slowDevice": {
-      "message": "التفريغ على هذا الجهاز بطيء. السحابة أسرع.",
+      "message": "بطيء؟ السحابة أسرع",
       "useCloud": "استخدام السحابة",
-      "switched": "تُرسل التسجيلات الآن إلى السحابة. بدون إنترنت يواصل الجهاز التفريغ."
+      "switched": "تم"
     },
     "customInstructionPlaceholder": "مثلًا: اجعله أقصر، أو ترجمه إلى الإنجليزية",
     "customInstructionCollapsed": "اكتب تعليماتك الخاصة…",
@@ -839,12 +839,12 @@
       "leave": "المغادرة دون حفظ"
     },
     "voiceEdit": {
-      "renamed": "أُعيدت تسمية الملاحظة إلى «{{title}}»",
-      "listInNewVersion": "قائمة المهام جاهزة · «{{version}}»",
-      "changedInNewVersion": "تم · «{{version}}»",
-      "listUpdatedIn": "تم تحديث القائمة · «{{version}}»",
-      "changedIn": "تم التعديل · «{{version}}»",
-      "checkedIn": "تم التأشير · «{{version}}»",
+      "renamed": "تمت إعادة التسمية",
+      "listInNewVersion": "القائمة جاهزة",
+      "changedInNewVersion": "نسخة جديدة جاهزة",
+      "listUpdatedIn": "تم تحديث القائمة",
+      "changedIn": "تم",
+      "checkedIn": "تم التحديد",
       "undoStale": "تعذّر التراجع: تغيّرت الملاحظة"
     },
     "improveAction": "تحسين",
@@ -951,7 +951,8 @@
     "playRecording": "تشغيل التسجيل",
     "micAllowTitle": "اسمح باستخدام الميكروفون للتسجيل",
     "micAllowText": "يحتاج Vaulto إلى الميكروفون للتسجيل",
-    "micOpenSettings": "فتح الإعدادات"
+    "micOpenSettings": "فتح الإعدادات",
+    "transcribing": "جارٍ التفريغ…"
   },
   "aux": {
     "emailVerified": "تم التحقق من البريد الإلكتروني!",
@@ -1119,7 +1120,9 @@
     "forgotPassphrase": "نسيت عبارة المرور؟",
     "forgotTitle": "نسيت عبارة المرور؟",
     "forgotText": "ملاحظاتك مشفّرة بها، لذا لا يستطيع أحد قراءتها من دونها، ولا حتى Vaulto. إذا حفظت رمز الاسترداد فاستخدمه بدلًا منها: تبقى الملاحظات. وإذا لم يكن لديك أيٌّ منهما، يمكنك إعادة تعيين التشفير: تُحذف الملاحظات المشفّرة على الخادم وتبدأ من جديد.",
-    "forgotReset": "إعادة تعيين التشفير…"
+    "forgotReset": "إعادة تعيين التشفير…",
+    "aiWorkingShort": "جارٍ التنفيذ…",
+    "aiWorkingCount": "جارٍ التنفيذ · {{count}}"
   },
   "a11y": {
     "checked": "مكتمل",

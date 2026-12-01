@@ -43,6 +43,7 @@ import { MicRoute, readMicRoute } from '../services/micRouteState';
 import type { VoiceInputMode } from '../utils/micRoute';
 import {
     MicRouteNote,
+    routeIsNotable,
     micHintKind,
     modeLabel,
     OptionSwitchRow,
@@ -866,7 +867,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                     ? modeLabel(t, 'dictate')
                     : null;
     // The usual route (Vaulto cloud) goes unsaid; only a different one is named.
-    const captionRoute = route && route.transcription !== 'cloud' ? routeShortLabel(t, route.transcription) : null;
+    const captionRoute = route && routeIsNotable(route.transcription) ? routeShortLabel(t, route.transcription) : null;
     const captionText = [captionMode, captionRoute]
         .filter(Boolean)
         .join(' · ');
@@ -1127,11 +1128,12 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                     // Kept in place while the route is read, so nothing jumps.
                                     // Nothing to say on the usual route: the line stays empty (same height).
                                     <View style={[styles.routeCaption, (!routeInfo || !captionText) && styles.invisible]}>
-                                        <MaterialIcons
+                                        {/* An icon only for a route worth naming; "Commands" alone needs none. */}
+                                        {!!captionRoute && <MaterialIcons
                                             name={routeInfo?.icon ?? 'cloud-queue'}
                                             size={13}
                                             color={routeInfo?.tone === 'warning' ? colors.warning : colors.textSecondary}
-                                        />
+                                        />}
                                         <Text
                                             style={[styles.routeCaptionText, routeInfo?.tone === 'warning' && styles.routeCaptionWarning]}
                                             // Not cut at large text: the mode and route wrap instead.
