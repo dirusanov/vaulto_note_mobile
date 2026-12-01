@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.117] - 2026-12-01
+
+### Fixed
+- A task reminder no longer rings after its task is done: ticking the task, removing it from the checklist or deleting the note cancels the reminder.
+- Setting a reminder for the same task again moves it instead of adding a second notification.
+
+### Changed
+- In "Tasks in this note", the bell shows which tasks already have a reminder; tap it again to cancel the reminder.
+
 ## [1.0.116] - 2026-11-30
 
 1.0.114 and 1.0.115 were not published to Google Play on their own: their changes (listed below) ship in 1.0.116.
