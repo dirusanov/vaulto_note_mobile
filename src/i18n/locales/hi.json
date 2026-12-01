@@ -800,7 +800,9 @@
       "transcribe": "टेक्स्ट बनाएँ",
       "addAudio": "ऑडियो जोड़ें",
       "alreadyInNote": "नोट में है",
-      "showText": "टेक्स्ट दिखाएँ"
+      "showText": "टेक्स्ट दिखाएँ",
+      "addPlayer": "प्लेयर",
+      "addPlayerA11y": "इस रिकॉर्डिंग का प्लेयर नोट में जोड़ें"
     },
     "toast": {
       "audioUnavailable": "यह रिकॉर्डिंग नहीं चलाई जा सकी",

@@ -800,7 +800,9 @@
       "transcribe": "Transcribe",
       "addAudio": "Add audio",
       "alreadyInNote": "In the note",
-      "showText": "Show text"
+      "showText": "Show text",
+      "addPlayer": "Player",
+      "addPlayerA11y": "Add a player for this recording to the note"
     },
     "toast": {
       "audioUnavailable": "Could not play this recording",

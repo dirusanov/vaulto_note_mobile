@@ -801,7 +801,9 @@
       "transcribe": "Transcrire",
       "addAudio": "Ajouter l’audio",
       "alreadyInNote": "Dans la note",
-      "showText": "Afficher le texte"
+      "showText": "Afficher le texte",
+      "addPlayer": "Lecteur",
+      "addPlayerA11y": "Ajouter à la note un lecteur pour cet enregistrement"
     },
     "toast": {
       "audioUnavailable": "Impossible de lire cet enregistrement",

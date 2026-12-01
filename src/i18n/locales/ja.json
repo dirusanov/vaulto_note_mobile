@@ -797,7 +797,9 @@
       "transcribe": "文字起こし",
       "addAudio": "音声を追加",
       "alreadyInNote": "メモに追加済み",
-      "showText": "テキストを表示"
+      "showText": "テキストを表示",
+      "addPlayer": "プレーヤー",
+      "addPlayerA11y": "この録音のプレーヤーをノートに追加"
     },
     "toast": {
       "audioUnavailable": "この録音を再生できませんでした",

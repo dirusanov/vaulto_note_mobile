@@ -808,7 +808,9 @@
       "transcribe": "تفريغ",
       "addAudio": "إضافة الصوت",
       "alreadyInNote": "في الملاحظة",
-      "showText": "عرض النص"
+      "showText": "عرض النص",
+      "addPlayer": "مشغّل",
+      "addPlayerA11y": "إضافة مشغّل لهذا التسجيل إلى الملاحظة"
     },
     "toast": {
       "audioUnavailable": "تعذر تشغيل هذا التسجيل",

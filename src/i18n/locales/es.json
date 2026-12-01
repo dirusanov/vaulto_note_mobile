@@ -801,7 +801,9 @@
       "transcribe": "Transcribir",
       "addAudio": "Añadir audio",
       "alreadyInNote": "En la nota",
-      "showText": "Mostrar texto"
+      "showText": "Mostrar texto",
+      "addPlayer": "Reproductor",
+      "addPlayerA11y": "Añadir a la nota un reproductor de esta grabación"
     },
     "toast": {
       "audioUnavailable": "No se pudo reproducir esta grabación",

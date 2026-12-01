@@ -800,7 +800,9 @@
       "transcribe": "Transkribieren",
       "addAudio": "Audio einfügen",
       "alreadyInNote": "In der Notiz",
-      "showText": "Text anzeigen"
+      "showText": "Text anzeigen",
+      "addPlayer": "Player",
+      "addPlayerA11y": "Einen Player für diese Aufnahme in die Notiz einfügen"
     },
     "toast": {
       "audioUnavailable": "Diese Aufnahme konnte nicht abgespielt werden",

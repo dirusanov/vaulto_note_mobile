@@ -806,7 +806,9 @@
       "transcribe": "Распознать",
       "addAudio": "Вставить аудио",
       "alreadyInNote": "Уже в заметке",
-      "showText": "Показать текст"
+      "showText": "Показать текст",
+      "addPlayer": "Плеер",
+      "addPlayerA11y": "Добавить в заметку плеер с этой записью"
     },
     "toast": {
       "audioUnavailable": "Не удалось воспроизвести запись",

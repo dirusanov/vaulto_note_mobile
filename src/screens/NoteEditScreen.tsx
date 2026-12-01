@@ -561,6 +561,8 @@ const formatClock = (seconds: number) => {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 };
 
+const META_CHIP_HIT_SLOP = { top: 6, bottom: 6, left: 3, right: 3 };
+
 const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecording, withText, onTasks, children }: {
     dateStr: string;
     /** The version chip, in the same row: a new version never adds a row above the text. */
@@ -577,7 +579,7 @@ const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecordi
     const { t } = useTranslation();
     // Icons grow with the text beside them (large font sizes).
     const { fontScale } = useWindowDimensions();
-    const iconSize = Math.round(14 * Math.min(Math.max(fontScale, 1), 1.8));
+    const iconSize = Math.round(16 * Math.min(Math.max(fontScale, 1), 1.8));
 
     return (
         <View style={[styles.metaInfo, styles.metaRow]}>
@@ -593,7 +595,7 @@ const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecordi
                 <TouchableOpacity
                     onPress={onPlayRecording}
                     style={[styles.recordingPill, playerOpen && styles.recordingPillActive]}
-                    hitSlop={12}
+                    hitSlop={META_CHIP_HIT_SLOP}
                     accessibilityRole="button"
                     accessibilityLabel={withText
                         ? t('edit.listenWithText', 'Listen with the text')
@@ -612,7 +614,7 @@ const HeaderMeta = memo(({ dateStr, recordingDuration, playerOpen, onPlayRecordi
                 <TouchableOpacity
                     onPress={onTasks}
                     style={styles.recordingPill}
-                    hitSlop={12}
+                    hitSlop={META_CHIP_HIT_SLOP}
                     accessibilityRole="button"
                     accessibilityLabel={t('edit.tasks.find', 'Find tasks')}
                 >
@@ -653,7 +655,7 @@ const VersionBar = memo(({
 }) => {
     const { t } = useTranslation();
     const { fontScale } = useWindowDimensions();
-    const iconSize = Math.round(14 * Math.min(Math.max(fontScale, 1), 1.8));
+    const iconSize = Math.round(16 * Math.min(Math.max(fontScale, 1), 1.8));
     if (versionCount < 2) return null;
     const position = t('edit.versions.position', '{{index}} of {{count}}', { index: shownIndex + 1, count: versionCount });
     return (
@@ -662,7 +664,7 @@ const VersionBar = memo(({
         <TouchableOpacity
             style={[styles.recordingPill, styles.versionChip]}
             onPress={onOpenAllVersions}
-            hitSlop={12}
+            hitSlop={META_CHIP_HIT_SLOP}
             accessibilityRole="button"
             accessibilityState={{ busy: pending }}
             accessibilityLabel={t('edit.versions.barA11y', 'Version: {{name}}, {{position}}', { name: shownLabel, position })}
@@ -3665,14 +3667,15 @@ export const NoteEditScreen = () => {
         setVariantContentWithOptions,
     ]);
 
-    const handleInsertRecordingIntoNote = useCallback(async (recording: VoiceRecording) => {
+    /** Adds the recording's text, or with `asPlayer` its audio player, at the cursor. */
+    const handleInsertRecordingIntoNote = useCallback(async (recording: VoiceRecording, asPlayer = false) => {
         const targetPath = normalizeAttachedAudioPath(recording.file_path);
         if (!targetPath) {
             return;
         }
 
         const transcript = recording.transcription?.trim() || '';
-        if (transcript) {
+        if (transcript && !asPlayer) {
             const variantId = activeVariantIdRef.current;
             const currentVariantContent = resolveVariantContent(variantId);
             const nextContent = buildInsertedTextForVariant(
@@ -3705,6 +3708,17 @@ export const NoteEditScreen = () => {
             closeRecordingsList();
             showToast(t('edit.toast.playerExists', 'The recording is already in the note'));
             return;
+        }
+
+        // A player asked for from the recordings list goes at the end of the
+        // note: the cursor may sit inside a checklist item, which it would split.
+        if (asPlayer) {
+            const appended = await appendAudioEmbedToVariant(activeVariantIdRef.current, targetPath, recording.duration);
+            if (appended) {
+                setReparseTrigger(prev => prev + 1);
+                closeRecordingsList();
+                return;
+            }
         }
 
         if (editMode === 'visual' && editorRef.current) {
@@ -3745,6 +3759,7 @@ export const NoteEditScreen = () => {
 
         appAlert(t('common.errorTitle', 'Error'), t('alerts.insertAudioFailed', 'Could not add the audio player to the note.'));
     }, [
+        appendAudioEmbedToVariant,
         buildInsertedTextForVariant,
         closeRecordingsList,
         editMode,
@@ -7682,19 +7697,8 @@ export const NoteEditScreen = () => {
     // the recording's own card): the line above the text never jumps (P2-9).
     const recordingPillShown = !!latestRecording
         && (!latestRecordingInText || visibleImprovements.length > 0);
-    // Tasks where the eyes already are: any note with text (voice or typed) or
-    // tasks already found. A typed plan deserves the same one tap.
-    const tasksFound = tasksSheet.tasks.length > 0 && !tasksSheet.loading;
-    const tasksChipShown = !isProtected
-        && (tasksFound || plainContent.trim().length > 0);
-    const openTasksFromChip = useCallback(() => {
-        if (tasksFound) {
-            setTasksSheet((prev) => ({ ...prev, visible: true }));
-            return;
-        }
-        void handleAiAccess(() => { void runFindTasks(); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [runFindTasks, tasksFound]);
+    // No "Tasks" chip beside the date: on a checklist it only repeated the note,
+    // and the extra button crowded the row. Find tasks stays in the ⋮ menu.
     // The note's speech knows its times: the pill is the one place to listen,
     // with the text alongside (tap a sentence to hear it from there).
     const listenWithText = timingSources.length > 0;
@@ -7713,7 +7717,8 @@ export const NoteEditScreen = () => {
         }
         if (listenWithText) {
             setShowListenTip(false);
-            void openListenSheet(undefined, true);
+            // Opens paused: a tap must never start the audio aloud (in a meeting, on a bus).
+            void openListenSheet(undefined);
             return;
         }
         if (!latestRecording) return;
@@ -7779,7 +7784,6 @@ export const NoteEditScreen = () => {
 
             <HeaderMeta
                 dateStr={dateStr}
-                onTasks={tasksChipShown ? openTasksFromChip : undefined}
                 recordingDuration={recordingPillShown && latestRecording ? latestRecording.duration : null}
                 playerOpen={!!topPlayer}
                 onPlayRecording={toggleTopPlayer}
@@ -7850,7 +7854,7 @@ export const NoteEditScreen = () => {
                         key={topPlayer.uri}
                         audioUri={topPlayer.uri}
                         duration={topPlayer.duration}
-                        autoPlay
+                        // No autoPlay: playback starts only on its own Play button.
                         onClose={closeTopPlayer}
                     />
                 </View>
@@ -7864,8 +7868,6 @@ export const NoteEditScreen = () => {
         variantOrder,
         versionLabelOf,
         openCompareForActive,
-        tasksChipShown,
-        openTasksFromChip,
         dateStr,
         handleHeaderTitleFocus,
         handleHeaderTitleBlur,
@@ -9117,13 +9119,8 @@ export const NoteEditScreen = () => {
                                             const hasRecognizedText = !!rec.transcription?.trim();
                                             // Its text already in the note (it usually is): adding it again only doubled it.
                                             const textInNote = hasRecognizedText && noteContainsText(rec.transcription || '');
-                                            const isInsertActionDisabled = (!hasRecognizedText && isAttachedToNote) || textInNote;
-                                            const insertActionLabel = textInNote
-                                                ? t('edit.recordings.inNote', 'In note')
-                                                : hasRecognizedText
-                                                    ? t('edit.recordings.addText', 'Add text')
-                                                    : (isAttachedToNote ? t('edit.recordings.inNote', 'In note') : t('edit.recordings.addAudio', 'Add audio'));
-                                            const insertActionIcon = textInNote ? 'check' : hasRecognizedText ? 'notes' : (isAttachedToNote ? 'check' : 'add');
+                                            const canAddText = hasRecognizedText && !textInNote;
+                                            const canAddPlayer = !isAttachedToNote;
                                             // Decoupled from transcriptionEnabled per user request
                                             const canTranscribeThisRecording = true;
                                             const isAnyTranscribing = !!transcribingRecordingId;
@@ -9161,15 +9158,17 @@ export const NoteEditScreen = () => {
                                                         </View>
 
                                                         <View style={styles.recordingCompactActions}>
-                                                            {/* Already in the note: a plain statement, not a greyed-out button. */}
-                                                            {isInsertActionDisabled ? (
+                                                            {/* Text and player are separate: a transcribed recording can
+                                                                still go into the note as a player to listen to later. */}
+                                                            {!canAddText && !canAddPlayer && (
                                                                 <View style={styles.recordingStatus} accessible>
                                                                     <MaterialIcons name="check" size={16} color={colors.textSecondary} />
                                                                     <Text style={styles.recordingStatusText}>
                                                                         {t('edit.recordings.alreadyInNote', 'In the note')}
                                                                     </Text>
                                                                 </View>
-                                                            ) : (
+                                                            )}
+                                                            {canAddText && (
                                                                 <TouchableOpacity
                                                                     style={styles.recordingActionChip}
                                                                     onPress={() => {
@@ -9177,9 +9176,24 @@ export const NoteEditScreen = () => {
                                                                     }}
                                                                     accessibilityRole="button"
                                                                 >
-                                                                    <MaterialIcons name={insertActionIcon} size={16} color={colors.primary} />
+                                                                    <MaterialIcons name="notes" size={16} color={colors.primary} />
                                                                     <Text style={styles.recordingActionChipText}>
-                                                                        {insertActionLabel}
+                                                                        {t('edit.recordings.addText', 'Add text')}
+                                                                    </Text>
+                                                                </TouchableOpacity>
+                                                            )}
+                                                            {canAddPlayer && (
+                                                                <TouchableOpacity
+                                                                    style={styles.recordingActionChip}
+                                                                    onPress={() => {
+                                                                        void handleInsertRecordingIntoNote(rec, true);
+                                                                    }}
+                                                                    accessibilityRole="button"
+                                                                    accessibilityLabel={t('edit.recordings.addPlayerA11y', 'Add a player for this recording to the note')}
+                                                                >
+                                                                    <MaterialIcons name="play-circle-outline" size={16} color={colors.primary} />
+                                                                    <Text style={styles.recordingActionChipText}>
+                                                                        {t('edit.recordings.addPlayer', 'Player')}
                                                                     </Text>
                                                                 </TouchableOpacity>
                                                             )}
@@ -9487,18 +9501,20 @@ const styles = createStyles(() => ({
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: spacing.s,
-        // As tall as the ▶ / Tasks pills, so the text below does not jump down
-        // when they appear once the recordings have loaded.
-        minHeight: 22,
+        // As tall as the ▶ / version chips, so the text below does not jump
+        // down when they appear once the recordings have loaded.
+        minHeight: 32,
     },
+    // A finger-sized chip (32 dp, 44 dp with its vertical slop) that does not
+    // reach into its neighbour: the side slop is less than half the gap.
     recordingPill: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 2,
-        paddingHorizontal: 8,
-        minHeight: 22,
-        paddingVertical: 2,
-        borderRadius: 11,
+        gap: 4,
+        paddingHorizontal: 12,
+        minHeight: 32,
+        paddingVertical: 4,
+        borderRadius: 16,
         backgroundColor: colors.backgroundSecondary,
     },
     recordingPillActive: {
@@ -9575,7 +9591,7 @@ const styles = createStyles(() => ({
         marginRight: -12,
     },
     recordingPillText: {
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: '600',
         color: colors.primary,
         fontVariant: ['tabular-nums'],
