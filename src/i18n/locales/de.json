@@ -791,7 +791,9 @@
       "enabled": "Aufnahmen werden jetzt auf diesem Gerät transkribiert",
       "offlineTitle": "Ohne Internet arbeiten",
       "offlineDesc": "Deine letzte Aufnahme wurde ohne Text gespeichert, weil kein Internet da war. Lade das Sprachmodell einmal herunter, dann werden Aufnahmen auch offline zu Text.",
-      "offlineReady": "Fertig: Aufnahmen werden jetzt auch ohne Internet zu Text"
+      "offlineReady": "Fertig: Aufnahmen werden jetzt auch ohne Internet zu Text",
+      "offlineNotice": "Text auch ohne Internet: Sprachmodell laden",
+      "suggestNotice": "Kostenlose Transkription auf diesem Gerät"
     },
     "recordings": {
       "addText": "Text einfügen",
@@ -1171,7 +1173,8 @@
     "outdent": "Einzug verkleinern",
     "quote": "Zitat",
     "hideKeyboard": "Tastatur ausblenden",
-    "dictateInstruction": "Anweisung sprechen"
+    "dictateInstruction": "Anweisung sprechen",
+    "tapToDismiss": "Zum Schließen tippen"
   },
   "ask": {
     "title": "Notizen fragen",

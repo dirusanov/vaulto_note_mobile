@@ -78,7 +78,7 @@ import {
 import { loadVersionSources, recordVersionSource } from '../services/versionSources';
 import { IMPROVE_LABEL_MAX_FONT_SCALE, editorHeaderLayout } from '../utils/toolbarLayout';
 import { UNDO_WINDOW_MS, UndoSnackbar } from '../components/UndoSnackbar';
-import { announceNotice, readableTimeout } from '../utils/screenReader';
+import { readableTimeout } from '../utils/screenReader';
 import { notesPendingDelete } from '../utils/notesPendingDelete';
 
 import { AudioService, AudioRecording } from '../services/AudioService';
@@ -1035,7 +1035,8 @@ export const NoteEditScreen = () => {
     const [agentNotice, setAgentNotice] = useState<{
         // 'aiHint': a guest dictated a request; it went in as text (once per session).
         // 'voiceEdit': what a voice request changed and where, with Undo.
-        kind: 'command' | 'limit' | 'aiHint' | 'voiceEdit';
+        // 'offer': the speech model, offered once, in passing (never a dialog over the note).
+        kind: 'command' | 'limit' | 'aiHint' | 'voiceEdit' | 'offer';
         message: string;
         /** A request not run for lack of AI allowance: no Retry, it would fail again. */
         hitLimit?: boolean;
@@ -1055,8 +1056,8 @@ export const NoteEditScreen = () => {
         if (pending?.kind === 'command' && pending.text && pending !== notice) {
             insertPendingCommandRef.current?.(pending.text, pending.variantId);
         }
+        // Read aloud by InlineNotice itself when it shows.
         setAgentNotice(notice);
-        announceNotice(notice.message);
         // It never blocks the note. The limit and AI hints go away on their own; a
         // request that was not carried out stays until the person inserts it,
         // retries or closes it, so nothing they said disappears by itself.
@@ -1870,26 +1871,19 @@ export const NoteEditScreen = () => {
         // A downloaded model already takes over offline and when cloud minutes run out.
         if (modelReady) return;
         if (await getOnDeviceOfferShown(reason)) return;
+        // Never in place of something the person may act on (Undo, a failed request).
+        if (agentNoticeRef.current) return;
         await setOnDeviceOfferShown(reason);
         onDeviceOfferedRef.current = true;
-        const enable = () => {
-            setWhisperModalPurpose('offline');
-            setShowLocalWhisperModal(true);
-        };
-        const buttons: any[] = [
-            { text: t('edit.onDeviceOffer.later', 'Not now'), style: 'cancel' },
-            { text: t('edit.onDeviceOffer.download', 'Download'), onPress: enable },
-        ];
-        appAlert(
-            reason === 'offline'
-                ? t('edit.onDeviceOffer.offlineTitle', 'Work without internet')
-                : t('edit.onDeviceOffer.suggestTitle', 'Transcribe for free on your device'),
-            reason === 'offline'
-                ? t('edit.onDeviceOffer.offlineDesc', 'Your last recording was saved without text because there was no internet. Download the speech model once and recordings turn into text even offline.')
-                : t('edit.onDeviceOffer.suggestDesc', 'Download the speech model once: recordings turn into text even without internet or when free minutes run out.'),
-            buttons,
-        );
-    }, [t]);
+        // A quiet pill with one button, not a dialog over the note right as the
+        // text comes in; it goes away by itself.
+        showAgentNotice({
+            kind: 'offer',
+            message: reason === 'offline'
+                ? t('edit.onDeviceOffer.offlineNotice', 'Text even without internet: get the speech model')
+                : t('edit.onDeviceOffer.suggestNotice', 'Free transcription on this device'),
+        });
+    }, [showAgentNotice, t]);
 
     offerOnDeviceTranscriptionRef.current = offerOnDeviceTranscription;
 
@@ -6106,9 +6100,9 @@ export const NoteEditScreen = () => {
             });
             setPlayingRecordingId(null);
 
-            // The recording's card goes into the text only when no text comes of it
-            // (offline, silence, a failure): a card that flashes in and is swapped for
-            // the transcript a second later makes the whole note jump.
+            // No player is put into the note by itself: the recording stays one tap
+            // away (the ▶ chip, Voice recordings → Player), and its text comes in
+            // when it is ready. A card swapped for text made the whole note jump.
             options.onSaved?.(savedPath);
 
             const onDeviceTranscription = await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive();
@@ -6300,7 +6294,6 @@ export const NoteEditScreen = () => {
 
             // 4. STOP IF NO TEXT
             if (!isTranscriptionSuccess) {
-                await appendAudioEmbedToVariant(targetVariantId, savedPath, recording.duration);
                 const status = noSpeech
                     ? t('voice.noSpeechDetected', 'No speech · recording saved')
                     : 'Saved recording (no text)';
@@ -7108,6 +7101,15 @@ export const NoteEditScreen = () => {
                     (navigation as any).navigate('Paywall');
                 },
             });
+        } else if (noticeHitLimit && (!isAuthenticated || isGuest)) {
+            // A guest's AI allowance grows by signing in.
+            agentNoticeActions.push({
+                label: t('auth.signIn', 'Sign in'),
+                onPress: () => {
+                    dismissAgentNotice();
+                    navigation.navigate('SignIn');
+                },
+            });
         } else if (!noticeHitLimit) {
             agentNoticeActions.push({
                 label: t('voice.retry', 'Retry'),
@@ -7121,6 +7123,15 @@ export const NoteEditScreen = () => {
                 },
             });
         }
+    } else if (agentNotice?.kind === 'offer') {
+        agentNoticeActions.push({
+            label: t('edit.onDeviceOffer.download', 'Download'),
+            onPress: () => {
+                dismissAgentNotice();
+                setWhisperModalPurpose('offline');
+                setShowLocalWhisperModal(true);
+            },
+        });
     } else if (agentNotice?.kind === 'voiceEdit') {
         agentNoticeActions.push({
             label: t('edit.versions.undo', 'Undo'),
@@ -8901,7 +8912,9 @@ export const NoteEditScreen = () => {
             {/* One place above the microphone for everything said in passing:
                 progress, a result with Undo, a short confirmation. They replace
                 each other here and float over the note, so the text never moves. */}
-            {!blockingModalVisible && (
+            {/* The stack stays mounted (the progress clock with it); under a sheet,
+                the recorder or a dialog it shows nothing. */}
+            {(
                 <View
                     pointerEvents="box-none"
                     style={[styles.bottomStatus, { bottom: floatingMicBottomOffset + FLOATING_MIC_BUTTON_SIZE + 12 }]}
@@ -8920,19 +8933,22 @@ export const NoteEditScreen = () => {
                             docked
                             message={transientResultSurface === 'toast' ? toastMessage : agentNotice?.message ?? null}
                             actions={transientResultSurface === 'inlineNotice' ? agentNoticeActions : []}
-                            dismissible={transientResultSurface === 'inlineNotice' && agentNotice?.kind === 'command'}
+                            // A notice with a button can also just be closed.
+                            dismissible={transientResultSurface === 'inlineNotice' && agentNoticeActions.length > 0}
                             onDismiss={transientResultSurface === 'toast' ? dismissToast : dismissAgentNotice}
                         />
-                    ) : (
-                        <AIProcessingIndicator
-                            visible={aiIndicatorVisible}
-                            tasks={[...(activeImprovementTask ? [activeImprovementTask] : []), ...activeAITasks]}
-                            transcribing={isTranscribing}
-                            onCancelTask={(taskId) => {
-                                void cancelAgentTask(taskId);
-                            }}
-                        />
-                    )}
+                    ) : null}
+                    {/* Always mounted: a toast over a long transcription hides it
+                        for a moment without restarting its clock. */}
+                    <AIProcessingIndicator
+                        suppressed={blockingModalVisible || transientResultSurface !== null}
+                        visible={aiIndicatorVisible}
+                        tasks={[...(activeImprovementTask ? [activeImprovementTask] : []), ...activeAITasks]}
+                        transcribing={isTranscribing}
+                        onCancelTask={(taskId) => {
+                            void cancelAgentTask(taskId);
+                        }}
+                    />
                 </View>
             )}
 
@@ -9129,26 +9145,30 @@ export const NoteEditScreen = () => {
                                             const isTranscribingThisRecording = transcribingRecordingId === rec.id;
 
                                             return (
-                                                <TouchableOpacity
+                                                <View
                                                     key={rec.id}
                                                     style={[styles.recordingItem, index > 0 && styles.recordingItemDivided]}
-                                                    onPress={() => {
-                                                        void handlePreviewRecording(rec);
-                                                    }}
-                                                    activeOpacity={0.6}
-                                                    accessibilityRole="button"
-                                                    accessibilityState={{ selected: isPlaying }}
                                                 >
                                                     {/* Actions wrap under the duration when they do not fit beside it. */}
                                                     <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', rowGap: spacing.s }}>
-                                                        {/* Tapping the row plays it: the icon says so. */}
-                                                        <View style={[styles.recordingIconContainer, isPlaying && styles.recordingIconContainerActive]}>
+                                                        {/* Only this button plays: a tap elsewhere on the row (aiming
+                                                            for "Add text") never starts the audio aloud. */}
+                                                        <TouchableOpacity
+                                                            onPress={() => {
+                                                                void handlePreviewRecording(rec);
+                                                            }}
+                                                            style={[styles.recordingIconContainer, isPlaying && styles.recordingIconContainerActive]}
+                                                            hitSlop={4}
+                                                            accessibilityRole="button"
+                                                            accessibilityState={{ selected: isPlaying }}
+                                                            accessibilityLabel={t('voice.playRecording', 'Play the recording')}
+                                                        >
                                                             <MaterialIcons
                                                                 name={isPlaying ? "graphic-eq" : "play-arrow"}
                                                                 size={22}
                                                                 color={isPlaying ? colors.onPrimary : colors.text}
                                                             />
-                                                        </View>
+                                                        </TouchableOpacity>
 
                                                         <View style={{ flex: 1, minWidth: 110, marginRight: spacing.s }}>
                                                             <Text style={styles.recordingTitle} numberOfLines={1}>
@@ -9255,7 +9275,7 @@ export const NoteEditScreen = () => {
                                                             </TouchableOpacity>
                                                         </View>
                                                     </View>
-                                                </TouchableOpacity>
+                                                </View>
                                             );
                                         })
                                     )}
@@ -10497,9 +10517,9 @@ const styles = createStyles(() => ({
         elevation: 2,
     },
     recordingIconContainer: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
+        width: 48,
+        height: 48,
+        borderRadius: 24,
         backgroundColor: colors.backgroundSecondary,
         alignItems: 'center',
         justifyContent: 'center',

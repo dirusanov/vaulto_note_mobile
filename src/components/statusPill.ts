@@ -10,7 +10,8 @@ import { spacing } from '../theme/spacing';
  */
 export const statusPillStyle = () => ({
     alignSelf: 'center' as const,
-    maxWidth: 560,
+    // Never wider than the screen (large text, long languages): the text wraps.
+    maxWidth: '100%' as const,
     minHeight: 40,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,

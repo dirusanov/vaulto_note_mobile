@@ -792,7 +792,9 @@
       "enabled": "Ahora las grabaciones se transcriben en este dispositivo",
       "offlineTitle": "Trabaja sin internet",
       "offlineDesc": "Tu última grabación se guardó sin texto porque no había internet. Descarga el modelo de voz una vez y las grabaciones se convertirán en texto incluso sin conexión.",
-      "offlineReady": "Listo: las grabaciones se convierten en texto incluso sin internet"
+      "offlineReady": "Listo: las grabaciones se convierten en texto incluso sin internet",
+      "offlineNotice": "Texto incluso sin internet: descarga el modelo de voz",
+      "suggestNotice": "Transcripción gratis en este dispositivo"
     },
     "recordings": {
       "addText": "Añadir texto",
@@ -1174,7 +1176,8 @@
     "outdent": "Reducir sangría",
     "quote": "Cita",
     "hideKeyboard": "Ocultar teclado",
-    "dictateInstruction": "Dictar la instrucción"
+    "dictateInstruction": "Dictar la instrucción",
+    "tapToDismiss": "Toca para cerrar"
   },
   "ask": {
     "title": "Pregunta a tus notas",

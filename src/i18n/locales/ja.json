@@ -788,7 +788,9 @@
       "enabled": "録音はこの端末で文字起こしされるようになりました",
       "offlineTitle": "オフラインでも使う",
       "offlineDesc": "インターネットがなかったため、前回の録音は文字なしで保存されました。音声モデルを一度ダウンロードすれば、オフラインでも録音が文字になります。",
-      "offlineReady": "完了：インターネットがなくても録音が文字になります"
+      "offlineReady": "完了：インターネットがなくても録音が文字になります",
+      "offlineNotice": "オフラインでも文字に：音声モデルを入手",
+      "suggestNotice": "この端末で無料の文字起こし"
     },
     "recordings": {
       "addText": "テキストを追加",
@@ -1166,7 +1168,8 @@
     "outdent": "インデントを減らす",
     "quote": "引用",
     "hideKeyboard": "キーボードを閉じる",
-    "dictateInstruction": "指示を音声で入力"
+    "dictateInstruction": "指示を音声で入力",
+    "tapToDismiss": "タップして閉じる"
   },
   "ask": {
     "title": "ノートに質問",

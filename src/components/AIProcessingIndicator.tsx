@@ -27,6 +27,8 @@ interface AIProcessingIndicatorProps {
     tasks: AIActiveTask[];
     onCancelTask?: (taskId: string) => void;
     transcribing?: boolean;
+    /** A notice holds the slot for now: hidden, but its clock keeps running. */
+    suppressed?: boolean;
 }
 
 const formatElapsed = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -41,6 +43,7 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     tasks = [],
     onCancelTask,
     transcribing = false,
+    suppressed = false,
 }) => {
     const { t } = useTranslation();
     const [elapsed, setElapsed] = useState(0);
@@ -71,11 +74,11 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     }
 
     // While fading out after the work ended, keep saying the last thing.
-    const lastRef = useRef({ label, cancellable: false, spinner: false });
+    const lastRef = useRef({ label, taskIds: [] as string[], spinner: false });
     if (active) {
         lastRef.current = {
             label,
-            cancellable: workTasks.length > 0 && !!onCancelTask,
+            taskIds: onCancelTask ? workTasks.map((task) => task.id) : [],
             spinner: workTasks.length > 0,
         };
     }
@@ -91,7 +94,7 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
         if (!shown) announcedRef.current = false;
     }, [shown]);
 
-    if (!shown) return null;
+    if (!shown || suppressed) return null;
 
     return (
         <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} style={styles.pill}>
@@ -101,11 +104,12 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
                 <MaterialIcons name="graphic-eq" size={18} color={colors.primary} />
             )}
             <Text style={styles.text} numberOfLines={1}>{content.label}</Text>
-            {content.cancellable && (
+            {content.taskIds.length > 0 && (
                 <TouchableOpacity
                     accessibilityRole="button"
                     accessibilityLabel={t('a11y.cancelTask', 'Cancel task')}
-                    onPress={() => workTasks.forEach((task) => onCancelTask?.(task.id))}
+                    // The ids it showed, also while it fades out after the work ended.
+                    onPress={() => content.taskIds.forEach((id) => onCancelTask?.(id))}
                     hitSlop={8}
                     style={styles.cancel}
                 >

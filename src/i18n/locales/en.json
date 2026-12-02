@@ -791,7 +791,9 @@
       "enabled": "Recordings are now transcribed on this device",
       "offlineTitle": "Work without internet",
       "offlineDesc": "Your last recording was saved without text because there was no internet. Download the speech model once and recordings turn into text even offline.",
-      "offlineReady": "Done: recordings now turn into text even without internet"
+      "offlineReady": "Done: recordings now turn into text even without internet",
+      "offlineNotice": "Text even without internet: get the speech model",
+      "suggestNotice": "Free transcription on this device"
     },
     "recordings": {
       "addText": "Add text",
@@ -1173,7 +1175,8 @@
     "outdent": "Decrease indent",
     "quote": "Quote",
     "hideKeyboard": "Hide keyboard",
-    "dictateInstruction": "Say the instruction"
+    "dictateInstruction": "Say the instruction",
+    "tapToDismiss": "Tap to dismiss"
   },
   "ask": {
     "title": "Ask your notes",

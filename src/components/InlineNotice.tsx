@@ -54,12 +54,16 @@ export const InlineNotice = ({ message, actions = [], onDismiss, dismissible = f
         </TouchableOpacity>
     ));
     const pill = (
-        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} key={message}>
+        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} key={message} style={styles.bounds}>
             <Pressable
                 onPress={actions.length === 0 ? onDismiss : undefined}
                 disabled={actions.length > 0}
+                // With buttons inside, the pill is only a container: VoiceOver must
+                // reach "Retry", "Insert as text" and Close one by one.
+                accessible={actions.length === 0}
+                accessibilityRole={actions.length === 0 ? 'button' : undefined}
+                accessibilityHint={actions.length === 0 ? t('a11y.tapToDismiss', 'Tap to dismiss') : undefined}
                 style={[styles.pill, !actionsInline && styles.pillStacked]}
-                accessibilityLiveRegion={docked ? undefined : 'polite'}
             >
                 <View style={styles.row}>
                     <Text style={styles.message} numberOfLines={actionsInline ? 2 : 3}>{message}</Text>
@@ -95,6 +99,12 @@ export const InlineNotice = ({ message, actions = [], onDismiss, dismissible = f
 };
 
 const styles = createStyles(() => ({
+    // Bounded by the slot (screen width minus margins), up to 560 on tablets.
+    bounds: {
+        maxWidth: 560,
+        width: '100%',
+        alignItems: 'center',
+    },
     wrapper: {
         position: 'absolute',
         left: spacing.m,

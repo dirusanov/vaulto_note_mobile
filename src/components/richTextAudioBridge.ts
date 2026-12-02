@@ -290,7 +290,9 @@ const buildAudioEmbedRuntimeJs = () => `
     } else if (x <= PLAY_END) {
       action = 'toggle';
     } else {
-      action = 'toggle';
+      // Only the round Play button plays: a tap on the waveform or an empty
+      // part of the card (aiming for the text nearby) never starts the audio.
+      return;
     }
 
     event.preventDefault();

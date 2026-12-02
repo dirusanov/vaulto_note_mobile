@@ -788,7 +788,9 @@
       "enabled": "现在录音会在此设备上转写",
       "offlineTitle": "无需网络也能用",
       "offlineDesc": "由于没有网络，上一段录音保存时没有文字。下载一次语音模型，离线也能把录音转成文字。",
-      "offlineReady": "完成：现在没有网络也能把录音转成文字"
+      "offlineReady": "完成：现在没有网络也能把录音转成文字",
+      "offlineNotice": "离线也能转文字：下载语音模型",
+      "suggestNotice": "在本设备上免费转写"
     },
     "recordings": {
       "addText": "插入文字",
@@ -1166,7 +1168,8 @@
     "outdent": "减少缩进",
     "quote": "引用",
     "hideKeyboard": "隐藏键盘",
-    "dictateInstruction": "说出指令"
+    "dictateInstruction": "说出指令",
+    "tapToDismiss": "轻点以关闭"
   },
   "ask": {
     "title": "询问笔记",

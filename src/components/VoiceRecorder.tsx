@@ -878,7 +878,10 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     const explanationShown = !panelOpen && !confirmDiscard && !showModelMissingWarning && (
         isInstruction
         || (!!hintKind && firstUseKinds.includes(hintKind))
-        || routeInfo?.tone === 'warning'
+        // Offline is said once, by the caption under the timer ("Text when
+        // online"); a box repeating it twice more was noise. No speech model
+        // still gets the box: there is something to do about it.
+        || (routeInfo?.tone === 'warning' && route?.transcription !== 'later')
     );
     const recorderDetailsShown = panelOpen || confirmDiscard || showModelMissingWarning || explanationShown;
     // What Done does, unless the To text row already carries the generic line.

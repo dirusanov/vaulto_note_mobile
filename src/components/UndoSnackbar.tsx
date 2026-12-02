@@ -34,11 +34,13 @@ export const UndoSnackbar = ({ message, onUndo, actionLabel, docked = false }: U
     useEffect(() => { announceNotice(message); }, [message]);
     if (!message) return null;
     const pill = (
-        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} key={message} style={styles.pill}>
-            <Text style={styles.message} numberOfLines={2}>{message}</Text>
-            <TouchableOpacity onPress={onUndo} style={styles.undoButton} accessibilityRole="button">
-                <Text style={styles.undo}>{actionLabel || t('edit.versions.undo', 'Undo')}</Text>
-            </TouchableOpacity>
+        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} key={message} style={styles.bounds}>
+            <View style={styles.pill}>
+                <Text style={styles.message} numberOfLines={3}>{message}</Text>
+                <TouchableOpacity onPress={onUndo} style={styles.undoButton} accessibilityRole="button">
+                    <Text style={styles.undo}>{actionLabel || t('edit.versions.undo', 'Undo')}</Text>
+                </TouchableOpacity>
+            </View>
         </Animated.View>
     );
     if (docked) return pill;
@@ -54,6 +56,12 @@ export const UndoSnackbar = ({ message, onUndo, actionLabel, docked = false }: U
 };
 
 const styles = createStyles(() => ({
+    // Bounded by the slot (screen width minus margins), up to 560 on tablets.
+    bounds: {
+        maxWidth: 560,
+        width: '100%',
+        alignItems: 'center',
+    },
     wrapper: {
         position: 'absolute',
         left: spacing.m,

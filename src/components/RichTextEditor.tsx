@@ -175,16 +175,17 @@ const getChecklistCss = (baseFontSize: number, checklistScaleFactor: number) => 
     const checklistRowPitch = Math.max(44, checklistLineHeight + Math.round(baseFontSize * 0.2 * checklistScaleFactor));
     const checklistItemSpacing = Math.max(4, checklistRowPitch - checklistLineHeight);
     const checkboxHitVertical = Math.max(0, Math.floor((checklistRowPitch - checkboxSize) / 2));
-    // The editor's left edge is 4 px away (the list's own padding), so the
-    // width comes from the right: the gap plus the first letter or so, 44 px in all.
-    const checkboxHitStart = 4;
-    const checkboxHitEnd = Math.max(checkboxSpacing, 44 - checkboxSize - checkboxHitStart);
+    // Room on the left for the finger (the list is indented by it), the gap on
+    // the right: the target never covers the item text, so tapping a word edits it.
+    const checklistIndent = 14;
+    const checkboxHitStart = checklistIndent;
+    const checkboxHitEnd = Math.max(0, checkboxSpacing - 1);
 
     return `
   .ProseMirror ul[data-type="taskList"] {
     list-style: none;
     margin: 0;
-    padding-left: 0.25rem;
+    padding-left: ${checklistIndent}px;
     max-width: 100%;
   }
 
@@ -229,6 +230,14 @@ const getChecklistCss = (baseFontSize: number, checklistScaleFactor: number) => 
     border: none;
     opacity: 0;
     cursor: pointer;
+  }
+
+  /* Not over the line above the list or below it. */
+  .ProseMirror ul[data-type="taskList"] > li:first-child > label > input {
+    top: -${Math.min(checkboxHitVertical, checkboxTopOffset)}px;
+  }
+  .ProseMirror ul[data-type="taskList"] > li:last-child > label > input {
+    bottom: -${Math.min(checkboxHitVertical, Math.max(0, checklistLineHeight - checkboxSize - checkboxTopOffset))}px;
   }
 
   .ProseMirror ul[data-type="taskList"] li > label > span {

@@ -792,7 +792,9 @@
       "enabled": "Les enregistrements sont désormais transcrits sur cet appareil",
       "offlineTitle": "Travaillez sans internet",
       "offlineDesc": "Votre dernier enregistrement a été sauvegardé sans texte faute d’internet. Téléchargez le modèle vocal une fois et vos enregistrements seront transcrits même hors ligne.",
-      "offlineReady": "C’est fait : les enregistrements sont transcrits même sans internet"
+      "offlineReady": "C’est fait : les enregistrements sont transcrits même sans internet",
+      "offlineNotice": "Du texte même hors ligne : téléchargez le modèle vocal",
+      "suggestNotice": "Transcription gratuite sur cet appareil"
     },
     "recordings": {
       "addText": "Ajouter le texte",
@@ -1174,7 +1176,8 @@
     "outdent": "Diminuer le retrait",
     "quote": "Citation",
     "hideKeyboard": "Masquer le clavier",
-    "dictateInstruction": "Dicter l'instruction"
+    "dictateInstruction": "Dicter l'instruction",
+    "tapToDismiss": "Touchez pour fermer"
   },
   "ask": {
     "title": "Interroger vos notes",
