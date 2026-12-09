@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FadeIn, FadeOut } from 'react-native-reanimated';
+import { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 
@@ -12,14 +12,14 @@ export const statusPillStyle = () => ({
     alignSelf: 'center' as const,
     // Never wider than the screen (large text, long languages): the text wraps.
     maxWidth: '100%' as const,
-    minHeight: 40,
+    minHeight: 48,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     gap: spacing.s,
     paddingStart: spacing.m,
     paddingEnd: spacing.m,
-    paddingVertical: spacing.xs,
-    borderRadius: 20,
+    paddingVertical: spacing.s,
+    borderRadius: 24,
     // Opaque: Android draws an elevation shadow through a translucent fill as a grey box.
     backgroundColor: colors.surfaceElevated,
     borderWidth: isDarkScheme() ? 1 : 0,
@@ -36,6 +36,8 @@ export const statusPillText = () => ({
     color: colors.text,
     fontSize: 14,
     lineHeight: 20,
+    // Android adds font padding above the glyphs: the text would sit high next to icons.
+    includeFontPadding: false,
 });
 
 export const statusPillAction = () => ({
@@ -48,6 +50,8 @@ export const statusPillAction = () => ({
 /** Calm in and out: no spring, no slide from far away. */
 export const STATUS_PILL_ENTERING = FadeIn.duration(160);
 export const STATUS_PILL_EXITING = FadeOut.duration(140);
+/** Progress rises a little into place, like the original loader card. */
+export const STATUS_LOADER_ENTERING = FadeInDown.duration(260);
 
 /**
  * Shown only after `showDelay` (quick work never flashes a pill) and kept for

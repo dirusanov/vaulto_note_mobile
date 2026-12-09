@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Text, TouchableOpacity, ActivityIndicator } from 'react-native';
-import Animated from 'react-native-reanimated';
+import { Text, TouchableOpacity, ActivityIndicator, View } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
+import { spacing } from '../theme/spacing';
 import { createStyles } from '../theme/createStyles';
 import { announceNotice } from '../utils/screenReader';
 import {
-    STATUS_PILL_ENTERING,
+    STATUS_LOADER_ENTERING,
     STATUS_PILL_EXITING,
     statusPillStyle,
     statusPillText,
@@ -34,9 +35,9 @@ interface AIProcessingIndicatorProps {
 const formatElapsed = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /**
- * One small floating pill above the microphone while something is being done:
- * "Transcribing…", then "Working…" for a voice command. One line, no details
- * about where it runs, and it never takes layout space, so the note stays put.
+ * A floating card above the microphone while something is being done: a
+ * breathing waveform for "Transcribing…", a spinner with the spoken request
+ * for a voice command. It never takes layout space, so the note stays put.
  */
 export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     visible,
@@ -60,24 +61,29 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
         return () => clearInterval(timer);
     }, [transcriptionActive]);
 
-    let label: string;
+    // Title, and for a voice command the request itself, quoted underneath.
+    let title: string;
+    let detail = '';
     if (workTasks.length > 1) {
-        label = t('aux.aiWorkingCount', 'Working · {{count}}', { count: workTasks.length });
+        title = t('aux.aiWorkingCount', 'Working · {{count}}', { count: workTasks.length });
     } else if (workTasks.length === 1 && workTasks[0].kind === 'improvement' && workTasks[0].text) {
-        label = `${workTasks[0].text}…`;
+        title = `${workTasks[0].text}…`;
     } else if (workTasks.length === 1) {
-        label = t('aux.aiWorkingShort', 'Working…');
+        title = t('aux.aiWorking', 'Working on your text…');
+        if (workTasks[0].text) detail = t('edit.tasks.quoted', '“{{quote}}”', { quote: workTasks[0].text });
     } else {
-        // Long recordings: a quiet clock says it is still going.
-        label = t('voice.transcribing', 'Transcribing…')
-            + (elapsed >= 10 ? ` ${formatElapsed(elapsed)}` : '');
+        title = t('voice.transcribing', 'Transcribing…');
     }
+    // Long recordings: a quiet clock says it is still going (its own slot, so the pill does not jump).
+    const clock = workTasks.length === 0 && elapsed >= 10 ? formatElapsed(elapsed) : '';
 
     // While fading out after the work ended, keep saying the last thing.
-    const lastRef = useRef({ label, taskIds: [] as string[], spinner: false });
+    const lastRef = useRef({ title, detail, clock, taskIds: [] as string[], spinner: false });
     if (active) {
         lastRef.current = {
-            label,
+            title,
+            detail,
+            clock,
             taskIds: onCancelTask ? workTasks.map((task) => task.id) : [],
             spinner: workTasks.length > 0,
         };
@@ -89,7 +95,7 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     useEffect(() => {
         if (shown && !announcedRef.current) {
             announcedRef.current = true;
-            announceNotice(lastRef.current.label);
+            announceNotice(lastRef.current.title);
         }
         if (!shown) announcedRef.current = false;
     }, [shown]);
@@ -97,13 +103,23 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     if (!shown || suppressed) return null;
 
     return (
-        <Animated.View entering={STATUS_PILL_ENTERING} exiting={STATUS_PILL_EXITING} style={styles.pill}>
-            {content.spinner ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-            ) : (
-                <MaterialIcons name="graphic-eq" size={18} color={colors.primary} />
-            )}
-            <Text style={styles.text} numberOfLines={1}>{content.label}</Text>
+        <Animated.View entering={STATUS_LOADER_ENTERING} exiting={STATUS_PILL_EXITING} style={styles.card}>
+            <View style={styles.icon}>
+                {content.spinner ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                    <PulsingWave />
+                )}
+            </View>
+            <View style={styles.textColumn}>
+                <View style={styles.titleRow}>
+                    <Text style={styles.title} numberOfLines={1}>{content.title}</Text>
+                    {!!content.clock && <Text style={styles.clock}>{content.clock}</Text>}
+                </View>
+                {!!content.detail && (
+                    <Text style={styles.detail} numberOfLines={1}>{content.detail}</Text>
+                )}
+            </View>
             {content.taskIds.length > 0 && (
                 <TouchableOpacity
                     accessibilityRole="button"
@@ -111,6 +127,7 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
                     // The ids it showed, also while it fades out after the work ended.
                     onPress={() => content.taskIds.forEach((id) => onCancelTask?.(id))}
                     hitSlop={8}
+                    activeOpacity={0.7}
                     style={styles.cancel}
                 >
                     <MaterialIcons name="close" size={18} color={colors.textSecondary} />
@@ -120,15 +137,74 @@ export const AIProcessingIndicator: React.FC<AIProcessingIndicatorProps> = ({
     );
 };
 
+/** The waveform breathes while speech is being turned into text. */
+const PulsingWave = () => {
+    const scale = useSharedValue(1);
+    useEffect(() => {
+        scale.value = withRepeat(withTiming(1.2, { duration: 800, easing: Easing.inOut(Easing.ease) }), -1, true);
+        return () => cancelAnimation(scale);
+    }, [scale]);
+    const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+    return (
+        <Animated.View style={style}>
+            <MaterialIcons name="graphic-eq" size={22} color={colors.primary} />
+        </Animated.View>
+    );
+};
+
 const styles = createStyles(() => ({
-    pill: statusPillStyle(),
-    text: statusPillText(),
-    cancel: {
-        width: 36,
-        height: 36,
+    card: {
+        ...statusPillStyle(),
+        minHeight: 56,
+        minWidth: 220,
+        borderRadius: 28,
+        paddingStart: spacing.m,
+        paddingEnd: spacing.s,
+        paddingVertical: spacing.s,
+        gap: spacing.m,
+    },
+    icon: {
+        width: 24,
+        height: 24,
         alignItems: 'center',
         justifyContent: 'center',
-        marginVertical: -4,
-        marginEnd: -10,
+    },
+    textColumn: {
+        flexShrink: 1,
+        flexGrow: 1,
+        justifyContent: 'center',
+        // Room on the end when there is no cancel button.
+        paddingEnd: spacing.s,
+    },
+    titleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.s,
+    },
+    title: {
+        ...statusPillText(),
+        fontWeight: '600',
+    },
+    clock: {
+        color: colors.textSecondary,
+        fontSize: 13,
+        lineHeight: 18,
+        fontVariant: ['tabular-nums'],
+        includeFontPadding: false,
+    },
+    detail: {
+        color: colors.textSecondary,
+        fontSize: 13,
+        lineHeight: 18,
+        marginTop: 2,
+        includeFontPadding: false,
+    },
+    cancel: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: colors.backgroundSecondary,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
 }));

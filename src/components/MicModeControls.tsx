@@ -84,8 +84,8 @@ export const micHintKind = ({ route, mode, meeting, transcribe }: {
     if (!transcribe || route.transcription === 'audio_only') return 'audioOnly';
     if (meeting) return 'meeting';
     if (mode === 'edit') return route.agent === 'device' ? 'editDevice' : 'editCloud';
-    if (mode === 'dictate') return 'dictate';
-    return 'toText';
+    // Plain dictation to text is what everyone expects: no first-use note for it.
+    return null;
 };
 
 /** What Done will do with the words, for the chosen mode and route. */

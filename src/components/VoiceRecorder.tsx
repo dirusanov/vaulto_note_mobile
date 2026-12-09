@@ -894,12 +894,16 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     const routeSaysOutcome = !!route && (route.transcription === 'later'
         || route.transcription === 'audio_only'
         || route.transcription === 'device_model_missing');
-    const panelOutcome = panelOutcomeText && panelOutcomeText !== genericOutcome && !routeSaysOutcome ? panelOutcomeText : null;
-    const toTextDescription = panelOutcome || routeSaysOutcome
+    // Plain dictation needs no line: "Word for word" only restated the obvious.
+    const panelOutcome = panelOutcomeText && panelOutcomeText !== genericOutcome && !routeSaysOutcome && shownMode !== 'dictate'
+        ? panelOutcomeText
+        : null;
+    // "To text" says what it does; only the unusual state (audio only) is spelled out.
+    const toTextDescription = panelOutcome || routeSaysOutcome || transcribe
         ? null
-        : transcribe
-            ? genericOutcome
-            : t("voice.audioOnlyHint", "Saved as audio only, without text");
+        : t("voice.audioOnlyHint", "Saved as audio only, without text");
+    // The usual route (Vaulto cloud, this device) goes unsaid in the panel too.
+    const panelRouteShown = hasRouteContext && !!route && routeIsNotable(route.transcription);
     const togglePanel = () => {
         haptics.selection();
         setPanelOpen((prev) => !prev);
@@ -955,16 +959,16 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
 
                                     {/* One processing statement and, only when it adds
                                         information, one outcome for the selected mode. */}
-                                    {hasRouteContext && (
+                                    {(panelRouteShown || (hasRouteContext && !!panelOutcome)) && (
                                         <View style={styles.panelRoute} accessible accessibilityLiveRegion="polite">
-                                            <View style={styles.panelRouteLine}>
+                                            {panelRouteShown && <View style={styles.panelRouteLine}>
                                                 <MaterialIcons
                                                     name={routeInfo?.icon ?? 'cloud-queue'}
                                                     size={18}
                                                     color={routeInfo?.tone === 'warning' ? colors.warning : colors.primary}
                                                 />
                                                 <Text style={styles.panelRouteText}>{routeInfo?.text ?? ' '}</Text>
-                                            </View>
+                                            </View>}
                                             {!!panelOutcome && (
                                                 <Text style={styles.panelOutcome}>{panelOutcome}</Text>
                                             )}
