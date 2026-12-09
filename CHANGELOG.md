@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.118] - 2026-12-09
+
+### Changed
+- Transcription and voice commands show a floating card above the microphone again, as before 1.0.113: a breathing waveform while speech turns into text, and for a voice command your request in quotes with a cancel button. The note no longer jumps down and back while it works.
+- Fewer notices around recordings: no "Tap a sentence to hear it" banner, no "Transcribe on your device" dialog over the note (a quiet suggestion with Download instead), no "Word for word" or "Vaulto cloud" lines in the recorder.
+- The version chip sits in the date row instead of its own row above the text.
+
+### Fixed
+- Audio plays only from a Play button; tapping a waveform or a player card no longer starts it.
+- Checklist boxes, chips and recorder buttons have finger-sized touch targets.
+- Notices never run off the screen with large text or long languages.
+
 ## [1.0.117] - 2026-12-01
 
 ### Fixed
