@@ -140,6 +140,11 @@ export const authApi = {
         return response.data;
     },
 
+    completeAppleLogin: async (code: string, nonce: string, fullName: string | null): Promise<LoginResult> => {
+        const response = await authClient.post('/auth/apple/login', { code, nonce, full_name: fullName });
+        return response.data;
+    },
+
     acceptLegal: async (legalToken: string): Promise<AuthTokens> => {
         const response = await authClient.post('/auth/legal/accept', {
             legal_token: legalToken,

@@ -28,6 +28,7 @@
           }
         }
       },
+      "usesAppleSignIn": true,
       "bundleIdentifier": "com.vaultonotemobile"
     },
     "android": {
@@ -51,6 +52,7 @@
     },
     "scheme": "vaultonote",
     "plugins": [
+      "expo-apple-authentication",
       [
         "expo-dev-client",
         {

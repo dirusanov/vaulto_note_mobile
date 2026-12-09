@@ -8,15 +8,16 @@ interface Props {
     title: string;
     icon?: ReactNode;
     loading?: boolean;
+    disabled?: boolean;
     onPress: () => void;
 }
 
-export const AuthProviderButton = ({ title, icon, loading = false, onPress }: Props) => {
+export const AuthProviderButton = ({ title, icon, loading = false, disabled = false, onPress }: Props) => {
     return (
         <TouchableOpacity
-            style={[styles.button, loading && styles.buttonDisabled]}
+            style={[styles.button, (loading || disabled) && styles.buttonDisabled]}
             onPress={onPress}
-            disabled={loading}
+            disabled={loading || disabled}
             activeOpacity={0.85}
         >
             {loading ? (

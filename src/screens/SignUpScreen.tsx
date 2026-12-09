@@ -12,21 +12,17 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { SocialSignInButtons } from '../components/SocialSignInButtons';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing } from '../theme/spacing';
 import { MaterialIcons } from '@expo/vector-icons';
-import { authApi, LoginResult } from '../api/auth';
-import { useAuth } from '../hooks/useAuth';
-import { useGoogleOAuth } from '../hooks/useGoogleOAuth';
-import { AuthProviderButton } from '../components/AuthProviderButton';
-import { GoogleLogo } from '../components/GoogleLogo';
+import { authApi } from '../api/auth';
 import { getErrorMessage } from '../utils/errorMessage';
 import { createStyles } from '../theme/createStyles';
 import { rtlFlip } from '../i18n/direction';
 import { appAlert } from '../components/AppAlert';
-import { finishSignIn } from '../navigation/finishSignIn';
 import { useFormKeyboard } from '../hooks/useFormKeyboard';
 
 export const SignUpScreen = () => {
@@ -38,35 +34,15 @@ export const SignUpScreen = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [socialBusy, setSocialBusy] = useState(false);
     const [termsAccepted, setTermsAccepted] = useState(false);
     const form = useFormKeyboard();
     const emailRef = useRef<TextInput>(null);
     const passwordRef = useRef<TextInput>(null);
     const confirmRef = useRef<TextInput>(null);
-    const { signIn } = useAuth();
-    const { signInWithGoogle, loading: googleLoading } = useGoogleOAuth();
-
-    // Google creates the account on first sign-in; new users accept the terms
-    // on the LegalAcceptance screen, so the checkbox below is not needed here.
-    const handleGoogle = async () => {
-        try {
-            const result: LoginResult | null | undefined = await signInWithGoogle();
-            if (!result) return;
-            if (result.needs_legal_acceptance && result.legal_token) {
-                navigation.navigate('LegalAcceptance', { legalToken: result.legal_token, provider: 'google' });
-                return;
-            }
-            if (!result.access_token || !result.refresh_token) {
-                throw new Error('Invalid login response');
-            }
-            await signIn(result.access_token, result.refresh_token);
-            finishSignIn(navigation, () => navigation.navigate('NotesList'));
-        } catch (err) {
-            appAlert(t("auth.googleSignInFailed"), getErrorMessage(err, t("auth.googleSignInFailed")));
-        }
-    };
 
     const handleSignUp = async () => {
+        if (loading || socialBusy) return;
         if (!email || !password || !confirmPassword) {
             appAlert(t("common.errorTitle"), t("common.fillFields"));
             return;
@@ -135,13 +111,7 @@ export const SignUpScreen = () => {
                     </View>
 
                     <View style={styles.form}>
-                        {/* One tap beats typing a password: Google first. */}
-                        <AuthProviderButton
-                            title="Google"
-                            icon={<GoogleLogo size={20} />}
-                            onPress={handleGoogle}
-                            loading={googleLoading}
-                        />
+                        <SocialSignInButtons disabled={loading} onBusyChange={setSocialBusy} />
 
                         <View style={styles.separator}>
                             <View style={styles.separatorLine} />
@@ -278,7 +248,7 @@ export const SignUpScreen = () => {
                         <TouchableOpacity
                             style={[styles.button, loading && styles.buttonDisabled]}
                             onPress={handleSignUp}
-                            disabled={loading}
+                            disabled={loading || socialBusy}
                         >
                             <Text style={styles.buttonText}>
                                 {loading ? t("auth.creatingAccount", "Creating account...") : t("auth.signUp", "Sign Up")}

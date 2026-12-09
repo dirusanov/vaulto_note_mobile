@@ -21,6 +21,7 @@ const isPublicAuthEndpoint = (requestUrl: string): boolean => {
         '/auth/confirm',
         '/auth/password-reset/request',
         '/auth/password-reset/confirm',
+        '/auth/apple/login',
         '/auth/google/login',
         '/auth/google/callback',
         '/auth/anonymous',

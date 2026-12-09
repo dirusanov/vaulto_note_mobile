@@ -41,6 +41,7 @@ export const LegalAcceptanceScreen = () => {
     const [loading, setLoading] = useState(false);
 
     const providerLabel = useMemo(() => {
+        if (provider === 'apple') return 'Apple';
         if (provider === 'google') return 'Google';
         if (provider === 'email') return 'Email';
         return t("common.thisMethod", "this method");

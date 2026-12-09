@@ -12,23 +12,20 @@ import {
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { SocialSignInButtons } from '../components/SocialSignInButtons';
 import { ScreenContainer } from '../components/ScreenContainer';
 
-import { AuthProviderButton } from '../components/AuthProviderButton';
 import { colors } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 
-import { useAuth } from '../hooks/useAuth';
 import { getErrorMessage } from '../utils/errorMessage';
-import { useGoogleOAuth } from '../hooks/useGoogleOAuth';
-import { authApi, LoginResult } from '../api/auth';
+import { authApi } from '../api/auth';
 import { MaterialIcons } from '@expo/vector-icons';
 import { createStyles } from '../theme/createStyles';
 import { rtlFlip } from '../i18n/direction';
-import { GoogleLogo } from '../components/GoogleLogo';
 import { appAlert } from '../components/AppAlert';
 import { storage } from '../utils/storage';
-import { finishSignIn } from '../navigation/finishSignIn';
+import { useCompleteSignIn } from '../navigation/useCompleteSignIn';
 import { useFormKeyboard } from '../hooks/useFormKeyboard';
 
 // Trial minutes a new account gets: the registration plan on the gateway
@@ -39,8 +36,6 @@ export const SignInScreen = () => {
     const { t } = useTranslation();
     const navigation = useNavigation<NativeStackNavigationProp<any>>();
     const route = useRoute<any>();
-    const { signIn } = useAuth();
-    const { signInWithGoogle, loading: googleLoading } = useGoogleOAuth();
 
     // Coming from email verification, or signed out with notes kept on the device:
     // that person has an account, so "welcome back" fits. Everyone else is most
@@ -56,30 +51,15 @@ export const SignInScreen = () => {
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [socialBusy, setSocialBusy] = useState(false);
     const form = useFormKeyboard();
     const emailRef = useRef<TextInput>(null);
     const passwordRef = useRef<TextInput>(null);
 
-    const handlePostLogin = async (result: LoginResult, provider: 'google' | 'email') => {
-        if (result.needs_legal_acceptance) {
-            if (!result.legal_token) {
-                throw new Error('Missing legal acceptance token');
-            }
-            navigation.navigate('LegalAcceptance', {
-                legalToken: result.legal_token,
-                provider,
-            });
-            return;
-        }
-        if (!result.access_token || !result.refresh_token) {
-            throw new Error('Invalid login response');
-        }
-        await signIn(result.access_token, result.refresh_token);
-        // Back where the sign-in was asked for (e.g. Ask your notes), else the library.
-        finishSignIn(navigation, () => navigation.navigate('NotesList'));
-    };
+    const completeSignIn = useCompleteSignIn();
 
     const handleEmailSignIn = async () => {
+        if (loading || socialBusy) return;
         if (!email || !password) {
             appAlert(t("common.errorTitle"), t("common.fillFields"));
             return;
@@ -88,24 +68,12 @@ export const SignInScreen = () => {
         setLoading(true);
         try {
             const result = await authApi.login(email, password);
-            await handlePostLogin(result, 'email');
+            await completeSignIn(result, 'email');
         } catch (err) {
             const message = getErrorMessage(err, t("auth.signInFailed"));
             appAlert(t("auth.signInFailed"), message);
         } finally {
             setLoading(false);
-        }
-    };
-
-    const handleGoogleSignIn = async () => {
-        try {
-            const result = await signInWithGoogle();
-            if (result) {
-                await handlePostLogin(result, 'google');
-            }
-        } catch (err) {
-            const message = getErrorMessage(err, t("auth.googleSignInFailed"));
-            appAlert(t("auth.googleSignInFailed"), message);
         }
     };
 
@@ -154,13 +122,7 @@ export const SignInScreen = () => {
                         )}
 
                         <View style={styles.buttonContainer}>
-                            {/* One tap beats typing a password: Google first. */}
-                            <AuthProviderButton
-                                title="Google"
-                                icon={<GoogleLogo size={20} />}
-                                onPress={handleGoogleSignIn}
-                                loading={googleLoading}
-                            />
+                            <SocialSignInButtons disabled={loading} onBusyChange={setSocialBusy} />
 
                             <View style={styles.separator}>
                                 <View style={styles.separatorLine} />
@@ -236,7 +198,7 @@ export const SignInScreen = () => {
                             <TouchableOpacity
                                 style={[styles.button, loading && styles.buttonDisabled]}
                                 onPress={handleEmailSignIn}
-                                disabled={loading}
+                                disabled={loading || socialBusy}
                             >
                                 <Text style={styles.buttonText}>
                                     {loading ? t("auth.signingIn", "Signing in...") : t("auth.signIn", "Sign In")}
