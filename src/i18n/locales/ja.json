@@ -1513,6 +1513,8 @@
       "send": "送信",
       "speak": "話す",
       "listening": "聞いています… タップで送信",
+      "listeningAuto": "やりたいことを話してください。話し終えると送信されます",
+      "typeInstead": "入力する",
       "hearing": "言葉を認識中…",
       "thinking": "ページを見ています…",
       "addedToNote": "ノートに追加しました",

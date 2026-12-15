@@ -22,16 +22,38 @@ type Props = {
     onClose: () => void;
     canTakeBack: (turnId: number) => boolean;
     onTakeBack: (turnId: number) => void;
+    /** Start listening as soon as the panel opens: say it, stop talking, done. */
+    autoListen?: boolean;
 };
 
 type MicState = 'idle' | 'recording' | 'transcribing';
+
+/** Speech is this much louder than the room's own noise (dB)… */
+const SPEECH_ABOVE_NOISE_DB = 12;
+/** …and never quieter than this (dBFS), so a silent room does not count its hiss. */
+const SPEECH_MIN_DB = -50;
+/** The noise floor moves this share of the way to a louder reading (a fan, traffic): a steady
+ *  sound stops counting as speech within ~3 s, while pauses between words pull the floor back down. */
+const NOISE_FOLLOW = 0.05;
+/** No real room is quieter than this (dBFS); digital silence would make any click "speech". */
+const QUIETEST_ROOM_DB = -70;
+/** Speech lasts: this many loud readings in a row (100 ms each); a lone click does not count. */
+const LOUD_READINGS = 2;
+/** After speech, this much quiet sends the request. */
+const QUIET_SENDS_MS = 1500;
+/** Nothing said this long after the mic opened: stop and let them type or tap. */
+const NOTHING_SAID_MS = 8000;
+const LONGEST_MS = 60000;
+
+/** Metering in dBFS to 0…1 for the level dot. */
+const levelOf = (db: number) => Math.min(1, Math.max(0, (db + 55) / 55));
 
 /**
  * The drawing assistant: one panel at the bottom of the canvas, the page stays
  * in view above it. Say or type anything; ready-made requests for a start.
  */
 export const InkAssistantSheet: React.FC<Props> = ({
-    turns, busy, hasSelection, micBusy, keyboardInset, onAsk, onCancel, onClose, canTakeBack, onTakeBack,
+    turns, busy, hasSelection, micBusy, keyboardInset, onAsk, onCancel, onClose, canTakeBack, onTakeBack, autoListen,
 }) => {
     const { t } = useTranslation();
     const [text, setText] = useState('');
@@ -71,26 +93,81 @@ export const InkAssistantSheet: React.FC<Props> = ({
 
     // A recording still running when the panel goes away is stopped and dropped.
     useEffect(() => () => {
+        if (watcher.current) clearInterval(watcher.current);
         if (micRef.current === 'recording') {
             void AudioService.stopRecording().catch(() => undefined);
         }
     }, []);
 
+    // When the voice started and when it was last heard: quiet after speech sends.
+    const voice = useRef({ startedAt: 0, spoke: false, lastLoudAt: 0, noise: Number.NaN, loudRun: 0 });
+    // Watches the voice while recording: started with the mic, not by a re-render.
+    const watcher = useRef<ReturnType<typeof setInterval> | null>(null);
+    const stopWatching = () => {
+        if (watcher.current) clearInterval(watcher.current);
+        watcher.current = null;
+    };
+    // The latest stop/drop, for the watcher's timer (it outlives the render that set it).
+    const actions = useRef<{ stop: () => void; drop: () => void }>({ stop: () => undefined, drop: () => undefined });
+
     const startMic = async () => {
-        if (micBusy || busy) return;
+        if (micBusy || busy || micRef.current !== 'idle') return;
         Keyboard.dismiss();
+        const now = Date.now();
+        voice.current = { startedAt: now, spoke: false, lastLoudAt: now, noise: Number.NaN, loudRun: 0 };
         try {
             setMic('recording');
-            await AudioService.startRecording((value) => setLevel(value));
+            micRef.current = 'recording';
+            stopWatching();
+            // Stop talking and it is sent; say nothing and the mic closes by itself.
+            watcher.current = setInterval(() => {
+                const { startedAt, spoke, lastLoudAt } = voice.current;
+                const at = Date.now();
+                if (spoke && at - lastLoudAt > QUIET_SENDS_MS) {
+                    actions.current.stop();
+                } else if (!spoke && at - startedAt > NOTHING_SAID_MS) {
+                    actions.current.drop();
+                } else if (at - startedAt > LONGEST_MS) {
+                    actions.current.stop();
+                }
+            }, 200);
+            await AudioService.startRecording((db) => {
+                setLevel(levelOf(db));
+                // The room's noise: the quietest level heard, slowly following a louder room.
+                // Speech is what stands out above it, so a noisy room still ends on a pause.
+                const v = voice.current;
+                const heard = Math.max(db, QUIETEST_ROOM_DB);
+                v.noise = Number.isNaN(v.noise) || heard < v.noise ? heard : v.noise + (heard - v.noise) * NOISE_FOLLOW;
+                v.loudRun = heard > Math.max(SPEECH_MIN_DB, v.noise + SPEECH_ABOVE_NOISE_DB) ? v.loudRun + 1 : 0;
+                if (v.loudRun >= LOUD_READINGS) {
+                    v.spoke = true;
+                    v.lastLoudAt = Date.now();
+                }
+            });
         } catch (error) {
             console.warn('[InkAI] mic failed', error);
+            stopWatching();
+            micRef.current = 'idle';
             setMic('idle');
         }
     };
 
-    const stopMic = async () => {
+    /** Stop listening and drop what was heard (they tapped a suggestion or chose to type). */
+    const dropMic = useCallback(async () => {
+        stopWatching();
         if (micRef.current !== 'recording') return;
+        micRef.current = 'idle';
+        setMic('idle');
+        setLevel(0);
+        await AudioService.stopRecording().catch(() => undefined);
+    }, []);
+
+    const stopMic = async () => {
+        stopWatching();
+        if (micRef.current !== 'recording') return;
+        micRef.current = 'transcribing';
         setMic('transcribing');
+        setLevel(0);
         try {
             const recording = await AudioService.stopRecording();
             if (!recording || recording.duration < 0.4) {
@@ -108,6 +185,15 @@ export const InkAssistantSheet: React.FC<Props> = ({
             setMic('idle');
         }
     };
+
+    actions.current = { stop: () => void stopMic(), drop: () => void dropMic() };
+
+    // Open the panel and it listens: no second tap.
+    useEffect(() => {
+        if (autoListen) void startMic();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
 
     const recording = mic === 'recording';
     const scopeLabel = hasSelection
@@ -130,7 +216,10 @@ export const InkAssistantSheet: React.FC<Props> = ({
                         {suggestions.map((label) => (
                             <TouchableOpacity
                                 key={label}
-                                onPress={() => send(label)}
+                                onPress={() => {
+                                    void dropMic();
+                                    send(label);
+                                }}
                                 style={[styles.chip, { borderColor: colors.border }]}
                                 accessibilityRole="button"
                             >
@@ -184,10 +273,18 @@ export const InkAssistantSheet: React.FC<Props> = ({
 
             <View style={[styles.inputRow, { borderColor: colors.border }]}>
                 {recording ? (
-                    <View style={styles.listening}>
-                        <View style={[styles.levelDot, { backgroundColor: colors.error, transform: [{ scale: 0.8 + Math.min(1, Math.max(0, level)) * 0.8 }] }]} />
-                        <Text style={[styles.listeningText, { color: colors.text }]}>{t('drawing.ai.listening', 'Listening… tap to send')}</Text>
-                    </View>
+                    <TouchableOpacity
+                        onPress={() => void dropMic()}
+                        style={styles.listening}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('drawing.ai.typeInstead', 'Type instead')}
+                    >
+                        <View style={[styles.levelDot, { backgroundColor: colors.error, transform: [{ scale: 0.8 + level * 0.8 }] }]} />
+                        <Text style={[styles.listeningText, { color: colors.text }]} numberOfLines={2}>
+                            {t('drawing.ai.listeningAuto', 'Say what to do — it is sent when you stop talking')}
+                        </Text>
+                        <MaterialCommunityIcons name="keyboard-outline" size={20} color={colors.textSecondary} />
+                    </TouchableOpacity>
                 ) : mic === 'transcribing' ? (
                     <View style={styles.listening}>
                         <ActivityIndicator size="small" color={colors.primary} />

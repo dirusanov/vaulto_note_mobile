@@ -1522,6 +1522,8 @@
       "send": "Senden",
       "speak": "Sprechen",
       "listening": "Ich höre… tippen zum Senden",
+      "listeningAuto": "Sag, was zu tun ist — es wird gesendet, sobald du aufhörst zu sprechen",
+      "typeInstead": "Lieber tippen",
       "hearing": "Erkenne deine Worte…",
       "thinking": "Sehe mir die Seite an…",
       "addedToNote": "Zur Notiz hinzugefügt",
