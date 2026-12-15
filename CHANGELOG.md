@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.119] - 2026-12-15
+
+### Added
+- Live text while you record: your words appear under the recorder as you speak, the last, still-uncertain words in gray. Recognition runs on the phone itself (Android 13+, iOS 17+), nothing is sent anywhere for it. The note still gets the full transcription after you finish; the live text is only a preview.
+
 ## [1.0.118] - 2026-12-09
 
 ### Changed
