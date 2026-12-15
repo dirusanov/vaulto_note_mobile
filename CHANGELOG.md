@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.120] - 2026-12-15
+
+### Fixed
+- The lasso keeps up with the pen: on Android the loop is drawn right under the pen or finger, like ink, and what it encloses is selected the moment you lift it, even on a full page. Before, the loop lagged and the app froze for a moment as the pen lifted.
+
 ## [1.0.119] - 2026-12-15
 
 ### Added
