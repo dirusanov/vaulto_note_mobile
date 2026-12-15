@@ -1540,7 +1540,9 @@
         "tasks": "Aufgabenliste erstellen",
         "finish": "Zeichnung vollenden",
         "read": "Als Text abtippen"
-      }
+      },
+      "needsAccount": "Melde dich an, um KI in Zeichnungen zu nutzen. Ohne Konto geht es nur mit einem in den Einstellungen geladenen Modell.",
+      "needsModel": "Diese Notiz bleibt auf dem Gerät, also läuft auch die KI hier. Lade das Gerätemodell in den Einstellungen."
     }
   },
   "listen": {

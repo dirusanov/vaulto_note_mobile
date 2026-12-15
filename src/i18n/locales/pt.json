@@ -1547,7 +1547,9 @@
         "tasks": "Faça uma lista de tarefas",
         "finish": "Termine o desenho",
         "read": "Passe para texto"
-      }
+      },
+      "needsAccount": "Entre na sua conta para usar a IA nos desenhos. Sem conta, ela só funciona com um modelo baixado em Configurações.",
+      "needsModel": "Esta nota fica no dispositivo, então a IA também roda aqui. Baixe o modelo em Configurações."
     }
   },
   "listen": {

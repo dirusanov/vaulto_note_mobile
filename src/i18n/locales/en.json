@@ -1542,7 +1542,9 @@
         "tasks": "Make a task list",
         "finish": "Finish the drawing",
         "read": "Type out what is written"
-      }
+      },
+      "needsAccount": "Sign in to use AI on drawings. Without an account it works only with a model downloaded in Settings.",
+      "needsModel": "This note stays on the device, so AI runs here too. Download the on-device model in Settings."
     }
   },
   "listen": {

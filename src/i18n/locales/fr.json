@@ -1547,7 +1547,9 @@
         "tasks": "Fais une liste de tâches",
         "finish": "Termine le dessin",
         "read": "Retranscris en texte"
-      }
+      },
+      "needsAccount": "Connectez-vous pour utiliser l'IA dans les dessins. Sans compte, elle ne fonctionne qu'avec un modèle téléchargé dans les Réglages.",
+      "needsModel": "Cette note reste sur l'appareil, donc l'IA fonctionne ici aussi. Téléchargez le modèle dans les Réglages."
     }
   },
   "listen": {

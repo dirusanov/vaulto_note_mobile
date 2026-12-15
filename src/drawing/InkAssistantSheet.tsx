@@ -243,7 +243,7 @@ const styles = createStyles(() => ({
         position: 'absolute',
         left: 8,
         right: 8,
-        maxHeight: '55%',
+        maxHeight: '40%',
         borderRadius: 18,
         borderWidth: StyleSheet.hairlineWidth,
         paddingTop: 6,
