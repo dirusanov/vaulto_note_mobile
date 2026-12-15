@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.121] - 2026-12-15
+
+### Added
+- AI assistant in the drawing editor: tap ✨ in the toolbar and say what you need, about the page or the lasso selection. It explains, solves, checks for mistakes, takes notes, makes task lists, labels, draws, finishes a sketch, tidies up, moves, recolors or erases, right on the page or into the note's text.
+- Voice first: the assistant starts listening as soon as it opens and sends your request when you stop talking; say nothing and the mic closes by itself. Tap the listening line to type instead.
+- Protected notes, offline mode and guests use the on-device model (text only); the cloud assistant needs an account.
+
 ## [1.0.120] - 2026-12-15
 
 ### Fixed
