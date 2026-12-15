@@ -1504,6 +1504,34 @@
       "canvas": "画布",
       "pagesHint": "像笔记本一样逐页书写",
       "canvasHint": "向各个方向无限延伸"
+    },
+    "ai": {
+      "open": "就此页询问 AI",
+      "scopeSelection": "关于所选内容",
+      "scopeView": "关于屏幕上的内容",
+      "placeholder": "关于这一页，想问什么都可以",
+      "send": "发送",
+      "speak": "说出来",
+      "listening": "正在听… 点按发送",
+      "hearing": "正在识别…",
+      "thinking": "正在查看页面…",
+      "addedToNote": "已添加到笔记",
+      "undo": "在页面上撤销",
+      "done": "完成。",
+      "noted": "已添加到笔记。",
+      "nothing": "这里没有需要补充的。",
+      "failed": "未能获得回答，请重试。",
+      "suggest": {
+        "explain": "解释一下",
+        "solve": "解出来",
+        "fix": "检查错误",
+        "neat": "整理工整",
+        "translate": "翻译成英文",
+        "notes": "总结这一页",
+        "tasks": "列出任务清单",
+        "finish": "补全画作",
+        "read": "转成文字"
+      }
     }
   },
   "listen": {

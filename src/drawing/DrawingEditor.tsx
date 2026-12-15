@@ -41,6 +41,9 @@ import { measureText } from './textLayout';
 import { RecognizedInk, groupIntoLines, inkSignature, labelForRecognized } from './handwriting';
 import { ensureModel, recognitionAvailable, recognizeDrawing, recognizeLines } from './recognizer';
 import { appAlert } from '../components/AppAlert';
+import { getErrorMessage } from '../utils/errorMessage';
+import { InkAssistantSheet } from './InkAssistantSheet';
+import { useInkAssistant } from './useInkAssistant';
 
 type Props = {
     visible: boolean;
@@ -59,6 +62,12 @@ type Props = {
      * Without it the drawing offers no recording.
      */
     onRecordingFinish?: (recording: AudioRecording) => Promise<string | null>;
+    /** The note's text as Markdown, which the drawing assistant reads along with the page. */
+    getNoteText?: () => Promise<string>;
+    /** Text the drawing assistant writes into the note (Markdown), added when the drawing closes. */
+    onWriteNote?: (markdown: string) => void;
+    /** The note may not leave the phone: the assistant uses the model on the device. */
+    aiOnDeviceOnly?: boolean;
 };
 
 type ActiveTool = InkTool | 'eraser' | 'text' | 'lasso';
@@ -238,7 +247,7 @@ const prefsReady = loadDrawingPrefs().then((saved) => {
     prefsLoaded = true;
 });
 
-export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAutosave, onClose, onRecordingFinish }) => {
+export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAutosave, onClose, onRecordingFinish, getNoteText, onWriteNote, aiOnDeviceOnly }) => {
     const { t } = useTranslation();
     const { width, height, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
@@ -450,6 +459,8 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     }, [tip]);
 
     const textBoxes = useMemo(() => texts.map(measureText), [texts]);
+    const textBoxesRef = useRef(textBoxes);
+    textBoxesRef.current = textBoxes;
 
     // A label typed low on the page would sit under the keyboard: scroll the page
     // up until the field (and a line below it) is visible, as notebook apps do.
@@ -1297,6 +1308,50 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         </TouchableOpacity>
     ));
 
+    // The drawing assistant: one panel, any request in the user's words.
+    const [aiOpen, setAiOpen] = useState(false);
+    const [aiInset, setAiInset] = useState(0);
+    const assistant = useInkAssistant({
+        stateRef,
+        dispatch,
+        selectionRef,
+        clearSelection: () => setSelection(EMPTY_SELECTION),
+        textBoxesRef,
+        canvasRef,
+        docWidth: docWidth || width,
+        fallbackColor: settings.fountain.color,
+        getNoteText,
+        onWriteNote,
+        onDeviceOnly: aiOnDeviceOnly,
+        labels: {
+            done: t('drawing.ai.done', 'Done.'),
+            noted: t('drawing.ai.noted', 'Added to the note.'),
+            nothing: t('drawing.ai.nothing', 'I have nothing to add here.'),
+            failed: (error) => getErrorMessage(error, t('drawing.ai.failed', 'Could not get an answer. Try again.')),
+        },
+    });
+    const resetAssistant = assistant.reset;
+    useEffect(() => {
+        // Each drawing starts its own conversation.
+        setAiOpen(false);
+        resetAssistant();
+    }, [activeDocument, resetAssistant]);
+    // The panel sits on the keyboard while it is open.
+    useEffect(() => {
+        if (!aiOpen || keyboardTop === null || !canvasAreaRef.current) {
+            setAiInset(0);
+            return;
+        }
+        canvasAreaRef.current.measureInWindow((_x, areaY, _w, areaH) => {
+            setAiInset(Math.max(0, areaY + areaH - keyboardTop));
+        });
+    }, [aiOpen, keyboardTop]);
+    const openAssistant = () => {
+        closePopover();
+        setListening(false);
+        setAiOpen(true);
+    };
+
     const inputAndPaperButtons = (
         <>
             {stylusSeen && (
@@ -1489,7 +1544,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             animationType="slide"
             presentationStyle="fullScreen"
             // Back closes an open palette or paper panel first, as it does any sheet.
-            onRequestClose={popover ? closePopover : handleClose}
+            onRequestClose={popover ? closePopover : aiOpen ? () => setAiOpen(false) : handleClose}
             onShow={handleShow}
             supportedOrientations={['portrait', 'landscape']}
         >
@@ -1611,6 +1666,30 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             {selectionBar}
                             {playerBar}
                             {pasteBar}
+                            {!aiOpen && !textEdit && !listening && (
+                                <TouchableOpacity
+                                    onPress={openAssistant}
+                                    style={[styles.aiButton, (hasSelection || !!pasteBar) && styles.aiButtonRaised, { backgroundColor: colors.primary }]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('drawing.ai.open', 'Ask AI about the page')}
+                                >
+                                    <MaterialCommunityIcons name="creation" size={24} color={colors.onPrimary} />
+                                </TouchableOpacity>
+                            )}
+                            {aiOpen && (
+                                <InkAssistantSheet
+                                    turns={assistant.turns}
+                                    busy={assistant.busy}
+                                    hasSelection={hasSelection}
+                                    micBusy={recorder.state !== 'idle'}
+                                    keyboardInset={aiInset}
+                                    onAsk={(request) => void assistant.ask(request)}
+                                    onCancel={assistant.cancel}
+                                    onClose={() => setAiOpen(false)}
+                                    canTakeBack={assistant.canTakeBack}
+                                    onTakeBack={assistant.takeBack}
+                                />
+                            )}
                             {tip && (
                                 <View pointerEvents="none" style={styles.tip}>
                                     <Text style={styles.tipText}>{tip}</Text>
@@ -1669,6 +1748,22 @@ const styles = createStyles(() => ({
     popoverTablet: { position: 'absolute', top: 8, width: 372, maxHeight: 600 },
     popoverPhone: { position: 'absolute', left: 12, right: 12, top: 8 },
     // At the bottom, away from what is usually selected (it is drawn from the top down).
+    aiButton: {
+        position: 'absolute',
+        right: 16,
+        bottom: 20,
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        alignItems: 'center',
+        justifyContent: 'center',
+        elevation: 6,
+        shadowColor: '#000',
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
+    },
+    aiButtonRaised: { bottom: 84 },
     selectionBar: {
         position: 'absolute',
         bottom: 20,

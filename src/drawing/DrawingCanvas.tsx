@@ -128,6 +128,8 @@ export type DrawingCanvasHandle = {
     panBy: (dy: number) => number;
     /** The scroll and zoom now, to come back to them in a new canvas (see initialView). */
     getView: () => CanvasView;
+    /** What is on screen now, in document coordinates. */
+    getVisibleArea: () => { x: number; y: number; width: number; height: number };
     /**
      * Takes a newly picked tool at once, from the button's handler, so a touch
      * that follows quickly uses it even while the editor is still re-rendering.
@@ -429,13 +431,17 @@ export const renderDrawingForExport = (
     content: { strokes: InkStroke[]; texts: InkText[]; paper: PaperStyle; images?: InkImage[] },
     docWidth: number,
     format: 'png' | 'jpeg',
+    /** Only this part of the drawing, `pixelWidth` pixels wide (the drawing assistant's picture). */
+    region?: { x: number; y: number; width: number; height: number; pixelWidth: number },
 ): ExportedPage[] => {
     const { strokes, texts, paper } = content;
     const images = content.images || [];
     const bounds = drawingBounds(strokes, texts, images);
     const imagesPicture = buildImagesPicture(images);
     let rects: Sheet[];
-    if (paper.layout !== 'canvas') {
+    if (region) {
+        rects = [{ x: region.x, y: region.y, width: region.width, height: region.height }];
+    } else if (paper.layout !== 'canvas') {
         // Without the blank page the editor keeps after the content to go on writing.
         const count = bounds ? pageCountFor(docWidth, bounds.maxY) - 1 : 1;
         rects = Array.from({ length: Math.max(1, count) }, (_, index) => ({
@@ -451,7 +457,9 @@ export const renderDrawingForExport = (
     const pictures = buildPaper(paper, rects, sheetColor, paperLineColor(paper.color, EXPORT_LINE), 1);
     const ink = buildInkPicture({ chunks: [], picture: null }, strokes).picture as SkPicture;
     return rects.map((rect) => {
-        const k = Math.min(EXPORT_SCALE, EXPORT_MAX_EDGE / Math.max(rect.width, rect.height));
+        const k = region
+            ? region.pixelWidth / rect.width
+            : Math.min(EXPORT_SCALE, EXPORT_MAX_EDGE / Math.max(rect.width, rect.height));
         const width = Math.max(1, Math.round(rect.width * k));
         const height = Math.max(1, Math.round(rect.height * k));
         const surface = Skia.Surface.Make(width, height);
@@ -675,6 +683,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     selection, onLasso, onSelectionTransform, fadedStrokes, onListenTap,
 }, ref) => {
     const [view, setView] = useState({ width: 0, height: 0 });
+    const viewSizeRef = useRef(view);
+    viewSizeRef.current = view;
     // Android drops the GPU surface while the app is in the background and Skia
     // does not repaint an unchanged scene, so the sheet came back blank. A fresh
     // Canvas on return repaints it.
@@ -911,6 +921,12 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         },
         applyTool: (next) => setTool({ ...toolNow.current, ...next }),
         getView: () => ({ zoom: zoom.value, tx: tx.value, ty: ty.value }),
+        getVisibleArea: () => {
+            const s = scaleSV.value * zoom.value;
+            const w = viewSizeRef.current.width;
+            const h = viewSizeRef.current.height;
+            return { x: -tx.value / s, y: -ty.value / s, width: w / s, height: h / s };
+        },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }), []);
 

@@ -526,3 +526,119 @@ export async function extractTasks(noteMarkdown: string, now: Date = new Date())
     });
     return parseExtractedTasks(raw, noteMarkdown, now);
 }
+
+const BACKEND_INK_URL = `${API_URL}/ai/ink`;
+
+/** What the drawing assistant is told about the page (see drawing/inkAssist.ts). */
+export type InkAssistRequest = {
+    request: string;
+    width: number;
+    height: number;
+    scope: 'selection' | 'view';
+    /** data:image/jpeg;base64,… of the area, sent only to Vaulto AI. */
+    image?: string;
+    strokes: unknown[];
+    words: unknown[];
+    noteText?: string;
+    history: { role: 'user' | 'assistant'; content: string }[];
+    /** The protected note or "only on this phone": the request may not leave the device. */
+    onDeviceOnly?: boolean;
+};
+
+export type InkAssistAnswer = {
+    reply: string;
+    actions: unknown[];
+    /** Answered by the model on the phone: it reads the text only and cannot draw. */
+    onDevice: boolean;
+};
+
+const INK_DEVICE_INSTRUCTION = [
+    'You help with a handwritten page. You get the words read from the handwriting, the note text and a request.',
+    'Answer the request briefly in the language of the request.',
+    'If the request asks for notes, a summary, tasks or a transcription, write them as Markdown.',
+    'Return JSON: {"reply": "short answer", "note": "Markdown for the note, or empty"}.',
+].join(' ');
+
+/**
+ * Sends a request about a drawing to the assistant. Vaulto AI sees the picture
+ * and can change the page; the phone's own model only reads the handwriting
+ * and answers or writes into the note.
+ */
+export async function askInkAssistant(input: InkAssistRequest): Promise<InkAssistAnswer> {
+    const provider = input.onDeviceOnly ? 'local' : await getEffectiveAIProvider();
+    if (provider === 'vaulto_ai') {
+        await refuseKnownLimit(true);
+        const idempotencyKey = await generateUUID();
+        const body = {
+            request: input.request,
+            width: input.width,
+            height: input.height,
+            scope: input.scope,
+            image: input.image,
+            strokes: input.strokes,
+            words: input.words,
+            note_text: input.noteText,
+            history: input.history.slice(-8),
+        };
+        const response = await fetchWithSession(BACKEND_INK_URL, (token) => ({
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
+                'Idempotency-Key': idempotencyKey,
+            },
+            body: JSON.stringify(body),
+        }));
+        if (response.status === 403) {
+            throw await refuseForLimit(response, true);
+        }
+        if (!response.ok) {
+            console.warn('[AI] ink failed', response.status, await response.text().catch(() => ''));
+            throw aiRequestFailed(response.status);
+        }
+        const data = await response.json();
+        clearAiLimit();
+        return {
+            reply: typeof data.reply === 'string' ? data.reply : '',
+            actions: Array.isArray(data.actions) ? data.actions : [],
+            onDevice: false,
+        };
+    }
+
+    // On the phone (or a custom provider): text in, text out, nothing drawn.
+    const words = (input.words as { text?: unknown }[])
+        .map((word) => (typeof word?.text === 'string' ? word.text : ''))
+        .filter(Boolean)
+        .join('\n');
+    const history = input.history.slice(-4).map((m) => `${m.role}: ${m.content}`).join('\n');
+    const text = [
+        `Handwriting:\n${words || '(nothing could be read)'}`,
+        input.noteText ? `Note:\n${input.noteText.slice(0, 3000)}` : '',
+        history ? `Conversation:\n${history}` : '',
+        `Request: ${input.request}`,
+    ].filter(Boolean).join('\n\n');
+    const raw = await runInstruction(INK_DEVICE_INSTRUCTION, text, {
+        json: true,
+        jsonSchema: {
+            type: 'object',
+            properties: { reply: { type: 'string' }, note: { type: 'string' } },
+            required: ['reply', 'note'],
+        },
+        maxTokens: 900,
+        onDeviceOnly: provider === 'local' || provider === 'local_llm',
+    });
+    let reply = raw;
+    let note = '';
+    try {
+        const parsed = JSON.parse(raw.replace(/^```[a-z]*\s*|\s*```$/g, ''));
+        reply = typeof parsed.reply === 'string' ? parsed.reply : '';
+        note = typeof parsed.note === 'string' ? parsed.note : '';
+    } catch {
+        // A plain-text answer is still an answer.
+    }
+    return {
+        reply,
+        actions: note.trim() ? [{ type: 'write_note', markdown: note, mode: 'append' }] : [],
+        onDevice: true,
+    };
+}

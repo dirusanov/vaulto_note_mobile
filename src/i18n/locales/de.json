@@ -1513,6 +1513,34 @@
       "canvas": "Leinwand",
       "pagesHint": "Seite für Seite, wie ein Heft",
       "canvasHint": "Endlos in alle Richtungen"
+    },
+    "ai": {
+      "open": "KI zur Seite fragen",
+      "scopeSelection": "Zur Auswahl",
+      "scopeView": "Zu dem, was zu sehen ist",
+      "placeholder": "Frag alles zur Seite",
+      "send": "Senden",
+      "speak": "Sprechen",
+      "listening": "Ich höre… tippen zum Senden",
+      "hearing": "Erkenne deine Worte…",
+      "thinking": "Sehe mir die Seite an…",
+      "addedToNote": "Zur Notiz hinzugefügt",
+      "undo": "Auf der Seite rückgängig",
+      "done": "Fertig.",
+      "noted": "Zur Notiz hinzugefügt.",
+      "nothing": "Hier habe ich nichts hinzuzufügen.",
+      "failed": "Keine Antwort erhalten. Bitte erneut versuchen.",
+      "suggest": {
+        "explain": "Erkläre das",
+        "solve": "Löse es",
+        "fix": "Auf Fehler prüfen",
+        "neat": "Sauber machen",
+        "translate": "Ins Englische übersetzen",
+        "notes": "Notizen zu dieser Seite",
+        "tasks": "Aufgabenliste erstellen",
+        "finish": "Zeichnung vollenden",
+        "read": "Als Text abtippen"
+      }
     }
   },
   "listen": {
