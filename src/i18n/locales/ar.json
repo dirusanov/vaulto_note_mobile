@@ -956,7 +956,8 @@
     "micAllowTitle": "اسمح باستخدام الميكروفون للتسجيل",
     "micAllowText": "يحتاج Vaulto إلى الميكروفون للتسجيل",
     "micOpenSettings": "فتح الإعدادات",
-    "transcribing": "جارٍ التفريغ…"
+    "transcribing": "جارٍ التفريغ…",
+    "liveTranscriptLabel": "نص مباشر"
   },
   "aux": {
     "emailVerified": "تم التحقق من البريد الإلكتروني!",

@@ -1,0 +1,59 @@
+diff --git a/node_modules/expo-speech-recognition/android/src/main/java/expo/modules/speechrecognition/ExpoAudioRecorder.kt b/node_modules/expo-speech-recognition/android/src/main/java/expo/modules/speechrecognition/ExpoAudioRecorder.kt
+index ae17503..58624af 100644
+--- a/node_modules/expo-speech-recognition/android/src/main/java/expo/modules/speechrecognition/ExpoAudioRecorder.kt
++++ b/node_modules/expo-speech-recognition/android/src/main/java/expo/modules/speechrecognition/ExpoAudioRecorder.kt
+@@ -125,7 +125,9 @@ class ExpoAudioRecorder(
+ 
+     private fun createTempPcmFile(): File {
+         val file = File(context.cacheDir, "temp_${UUID.randomUUID()}.pcm")
+-        if (!file.exists()) {
++        // Vaulto: only a persisted recording needs the file; live recognition
++        // alone left an empty temp_*.pcm in the cache for every session.
++        if (outputFilePath != null && !file.exists()) {
+             try {
+                 file.createNewFile()
+             } catch (e: IOException) {
+@@ -201,7 +203,7 @@ class ExpoAudioRecorder(
+     }
+ 
+     private fun streamAudioToPipe() {
+-        val tempFileOutputStream = FileOutputStream(tempPcmFile)
++        val tempFileOutputStream = if (outputFilePath != null) FileOutputStream(tempPcmFile) else null
+         val data = ByteArray(bufferSizeInBytes)
+ 
+         while (isRecordingAudio) {
+@@ -223,8 +225,8 @@ class ExpoAudioRecorder(
+ 
+                         // Write to the temp PCM file
+                         if (outputFilePath != null) {
+-                            tempFileOutputStream.write(data, 0, read)
+-                            tempFileOutputStream.flush()
++                            tempFileOutputStream?.write(data, 0, read)
++                            tempFileOutputStream?.flush()
+                         }
+                     } catch (e: IOException) {
+                         Log.e(TAG, "Failed to write to output stream", e)
+@@ -259,6 +261,6 @@ class ExpoAudioRecorder(
+                 }
+             }
+         }
+-        tempFileOutputStream.close()
++        tempFileOutputStream?.close()
+     }
+ }
+diff --git a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
+index b278425..27152b5 100644
+--- a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
++++ b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
+@@ -585,7 +585,10 @@ actor ExpoSpeechRecognizer: ObservableObject {
+     // These won't get emitted to the user, however
+     request.shouldReportPartialResults = options.interimResults || !options.continuous
+ 
+-    if recognizer.supportsOnDeviceRecognition {
++    // Vaulto: never fall back to Apple's servers when on-device was required.
++    // Upstream only set the flag when the locale supports on-device recognition,
++    // silently sending audio to the network otherwise. Now the task fails instead.
++    if options.requiresOnDeviceRecognition || recognizer.supportsOnDeviceRecognition {
+       request.requiresOnDeviceRecognition = options.requiresOnDeviceRecognition
+     }
+ 

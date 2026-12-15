@@ -945,7 +945,8 @@
     "micAllowTitle": "録音するにはマイクを許可してください",
     "micAllowText": "録音にはマイクへのアクセスが必要です",
     "micOpenSettings": "設定を開く",
-    "transcribing": "文字起こし中…"
+    "transcribing": "文字起こし中…",
+    "liveTranscriptLabel": "リアルタイム文字起こし"
   },
   "aux": {
     "emailVerified": "メールを確認しました！",

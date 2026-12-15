@@ -949,7 +949,8 @@
     "micAllowTitle": "Autorisez le micro pour enregistrer",
     "micAllowText": "Vaulto a besoin du micro pour enregistrer",
     "micOpenSettings": "Ouvrir les réglages",
-    "transcribing": "Transcription…"
+    "transcribing": "Transcription…",
+    "liveTranscriptLabel": "Transcription en direct"
   },
   "aux": {
     "emailVerified": "E-mail vérifié !",

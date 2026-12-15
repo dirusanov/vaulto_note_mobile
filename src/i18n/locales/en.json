@@ -948,7 +948,8 @@
     "micAllowTitle": "Allow the microphone to record",
     "micAllowText": "Vaulto needs the microphone to record",
     "micOpenSettings": "Open settings",
-    "transcribing": "Transcribing…"
+    "transcribing": "Transcribing…",
+    "liveTranscriptLabel": "Live transcript"
   },
   "aux": {
     "emailVerified": "Email verified!",

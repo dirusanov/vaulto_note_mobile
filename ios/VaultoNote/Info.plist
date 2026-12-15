@@ -55,6 +55,8 @@
     <string>Vaulto Note adds tasks from your notes to your calendar when you ask it to.</string>
     <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
     <string>Vaulto Note adds tasks from your notes to your calendar when you ask it to.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Vaulto Note shows your words as you speak. Speech is recognized on this device only.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Allow Vaulto Note to access your microphone to record voice notes.</string>
     <key>RCTNewArchEnabled</key>

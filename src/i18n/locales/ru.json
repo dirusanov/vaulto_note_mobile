@@ -954,7 +954,8 @@
     "micAllowTitle": "Разрешите доступ к микрофону",
     "micAllowText": "Для записи нужен доступ к микрофону",
     "micOpenSettings": "Открыть настройки",
-    "transcribing": "Распознаю…"
+    "transcribing": "Распознаю…",
+    "liveTranscriptLabel": "Текст в реальном времени"
   },
   "aux": {
     "emailVerified": "Email подтвержден!",

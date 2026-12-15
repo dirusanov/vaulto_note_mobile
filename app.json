@@ -16,6 +16,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Vaulto Note uses your camera to scan a recovery key QR code when you restore access to your encrypted notes.",
         "NSMicrophoneUsageDescription": "This app needs access to the microphone to record voice notes.",
+        "NSSpeechRecognitionUsageDescription": "Vaulto Note shows your words as you speak. Speech is recognized on this device only.",
         "UIApplicationSceneManifest": {
           "UIApplicationSupportsMultipleScenes": false,
           "UISceneConfigurations": {
@@ -53,6 +54,7 @@
     "scheme": "vaultonote",
     "plugins": [
       "expo-apple-authentication",
+      "expo-speech-recognition",
       [
         "expo-dev-client",
         {

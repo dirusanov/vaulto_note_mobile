@@ -948,7 +948,8 @@
     "micAllowTitle": "रिकॉर्ड करने के लिए माइक्रोफ़ोन की अनुमति दें",
     "micAllowText": "रिकॉर्ड करने के लिए माइक्रोफ़ोन चाहिए",
     "micOpenSettings": "सेटिंग्स खोलें",
-    "transcribing": "लिख रहा है…"
+    "transcribing": "लिख रहा है…",
+    "liveTranscriptLabel": "लाइव ट्रांसक्रिप्ट"
   },
   "aux": {
     "emailVerified": "ईमेल सत्यापित!",

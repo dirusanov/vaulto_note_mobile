@@ -29,6 +29,8 @@ import { getLocalWhisperModelStatus } from '../services/LocalWhisperService';
 import { MaterialIcons } from '@expo/vector-icons';
 import { createStyles } from '../theme/createStyles';
 import { haptics } from '../utils/haptics';
+import { LiveTranscriptView } from './LiveTranscriptView';
+import { prepareLiveTranscription } from '../services/liveTranscription';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from './AppAlert';
 import { showMicPermissionDenied } from '../utils/micPermission';
@@ -137,6 +139,17 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     const [meetingModeChosen, setMeetingMode] = useState(false);
     // A spoken instruction is never a meeting, whatever was chosen for notes.
     const meetingMode = meetingModeChosen && !isInstruction;
+    // Live text while speaking (the phone's own recognizer, on the device only).
+    // Only a preview: the note still gets the full transcription after Done.
+    const wantsText = transcribe || meetingMode || isInstruction || micMode === 'force_text';
+    const liveActive = visible && isRecording && !isPaused && !isStopping && frozenSeconds === null && wantsText;
+    // A new value for every recording: its live text starts over.
+    const [liveResetKey, setLiveResetKey] = useState(0);
+    const [liveHasText, setLiveHasText] = useState(false);
+    // The view unmounts with the modal; the next recording starts without text.
+    useEffect(() => {
+        if (!visible) setLiveHasText(false);
+    }, [visible]);
     const meetingSegmentsRef = useRef<string[]>([]);
     // Once a meeting has finished parts, it cannot be turned back into a note.
     const [meetingLocked, setMeetingLocked] = useState(false);
@@ -535,12 +548,20 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             meetingSegmentsRef.current = [];
             segmentStartRef.current = 0;
             setMeetingLocked(false);
+            setLiveResetKey((key) => key + 1);
             const granted = await AudioService.requestPermissions();
             if (startCancelledRef.current) return;
             if (!granted) {
                 showMicPermissionDenied();
                 onCancel();
                 return;
+            }
+            // iOS asks for speech recognition in its own dialog the first time:
+            // ask before the microphone starts, not over the recorder while the
+            // user is already speaking. A refusal only means no live text.
+            if (Platform.OS === 'ios' && wantsText) {
+                await prepareLiveTranscription();
+                if (startCancelledRef.current) return;
             }
             await AudioService.startRecording((level) => {
                 currentMetering.current = level;
@@ -875,15 +896,19 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     // All supplementary copy occupies one region of the recorder surface. A
     // destructive confirmation or a model warning takes the place of the
     // ordinary first-use explanation instead of stacking another message.
+    // Live words take the place of the first-use explanation; a warning (no
+    // speech model, audio only) stays above them.
+    const liveHidden = panelOpen || confirmDiscard || showModelMissingWarning || !wantsText;
+    const liveShown = !liveHidden && liveHasText;
     const explanationShown = !panelOpen && !confirmDiscard && !showModelMissingWarning && (
-        isInstruction
-        || (!!hintKind && firstUseKinds.includes(hintKind))
+        (!liveShown && isInstruction)
+        || (!liveShown && !!hintKind && firstUseKinds.includes(hintKind))
         // Offline is said once, by the caption under the timer ("Text when
         // online"); a box repeating it twice more was noise. No speech model
         // still gets the box: there is something to do about it.
         || (routeInfo?.tone === 'warning' && route?.transcription !== 'later')
     );
-    const recorderDetailsShown = panelOpen || confirmDiscard || showModelMissingWarning || explanationShown;
+    const recorderDetailsShown = panelOpen || confirmDiscard || showModelMissingWarning || explanationShown || liveShown;
     // What Done does, unless the To text row already carries the generic line.
     // Audio-only and waiting routes need their outcome here too, rather than
     // repeating a shorter version of it in the switch description.
@@ -1005,7 +1030,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                     )}
                                 </ScrollView>
                             </View>
-                        ) : recorderDetailsShown ? (
+                        ) : (confirmDiscard || explanationShown || showModelMissingWarning) ? (
                             <View style={styles.noticeContent}>
                                 {(confirmDiscard || explanationShown) && (
                                     <MicRouteNote
@@ -1028,6 +1053,16 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                 {!confirmDiscard && modelMissingWarning}
                             </View>
                         ) : null}
+
+                        {/* Always mounted while the recorder is open, so hiding it
+                            (options, a confirmation) does not stop listening. */}
+                        <LiveTranscriptView
+                            active={liveActive}
+                            resetKey={liveResetKey}
+                            hidden={liveHidden}
+                            large={isMainScreen}
+                            onHasTextChange={setLiveHasText}
+                        />
 
                         {/* The bar and everything above it share one surface. */}
                         <View
