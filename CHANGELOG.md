@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.122] - 2026-12-15
+
+### Changed
+- Better on-device speech models: a new Small model makes about half the mistakes of Base in Russian at almost the same size. iPhones get Turbo, Small or Base (they run on the GPU); Android gets Small, Base or Tiny, since Turbo is many times slower than real time on a phone's processor. Android phones with 8 GB of memory and 8 cores can still pick Turbo, marked as possibly slow.
+- With the language on Auto, a phrase recognised as a language that is none of your phone's (Russian with English names coming out as Ukrainian) is recognised once more in your language.
+- iPhones keep the 5 best guesses while decoding speech on the device: fewer misheard words.
+- Notes are recorded in mono at 64 kbps, like meetings: half the size, faster to upload and sync, same speech quality.
+- Long meetings are transcribed in the cloud three parts at a time, so an hour comes back in about a third of the time.
+
+### Fixed
+- A transcript stuck repeating the same phrase over and over keeps one copy; "thanks for watching"-style subtitle phrases are removed from cloud transcripts too.
+- Two recordings sent to the on-device model at once wait for each other instead of one failing.
+
 ## [1.0.121] - 2026-12-15
 
 ### Added
