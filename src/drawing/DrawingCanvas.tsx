@@ -48,7 +48,7 @@ import {
 } from 'react-native-reanimated';
 import { Synchronizable, createSynchronizable, runOnUISync } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
-import { ERASER_PRESSURE, InkLiveHandle, InkLiveView, InkStrokeEvent, NATIVE_INK, takeUnfinishedInk } from '../../modules/ink-input';
+import { ERASER_PRESSURE, InkLassoEvent, InkLiveHandle, InkLiveView, InkStrokeEvent, NATIVE_INK, takeUnfinishedInk } from '../../modules/ink-input';
 import {
     INK_TOOLS,
     InkStroke,
@@ -217,6 +217,10 @@ const FADED_INK_OPACITY = 0.18;
 /** Selection handles: drawn radius and touch reach, in screen points. */
 const HANDLE_RADIUS = 9;
 const HANDLE_HIT = 26;
+/** How far around the selection's box a touch still moves it, in screen points. */
+const SELECTION_BOX_PAD = 12;
+/** How far out from the box's corner the handles sit, in screen points. */
+const SELECTION_HANDLE_PAD = 6;
 /** How far above the selection the turn handle sits, in screen points. */
 const ROTATE_STEM = 30;
 /** Turning snaps to a multiple of 45° within this many radians (3°). */
@@ -229,7 +233,7 @@ const ROTATE_SNAP = (3 * Math.PI) / 180;
  */
 const selectionHandles = (box: { minX: number; minY: number; maxX: number; maxY: number }, scale: number) => {
     'worklet';
-    const pad = 6 / scale;
+    const pad = SELECTION_HANDLE_PAD / scale;
     const left = box.minX - pad;
     const top = box.minY - pad;
     const right = box.maxX + pad;
@@ -745,6 +749,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const gestureMode = useSharedValue<'draw' | 'erase' | 'scroll' | 'text' | 'listen' | 'lasso' | 'move' | 'scale' | 'rotate' | 'none'>('none');
     /** The lasso loop being drawn, in document coordinates. */
     const lasso = useSharedValue<number[]>([]);
+    /** How many lasso coordinates were last drawn. */
+    const lassoShown = useSharedValue(0);
     /** Box around the selection (document units), or null; and how far it is being dragged. */
     const selectionBox = useSharedValue<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
     /**
@@ -793,7 +799,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     // reach the gesture handler or this canvas until the pen lifts. It is told
     // the tool, the paper and the view's pan and zoom.
     const nativeInk = useRef<InkLiveHandle>(null);
-    const nativeExtras = useRef<{ blocked: boolean; invert: boolean; pages: number[] | null }>({ blocked: false, invert: false, pages: null });
+    const nativeExtras = useRef<{ blocked: boolean; invert: boolean; pages: number[] | null; keep: number[] | null }>({ blocked: false, invert: false, pages: null, keep: null });
     const pushNativeConfig = useCallback(() => {
         if (!NATIVE_INK) {
             return;
@@ -802,7 +808,10 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         const extras = nativeExtras.current;
         const spec = INK_TOOLS[cfg.tool] || INK_TOOLS.fountain;
         nativeInk.current?.setConfig({
-            enabled: cfg.mode === 'ink' && !extras.blocked,
+            // The select tool's lasso loop is drawn there too, under the pen.
+            enabled: (cfg.mode === 'ink' || cfg.mode === 'select') && !extras.blocked,
+            lasso: cfg.mode === 'select',
+            keep: extras.keep,
             fingers: !cfg.stylusOnly,
             tool: cfg.tool,
             color: cfg.color,
@@ -1094,6 +1103,15 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const handleInkStroke = useCallback((event: NativeSyntheticEvent<InkStrokeEvent>) => {
         jsHandlersRef.current.commitLive(nativeStroke(event.nativeEvent), NATIVE_ID_BASE + event.nativeEvent.id);
     }, []);
+    // The native layer closed a lasso loop: select what it encloses, then let the
+    // layer stop showing the loop once the selection is drawn here.
+    const handleNativeLasso = useCallback((event: NativeSyntheticEvent<InkLassoEvent>) => {
+        const { id, points } = event.nativeEvent;
+        jsHandlersRef.current.onLasso(points);
+        requestAnimationFrame(() => {
+            nativeInk.current?.clearLasso?.(id).catch(() => undefined);
+        });
+    }, []);
     /** Native strokes the canvas has rendered, waiting for a frame to show them. */
     const nativeWaiting = useRef<{ ids: number[]; version: number }[]>([]);
     const sceneShownJs = useRef(0);
@@ -1182,8 +1200,11 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             publishStroke();
         } else if (gestureMode.value === 'erase') {
             publishEraserCursor();
+        } else if (gestureMode.value === 'lasso' && lasso.value.length !== lassoShown.value) {
+            lassoShown.value = lasso.value.length;
+            lasso.modify(undefined, true);
         }
-    }, [gestureMode, publishStroke, publishEraserCursor]);
+    }, [gestureMode, publishStroke, publishEraserCursor, lasso, lassoShown]);
     useFrameCallback(publishInputFrame);
 
     // Gestures are built once (below): rebuilding them on every render made
@@ -1300,7 +1321,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 }
                 if (cfg.mode === 'select' && !penErases) {
                     const box = selectionBox.value;
-                    const pad = 12 / scale;
+                    const pad = SELECTION_BOX_PAD / scale;
                     const handles = box ? selectionHandles(box, scale) : null;
                     const reach = HANDLE_HIT / scale;
                     if (handles && Math.hypot(pt.x - handles.scaleX, pt.y - handles.scaleY) <= reach) {
@@ -1320,9 +1341,15 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     } else if (box && pt.x >= box.minX - pad && pt.x <= box.maxX + pad && pt.y >= box.minY - pad && pt.y <= box.maxY + pad) {
                         gestureMode.value = 'move';
                         selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: pt.x, startY: pt.y, startAngle: 0 };
+                    } else if (NATIVE_INK) {
+                        // The native layer draws the loop (see handleNativeLasso). A
+                        // touch that reaches here off the selection is the first of
+                        // two fingers it handed over for a scroll or zoom.
+                        gestureMode.value = 'none';
                     } else {
                         gestureMode.value = 'lasso';
                         lasso.value = [pt.x, pt.y];
+                        lassoShown.value = 2;
                     }
                     return;
                 }
@@ -1382,11 +1409,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     const points = lasso.value;
                     const n = points.length;
                     if (Math.hypot(pt.x - points[n - 2], pt.y - points[n - 1]) * scaleSV.value * zoom.value >= 3) {
+                        // Redrawn once per display frame (publishInputFrame), not
+                        // per input event: a pen reports far more often than that.
                         lasso.modify((loop) => {
                             'worklet';
                             loop.push(pt.x, pt.y);
                             return loop;
-                        });
+                        }, false);
                     }
                     return;
                 }
@@ -1731,6 +1760,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const nativePages = isPages ? `${docWidth}|${pitch}|${pageCount}` : '';
     useLayoutEffect(() => {
         nativeExtras.current = {
+            ...nativeExtras.current,
             blocked: inkBlocked,
             invert: invertInk,
             pages: isPages ? [docWidth, pitch, pageHeight(docWidth), pageCount] : null,
@@ -1971,7 +2001,10 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             });
         }
         selectionBox.value = box;
-    }, [strokes, texts, textBoxes, images, selectedStrokes, selectedTexts, selectedImages, selectionBox]);
+        // A lasso touch on the box or a handle is the canvas's (move, scale, turn).
+        nativeExtras.current.keep = box ? [box.minX, box.minY, box.maxX, box.maxY, SELECTION_BOX_PAD, SELECTION_HANDLE_PAD, ROTATE_STEM, HANDLE_HIT] : null;
+        pushNativeConfig();
+    }, [strokes, texts, textBoxes, images, selectedStrokes, selectedTexts, selectedImages, selectionBox, pushNativeConfig]);
 
     const labels = useMemo(() => texts.map((item, index) => (
         index === editingText || index === dragIndex || selectedTexts.has(index) ? null : <Label key={index} item={item} />
@@ -2188,6 +2221,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         pointerEvents="none"
                         onInkBegin={handleInkBegin}
                         onInkStroke={handleInkStroke}
+                        onLasso={handleNativeLasso}
                     />
                 )}
                 {/* One blank page always follows the last one written on: count once there are two with ink. */}

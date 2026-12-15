@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.LightingColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -75,6 +76,7 @@ import kotlin.math.min
 class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onInkBegin by EventDispatcher()
   private val onInkStroke by EventDispatcher()
+  private val onLasso by EventDispatcher()
 
   private val density = resources.displayMetrics.density
   private val surface = SurfaceView(context).apply {
@@ -111,6 +113,15 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     val hoverColor: Int = Color.BLACK,
     /** Pages clip the ink at their edges: [docWidth, pitch, pageHeight, count], or null for a canvas. */
     val pages: DoubleArray? = null,
+    /** Touches draw a lasso loop (the select tool), not ink. */
+    val lasso: Boolean = false,
+    /**
+     * The current selection, whose box and handles the canvas moves, scales and
+     * turns: [minX, minY, maxX, maxY] in document units, then in screen dp the
+     * box's pad, the handles' pad, the turn handle's stem and the handles' reach.
+     * A lasso touch there goes to the canvas instead.
+     */
+    val keep: DoubleArray? = null,
   )
 
   @Volatile private var config = Config()
@@ -140,6 +151,8 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
       },
       hoverColor = parseColor(map["hoverColor"] as? String ?: color),
       pages = if (pages != null && pages.size == 4) pages else null,
+      lasso = flag("lasso"),
+      keep = (map["keep"] as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() }?.toDoubleArray()?.takeIf { it.size == 8 },
     )
     if (!next.pages.contentEquals(config.pages)) {
       clip = next.pages?.let { (docWidth, pitch, pageHeight, count) ->
@@ -224,6 +237,8 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     val live: LiveInk?,
     val hover: FloatArray?,
     val hoverColor: Int,
+    /** The lasso loop, in this view's pixels. */
+    val lasso: Path?,
   )
 
   private val held = CopyOnWriteArrayList<Held>()
@@ -426,6 +441,10 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
           drawLive(canvas, underPen, areaF)
         }
       }
+      frame.lasso?.let { loop ->
+        canvas.drawPath(loop, lassoFill)
+        canvas.drawPath(loop, lassoLine)
+      }
       frame.hover?.let { (x, y, r) ->
         hoverPaint.color = frame.hoverColor
         hoverPaint.alpha = (0.18f * 255).toInt()
@@ -459,7 +478,7 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
       return
     }
     latest.updateAndGet { pending ->
-      Frame(RectF(dirty).apply { pending?.let { union(it.dirty) } }, held.toList(), liveInk, hoverDot, config.hoverColor)
+      Frame(RectF(dirty).apply { pending?.let { union(it.dirty) } }, held.toList(), liveInk, hoverDot, config.hoverColor, lassoShown)
     }
     frontRenderer?.renderFrontBufferedLayer(Unit)
   }
@@ -501,7 +520,28 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
       return false
     }
     val local = toLocal(from, x, y)
-    return local[0] >= 0 && local[1] >= 0 && local[0] < width && local[1] < height
+    if (local[0] < 0 || local[1] < 0 || local[0] >= width || local[1] >= height) {
+      return false
+    }
+    return !(cfg.lasso && onSelection(cfg, local[0], local[1]))
+  }
+
+  /** (px, py) in this view's pixels is on the selection's box or a handle (see [Config.keep]). */
+  private fun onSelection(cfg: Config, px: Float, py: Float): Boolean {
+    val k = cfg.keep ?: return false
+    val t = transform
+    val x = px / density
+    val y = py / density
+    val left = k[0] * t[2] + t[0]
+    val top = k[1] * t[2] + t[1]
+    val right = k[2] * t[2] + t[0]
+    val bottom = k[3] * t[2] + t[1]
+    val (boxPad, handlePad, stem, reach) = listOf(k[4], k[5], k[6], k[7])
+    if (x >= left - boxPad && x <= right + boxPad && y >= top - boxPad && y <= bottom + boxPad) {
+      return true
+    }
+    return hypot(x - (right + handlePad), y - (bottom + handlePad)) <= reach ||
+      hypot(x - (left + right) / 2, y - (top - handlePad - stem)) <= reach
   }
 
   private val fromLoc = IntArray(2)
@@ -550,6 +590,10 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
   /** Starts a stroke; the event's coordinates are in [from]'s pixels. */
   fun begin(from: android.view.View, event: MotionEvent, index: Int, isPen: Boolean) {
     val cfg = config
+    if (cfg.lasso) {
+      beginLasso(from, event, index, isPen)
+      return
+    }
     val t = transform
     // The dot goes where it was; the stroke's own frames only repaint around the nib.
     hoverEnd()
@@ -587,6 +631,14 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   /** All samples of a move, oldest first. */
   fun move(event: MotionEvent, index: Int) {
+    lassoLoop?.let { loop ->
+      for (h in 0 until event.historySize) {
+        lassoSample(loop, event.getHistoricalX(index, h) + offsetX, event.getHistoricalY(index, h) + offsetY)
+      }
+      lassoSample(loop, event.getX(index) + offsetX, event.getY(index) + offsetY)
+      renderLasso(loop)
+      return
+    }
     val stroke = live ?: return
     if (stroke.snapped) {
       // The shape stays as it snapped until the pen lifts.
@@ -603,6 +655,11 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   /** The pen or finger lifted: the stroke is finished and goes to the canvas. */
   fun end(event: MotionEvent, index: Int) {
+    lassoLoop?.let { loop ->
+      lassoSample(loop, event.getX(index) + offsetX, event.getY(index) + offsetY)
+      finishLasso(loop)
+      return
+    }
     val stroke = live ?: return
     if (!stroke.snapped) {
       for (h in 0 until event.historySize) {
@@ -622,6 +679,11 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   /** The touch was cancelled (a palm, a second finger): its ink is void. */
   fun cancelStroke() {
+    lassoLoop?.let { loop ->
+      lassoLoop = null
+      clearShownLasso(loop.id)
+      return
+    }
     val stroke = live ?: return
     live = null
     predictor = null
@@ -671,8 +733,9 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     return out
   }
 
-  private fun toDoc(stroke: Live, px: Float, py: Float): DoubleArray {
-    val t = stroke.transform
+  private fun toDoc(stroke: Live, px: Float, py: Float): DoubleArray = toDoc(stroke.transform, px, py)
+
+  private fun toDoc(t: DoubleArray, px: Float, py: Float): DoubleArray {
     val x = px / density
     val y = py / density
     return doubleArrayOf((x - t[0]) / t[2], (y - t[1]) / t[2])
@@ -951,11 +1014,111 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     return out
   }
 
+  // ----------------------------------------------------------------- lasso
+
+  /**
+   * The lasso loop under the pen or finger, drawn here like ink: the canvas
+   * (React Native, the gesture library, Skia) takes no part until it closes.
+   */
+  private class LassoLoop(val id: Int, val transform: DoubleArray) {
+    /** [x, y, ...] in document units, for the selection. */
+    val points = DoubleList(256)
+    /** The same in this view's pixels, drawn here. */
+    val path = Path()
+    val bounds = RectF()
+    var lastX = 0f
+    var lastY = 0f
+  }
+
+  private var lassoLoop: LassoLoop? = null
+  /** What is on screen of a loop, being drawn or waiting for the canvas to show the selection. Never changed. */
+  @Volatile private var lassoShown: Path? = null
+  private var lassoShownId = 0
+  private var lassoShownBounds = RectF()
+
+  private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = Color.argb(20, 30, 136, 229)
+  }
+  private val lassoLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    color = Color.rgb(30, 136, 229)
+    strokeWidth = LASSO_LINE_DP * density
+    pathEffect = DashPathEffect(floatArrayOf(LASSO_DASH_DP * density, LASSO_DASH_DP * density), 0f)
+  }
+
+  private fun beginLasso(from: android.view.View, event: MotionEvent, index: Int, isPen: Boolean) {
+    hoverEnd()
+    toLocal(from, 0f, 0f)
+    val loop = LassoLoop(nextId++, transform)
+    lassoLoop = loop
+    val x = event.getX(index) + offsetX
+    val y = event.getY(index) + offsetY
+    val d = toDoc(loop.transform, x, y)
+    loop.points.add(d[0], d[1])
+    loop.path.moveTo(x, y)
+    loop.bounds.set(x, y, x, y)
+    loop.lastX = x
+    loop.lastY = y
+    renderLasso(loop)
+    onInkBegin(mapOf("stylus" to isPen))
+  }
+
+  /** A point of the loop, kept once it is a few dp from the last one. */
+  private fun lassoSample(loop: LassoLoop, x: Float, y: Float) {
+    if (hypot(x - loop.lastX, y - loop.lastY) < LASSO_STEP_DP * density) {
+      return
+    }
+    loop.lastX = x
+    loop.lastY = y
+    val d = toDoc(loop.transform, x, y)
+    loop.points.add(d[0], d[1])
+    loop.path.lineTo(x, y)
+    loop.bounds.union(x, y)
+  }
+
+  private fun renderLasso(loop: LassoLoop) {
+    val shown = Path(loop.path).apply { close() }
+    val pad = LASSO_LINE_DP * density + DIRTY_PAD
+    val bounds = RectF(loop.bounds).apply { inset(-pad, -pad) }
+    // The loop only grows, but a loop left from before goes in the same repaint.
+    val dirty = RectF(bounds)
+    if (lassoShownId != loop.id) {
+      dirty.union(lassoShownBounds)
+    }
+    lassoShown = shown
+    lassoShownId = loop.id
+    lassoShownBounds = bounds
+    show(dirty)
+  }
+
+  /** The loop closed: JS selects what it encloses, and calls [clearLasso] when the selection is on screen. */
+  private fun finishLasso(loop: LassoLoop) {
+    lassoLoop = null
+    renderLasso(loop)
+    onLasso(mapOf("id" to loop.id, "points" to loop.points.toArray().toList()))
+    // Should the canvas never answer (it went away), the loop goes anyway.
+    postDelayed({ clearShownLasso(loop.id) }, LASSO_TIMEOUT_MS)
+  }
+
+  /** The canvas shows the selection of loop [id]: the loop goes once that frame is surely on screen. */
+  fun clearLasso(id: Int) {
+    afterFrames(RELEASE_FRAMES) { clearShownLasso(id) }
+  }
+
+  private fun clearShownLasso(id: Int) {
+    if (lassoShownId != id || lassoShown == null || lassoLoop?.id == id) {
+      return
+    }
+    lassoShown = null
+    show(RectF(lassoShownBounds))
+  }
+
   // ----------------------------------------------------------------- hover
 
   private var hoverDirty: RectF? = null
 
-  fun hoverEnabled(): Boolean = config.enabled && renderer != null && live == null
+  fun hoverEnabled(): Boolean = config.enabled && !config.lasso && renderer != null && live == null && lassoLoop == null
 
   /** The pen hovers at (x, y) of [from]'s coordinates: a faint dot where the nib will land. */
   fun hover(from: android.view.View, x: Float, y: Float) {
@@ -995,6 +1158,11 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
     private const val RELEASE_FRAMES = 4
     private const val DIRTY_PAD = 3f
     private const val HELD_TIMEOUT_MS = 10_000L
+    /** The lasso as the canvas drew it: a 1.5 dp line dashed every 6 dp, a point kept every 3 dp. */
+    private const val LASSO_LINE_DP = 1.5f
+    private const val LASSO_DASH_DP = 6f
+    private const val LASSO_STEP_DP = 3f
+    private const val LASSO_TIMEOUT_MS = 3_000L
 
     /** SMART_INVERT_MATRIX of ink.ts; Android takes the offsets in 0..255. */
     private val INVERT_FILTER = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(

@@ -44,6 +44,21 @@ export type InkLiveConfig = {
     hoverColor: string;
     /** [docWidth, pitch, pageHeight, pageCount] for pages, which clip the ink; null for a canvas. */
     pages: number[] | null;
+    /** Touches draw a lasso loop (the select tool) instead of ink; `enabled` must be on. */
+    lasso?: boolean;
+    /**
+     * The selection the canvas moves, scales and turns, where a lasso touch goes
+     * to the canvas instead: [minX, minY, maxX, maxY] in document units, then in
+     * screen points the box's pad, the handles' pad, the turn handle's stem and
+     * the handles' reach. Null with nothing selected.
+     */
+    keep?: number[] | null;
+};
+
+export type InkLassoEvent = {
+    id: number;
+    /** The loop, flat [x, y, ...] in document units. */
+    points: number[];
 };
 
 export type InkStrokeEvent = {
@@ -65,11 +80,14 @@ export type InkLiveHandle = {
     setTransform: (tx: number, ty: number, scale: number) => Promise<void>;
     /** The canvas draws these strokes now; the native layer stops showing them. */
     release: (ids: number[]) => Promise<void>;
+    /** The canvas shows the selection of lasso `id`: the native layer stops showing the loop. */
+    clearLasso?: (id: number) => Promise<void>;
 };
 
 export type InkLiveProps = ViewProps & {
     onInkBegin?: (event: NativeSyntheticEvent<{ stylus: boolean }>) => void;
     onInkStroke?: (event: NativeSyntheticEvent<InkStrokeEvent>) => void;
+    onLasso?: (event: NativeSyntheticEvent<InkLassoEvent>) => void;
 };
 
 /**

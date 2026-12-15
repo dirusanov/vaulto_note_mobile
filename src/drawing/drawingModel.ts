@@ -70,39 +70,87 @@ const pointInPolygon = (x: number, y: number, polygon: number[]): boolean => {
     return inside;
 };
 
+/** A loop thinned to at most `max` vertices (every k-th point), for fast hit tests. */
+const thinLoop = (polygon: number[], max: number): number[] => {
+    const count = polygon.length / 2;
+    if (count <= max) {
+        return polygon;
+    }
+    const step = Math.ceil(count / max);
+    const out: number[] = [];
+    for (let i = 0; i < count; i += step) {
+        out.push(polygon[i * 2], polygon[i * 2 + 1]);
+    }
+    return out;
+};
+
+/** Vertices kept from a lasso loop; finer than a finger can aim. */
+const LASSO_MAX_VERTICES = 256;
+/** Samples of one stroke that vote on whether it is inside. */
+const LASSO_MAX_VOTES = 48;
+
 /**
  * What a lasso loop [x, y, ...] encloses: strokes with most of their samples
  * inside (a stroke only grazed by the loop stays out) and labels whose centre is.
+ * Runs on the JS thread as the pen lifts, so a full page must take milliseconds:
+ * strokes outside the loop's bounds are skipped and long ones vote by a sample.
  */
 export const selectInLasso = (content: DrawingContent, boxes: TextBox[], polygon: number[]): Selection => {
     if (polygon.length < 6) {
         return EMPTY_SELECTION;
     }
+    const loop = thinLoop(polygon, LASSO_MAX_VERTICES);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i + 1 < loop.length; i += 2) {
+        minX = Math.min(minX, loop[i]);
+        maxX = Math.max(maxX, loop[i]);
+        minY = Math.min(minY, loop[i + 1]);
+        maxY = Math.max(maxY, loop[i + 1]);
+    }
+    const inside = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY && pointInPolygon(x, y, loop);
     const strokes: number[] = [];
     content.strokes.forEach((stroke, index) => {
         const pts = stroke.points;
-        let inside = 0;
-        let total = 0;
+        const count = Math.floor(pts.length / 3);
+        if (!count) {
+            return;
+        }
+        // Most samples must be inside the loop, so most must be inside its bounds.
+        let near = 0;
         for (let i = 0; i + 1 < pts.length; i += 3) {
-            total += 1;
-            if (pointInPolygon(pts[i], pts[i + 1], polygon)) {
-                inside += 1;
+            if (pts[i] >= minX && pts[i] <= maxX && pts[i + 1] >= minY && pts[i + 1] <= maxY) {
+                near += 1;
             }
         }
-        if (total > 0 && inside / total > 0.5) {
+        if (near * 2 <= count) {
+            return;
+        }
+        const step = Math.max(1, Math.ceil(count / LASSO_MAX_VOTES));
+        let votes = 0;
+        let ayes = 0;
+        for (let k = 0; k < count; k += step) {
+            votes += 1;
+            if (inside(pts[k * 3], pts[k * 3 + 1])) {
+                ayes += 1;
+            }
+        }
+        if (ayes / votes > 0.5) {
             strokes.push(index);
         }
     });
     const texts: number[] = [];
     content.texts.forEach((item, index) => {
         const box = boxes[index] || { width: 0, height: 0 };
-        if (pointInPolygon(item.x + box.width / 2, item.y + box.height / 2, polygon)) {
+        if (inside(item.x + box.width / 2, item.y + box.height / 2)) {
             texts.push(index);
         }
     });
     const images: number[] = [];
     (content.images || []).forEach((item, index) => {
-        if (pointInPolygon(item.x + item.width / 2, item.y + item.height / 2, polygon)) {
+        if (inside(item.x + item.width / 2, item.y + item.height / 2)) {
             images.push(index);
         }
     });

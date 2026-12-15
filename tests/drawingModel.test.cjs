@@ -146,6 +146,43 @@ test('the lasso picks what it encloses; moving, copying, recolouring and deletin
     assert.equal(s.content.strokes.length, 3);
 });
 
+test('a lasso over a full page picks the right strokes without a long pause', () => {
+    // 2000 handwritten strokes of 200 samples each, in rows across a page.
+    const strokes = [];
+    for (let row = 0; row < 40; row++) {
+        for (let col = 0; col < 50; col++) {
+            const points = [];
+            for (let k = 0; k < 200; k++) {
+                points.push(col * 20 + (k / 200) * 15, row * 30 + Math.sin(k / 10) * 5, 0.5);
+            }
+            strokes.push({ tool: 'ballpoint', color: '#000', size: 2, points });
+        }
+    }
+    // A long, finely sampled loop (one point every few pixels) around rows 0-9, columns 0-24.
+    const loop = [];
+    const edge = (x0, y0, x1, y1) => {
+        for (let t = 0; t < 1; t += 1 / 500) {
+            loop.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+        }
+    };
+    edge(-5, -10, 495, -10);
+    edge(495, -10, 495, 290);
+    edge(495, 290, -5, 290);
+    edge(-5, 290, -5, -10);
+    const content = { strokes, texts: [], images: [] };
+    const started = Date.now();
+    const picked = selectInLasso(content, [], loop);
+    const took = Date.now() - started;
+    const expected = [];
+    for (let row = 0; row < 10; row++) {
+        for (let col = 0; col < 25; col++) {
+            expected.push(row * 50 + col);
+        }
+    }
+    assert.deepEqual(picked.strokes, expected);
+    assert.ok(took < 150, `selection took ${took} ms`);
+});
+
 test('restore brings back the content and its undo history', () => {
     const before = run([{ type: 'addStroke', stroke: stroke(10) }, { type: 'addStroke', stroke: stroke(20) }, { type: 'undo' }]);
     let s = drawingReducer(initialDrawingState(), { type: 'restore', state: before });

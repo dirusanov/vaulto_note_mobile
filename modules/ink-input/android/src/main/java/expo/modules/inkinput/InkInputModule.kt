@@ -47,7 +47,7 @@ class InkInputModule : Module() {
 
     View(InkLiveView::class) {
       Name("InkLive")
-      Events("onInkBegin", "onInkStroke")
+      Events("onInkBegin", "onInkStroke", "onLasso")
 
       AsyncFunction("setConfig") { view: InkLiveView, config: Map<String, Any?> ->
         view.setConfig(config)
@@ -57,6 +57,9 @@ class InkInputModule : Module() {
       }
       AsyncFunction("release") { view: InkLiveView, ids: List<Int> ->
         view.release(ids)
+      }
+      AsyncFunction("clearLasso") { view: InkLiveView, id: Int ->
+        view.clearLasso(id)
       }
     }
   }
