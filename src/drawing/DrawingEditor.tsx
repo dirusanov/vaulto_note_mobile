@@ -42,6 +42,7 @@ import { RecognizedInk, groupIntoLines, inkSignature, labelForRecognized } from 
 import { ensureModel, recognitionAvailable, recognizeDrawing, recognizeLines } from './recognizer';
 import { appAlert } from '../components/AppAlert';
 import { getErrorMessage } from '../utils/errorMessage';
+import { UsageLimitError } from '../utils/aiLimitState';
 import { InkAssistantSheet } from './InkAssistantSheet';
 import { useInkAssistant } from './useInkAssistant';
 
@@ -68,6 +69,8 @@ type Props = {
     onWriteNote?: (markdown: string) => void;
     /** The note may not leave the phone: the assistant uses the model on the device. */
     aiOnDeviceOnly?: boolean;
+    /** Not signed in: the server AI is not available, only a downloaded model. */
+    aiNeedsAccount?: boolean;
 };
 
 type ActiveTool = InkTool | 'eraser' | 'text' | 'lasso';
@@ -247,7 +250,7 @@ const prefsReady = loadDrawingPrefs().then((saved) => {
     prefsLoaded = true;
 });
 
-export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAutosave, onClose, onRecordingFinish, getNoteText, onWriteNote, aiOnDeviceOnly }) => {
+export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAutosave, onClose, onRecordingFinish, getNoteText, onWriteNote, aiOnDeviceOnly, aiNeedsAccount }) => {
     const { t } = useTranslation();
     const { width, height, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
@@ -1327,7 +1330,18 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             done: t('drawing.ai.done', 'Done.'),
             noted: t('drawing.ai.noted', 'Added to the note.'),
             nothing: t('drawing.ai.nothing', 'I have nothing to add here.'),
-            failed: (error) => getErrorMessage(error, t('drawing.ai.failed', 'Could not get an answer. Try again.')),
+            failed: (error) => {
+                // On the device without a downloaded model: say what to do, not the engine's error.
+                // The limit sheet tells the rest (reset date, Pro).
+                if (error instanceof UsageLimitError) return t('aux.aiLimitTitle', 'AI limit reached');
+                const message = error instanceof Error ? error.message : String(error ?? '');
+                if (/not downloaded/i.test(message)) {
+                    return aiNeedsAccount
+                        ? t('drawing.ai.needsAccount', 'Sign in to use AI on drawings. Without an account it works only with a model downloaded in Settings.')
+                        : t('drawing.ai.needsModel', 'This note stays on the device, so AI runs here too. Download the on-device model in Settings.');
+                }
+                return getErrorMessage(error, t('drawing.ai.failed', 'Could not get an answer. Try again.'));
+            },
         },
     });
     const resetAssistant = assistant.reset;
@@ -1584,6 +1598,17 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 </TouchableOpacity>
                             )}
                             {!settingsInToolRow && inputAndPaperButtons}
+                            {/* In the header, not over the canvas: the native ink layer takes touches there. */}
+                            <TouchableOpacity
+                                onPress={() => (aiOpen ? setAiOpen(false) : openAssistant())}
+                                disabled={!!textEdit || listening}
+                                style={[styles.headerButton, aiOpen && styles.toolButtonActive, (!!textEdit || listening) && { opacity: 0.4 }]}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: aiOpen, disabled: !!textEdit || listening }}
+                                accessibilityLabel={t('drawing.ai.open', 'Ask AI about the page')}
+                            >
+                                <MaterialCommunityIcons name="creation" size={22} color={colors.primary} />
+                            </TouchableOpacity>
                             <TouchableOpacity onPress={handleDone} style={[compactDone ? styles.headerButton : styles.doneButton, { backgroundColor: colors.primary }]} accessibilityRole="button" accessibilityLabel={t('a11y.done', 'Done')}>
                                 {compactDone
                                     ? <MaterialIcons name="check" size={24} color={colors.onPrimary} />
@@ -1620,7 +1645,9 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 eraserRadius={ERASER_SIZES[eraser.sizeIndex] ?? ERASER_SIZES[1]}
                             snapShapes={snapShapes}
                                 editingText={textEdit?.index ?? null}
-                                inkBlocked={popover !== null || textEdit !== null}
+                                // The native ink layer sits over the canvas and would take taps meant
+                                // for the assistant's panel (a dot under its buttons): off while it is open.
+                                inkBlocked={popover !== null || textEdit !== null || aiOpen}
                                 touchesBlocked={popover !== null}
                                 onBlockedTouch={closePopover}
                                 dark={dark}
@@ -1666,16 +1693,6 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             {selectionBar}
                             {playerBar}
                             {pasteBar}
-                            {!aiOpen && !textEdit && !listening && (
-                                <TouchableOpacity
-                                    onPress={openAssistant}
-                                    style={[styles.aiButton, (hasSelection || !!pasteBar) && styles.aiButtonRaised, { backgroundColor: colors.primary }]}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('drawing.ai.open', 'Ask AI about the page')}
-                                >
-                                    <MaterialCommunityIcons name="creation" size={24} color={colors.onPrimary} />
-                                </TouchableOpacity>
-                            )}
                             {aiOpen && (
                                 <InkAssistantSheet
                                     turns={assistant.turns}
@@ -1747,23 +1764,6 @@ const styles = createStyles(() => ({
     popoverScroll: { padding: 14, gap: 14 },
     popoverTablet: { position: 'absolute', top: 8, width: 372, maxHeight: 600 },
     popoverPhone: { position: 'absolute', left: 12, right: 12, top: 8 },
-    // At the bottom, away from what is usually selected (it is drawn from the top down).
-    aiButton: {
-        position: 'absolute',
-        right: 16,
-        bottom: 20,
-        width: 52,
-        height: 52,
-        borderRadius: 26,
-        alignItems: 'center',
-        justifyContent: 'center',
-        elevation: 6,
-        shadowColor: '#000',
-        shadowOpacity: 0.2,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 3 },
-    },
-    aiButtonRaised: { bottom: 84 },
     selectionBar: {
         position: 'absolute',
         bottom: 20,

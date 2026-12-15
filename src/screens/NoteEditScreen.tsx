@@ -8937,6 +8937,7 @@ export const NoteEditScreen = () => {
                     getNoteText={getNoteTextForDrawing}
                     onWriteNote={handleDrawingNoteWrite}
                     aiOnDeviceOnly={isProtected || !isAuthenticated || isGuest}
+                    aiNeedsAccount={!isAuthenticated || isGuest}
                     onRecordingFinish={(recording) => new Promise<string | null>((resolve) => {
                         // Written-while-recorded ink: the audio is kept like any recording
                         // (card, sync, transcript as plain text); the drawing links to it.
