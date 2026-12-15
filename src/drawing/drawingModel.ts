@@ -187,6 +187,8 @@ export type DrawingAction =
     /** Copies the selection, offset by (dx, dy), to the top; the copies are the last items. */
     | { type: 'duplicateSelection'; selection: Selection; dx: number; dy: number }
     | { type: 'recolorSelection'; selection: Selection; color: string }
+    /** The drawing assistant's edit, accepted as one undo step. */
+    | { type: 'replaceContent'; content: DrawingContent }
     | { type: 'undo' }
     | { type: 'redo' };
 
@@ -261,6 +263,8 @@ export const drawingReducer = (state: DrawingState, action: DrawingAction): Draw
     switch (action.type) {
         case 'load':
             return initialDrawingState(action.content);
+        case 'replaceContent':
+            return action.content === state.content ? state : commit(state, action.content);
         case 'restore':
             return { ...action.state, eraseStart: null };
         case 'addStroke':

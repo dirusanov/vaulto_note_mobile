@@ -1520,6 +1520,34 @@
       "canvas": "Tela",
       "pagesHint": "Página por página, como um caderno",
       "canvasHint": "Infinita em todas as direções"
+    },
+    "ai": {
+      "open": "Perguntar à IA sobre a página",
+      "scopeSelection": "Sobre a seleção",
+      "scopeView": "Sobre o que está na tela",
+      "placeholder": "Peça o que quiser sobre a página",
+      "send": "Enviar",
+      "speak": "Falar",
+      "listening": "Ouvindo… toque para enviar",
+      "hearing": "Reconhecendo suas palavras…",
+      "thinking": "Olhando a página…",
+      "addedToNote": "Adicionado à nota",
+      "undo": "Desfazer na página",
+      "done": "Pronto.",
+      "noted": "Adicionado à nota.",
+      "nothing": "Não tenho nada a acrescentar aqui.",
+      "failed": "Não foi possível obter resposta. Tente de novo.",
+      "suggest": {
+        "explain": "Explique",
+        "solve": "Resolva",
+        "fix": "Verifique erros",
+        "neat": "Deixe caprichado",
+        "translate": "Traduza para o inglês",
+        "notes": "Resuma esta página",
+        "tasks": "Faça uma lista de tarefas",
+        "finish": "Termine o desenho",
+        "read": "Passe para texto"
+      }
     }
   },
   "listen": {

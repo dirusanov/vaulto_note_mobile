@@ -64,3 +64,15 @@ export const recognizeDrawing = async (strokes: InkStroke[], previous?: Recogniz
         return null;
     }
 };
+
+/** What each line says (one entry per line, '' where nothing was read); [] without a recognizer. */
+export const recognizeEachLine = async (strokes: InkStroke[], lines: InkLine[]): Promise<string[]> => {
+    if (!inkRecognizer || !lines.length) return [];
+    if (!(await ensureModel())) return [];
+    try {
+        const read = await inkRecognizer.recognizeInk(modelTag(), lines.map((line) => toRecognizerLine(strokes, line)));
+        return lines.map((_line, index) => (typeof read[index] === 'string' ? read[index] : ''));
+    } catch {
+        return [];
+    }
+};

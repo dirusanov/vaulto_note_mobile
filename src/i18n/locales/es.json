@@ -1520,6 +1520,34 @@
       "canvas": "Lienzo",
       "pagesHint": "Página a página, como un cuaderno",
       "canvasHint": "Infinito en todas direcciones"
+    },
+    "ai": {
+      "open": "Preguntar a la IA sobre la página",
+      "scopeSelection": "Sobre la selección",
+      "scopeView": "Sobre lo que se ve",
+      "placeholder": "Pide lo que quieras sobre la página",
+      "send": "Enviar",
+      "speak": "Decirlo",
+      "listening": "Escuchando… toca para enviar",
+      "hearing": "Reconociendo tus palabras…",
+      "thinking": "Mirando la página…",
+      "addedToNote": "Añadido a la nota",
+      "undo": "Deshacer en la página",
+      "done": "Hecho.",
+      "noted": "Añadido a la nota.",
+      "nothing": "No tengo nada que añadir aquí.",
+      "failed": "No se pudo obtener respuesta. Inténtalo de nuevo.",
+      "suggest": {
+        "explain": "Explícalo",
+        "solve": "Resuélvelo",
+        "fix": "Revisa los errores",
+        "neat": "Déjalo limpio",
+        "translate": "Tradúcelo al inglés",
+        "notes": "Resume esta página",
+        "tasks": "Haz una lista de tareas",
+        "finish": "Termina el dibujo",
+        "read": "Pásalo a texto"
+      }
     }
   },
   "listen": {

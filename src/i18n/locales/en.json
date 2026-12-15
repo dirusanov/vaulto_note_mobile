@@ -1515,6 +1515,34 @@
       "canvas": "Canvas",
       "pagesHint": "Page by page, like a notebook",
       "canvasHint": "Endless in every direction"
+    },
+    "ai": {
+      "open": "Ask AI about the page",
+      "scopeSelection": "About the selection",
+      "scopeView": "About what is on screen",
+      "placeholder": "Ask anything about the page",
+      "send": "Send",
+      "speak": "Say it",
+      "listening": "Listening… tap to send",
+      "hearing": "Getting your words…",
+      "thinking": "Looking at the page…",
+      "addedToNote": "Added to the note",
+      "undo": "Undo on the page",
+      "done": "Done.",
+      "noted": "Added to the note.",
+      "nothing": "I have nothing to add here.",
+      "failed": "Could not get an answer. Try again.",
+      "suggest": {
+        "explain": "Explain this",
+        "solve": "Solve it",
+        "fix": "Check for mistakes",
+        "neat": "Make it neat",
+        "translate": "Translate into Spanish",
+        "notes": "Take notes from this page",
+        "tasks": "Make a task list",
+        "finish": "Finish the drawing",
+        "read": "Type out what is written"
+      }
     }
   },
   "listen": {

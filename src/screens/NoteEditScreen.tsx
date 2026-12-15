@@ -3497,11 +3497,46 @@ export const NoteEditScreen = () => {
             src: drawingHasContent(doc) ? buildDrawingSrc(doc) : null,
         });
     }, []);
+    // Text the drawing assistant wrote for the note (notes, summaries, tasks):
+    // added below once the drawing is back in the note, so the editor is never
+    // rewritten while the drawing is still being placed.
+    const drawingNoteWritesRef = useRef<string[]>([]);
+    const handleDrawingNoteWrite = useCallback((markdown: string) => {
+        drawingNoteWritesRef.current.push(markdown);
+    }, []);
+    const getNoteTextForDrawing = useCallback(async (): Promise<string> => {
+        const content = currentContentRef.current || '';
+        return isRichHtmlContent(content) ? richContentToAgentMarkdown(content) : content;
+    }, []);
+    const flushDrawingNoteWrites = useCallback(async (drawingId?: string) => {
+        const writes = drawingNoteWritesRef.current;
+        drawingNoteWritesRef.current = [];
+        if (!writes.length) {
+            return;
+        }
+        const snippet = writes.join('\n\n');
+        try {
+            // The editor holds the drawing where it was placed; build on its document.
+            const html = await editorRef.current?.flushPendingChanges().catch(() => null);
+            const fromEditor = html && (!drawingId || html.includes(drawingId)) ? html : null;
+            await setVariantContentWithOptions(
+                activeVariantIdRef.current,
+                (committed) => appendSnippetToContent(fromEditor ?? committed, snippet),
+                { persist: true, updateHistory: true },
+            );
+        } catch (error) {
+            console.error('[NoteEditScreen] Failed to add the drawing assistant text', error);
+        }
+    }, [setVariantContentWithOptions]);
     const handleDrawingSave = useCallback((doc: DrawingDocument) => {
         setDrawingDocument(null);
         applyDrawingToNote(doc);
-    }, [applyDrawingToNote]);
-    const handleDrawingClose = useCallback(() => setDrawingDocument(null), []);
+        void flushDrawingNoteWrites(doc.id);
+    }, [applyDrawingToNote, flushDrawingNoteWrites]);
+    const handleDrawingClose = useCallback(() => {
+        setDrawingDocument(null);
+        void flushDrawingNoteWrites();
+    }, [flushDrawingNoteWrites]);
 
     const handleAudioActionFromEditor = useCallback(async (payload: AudioEmbedControlPayload) => {
         const targetPath = normalizeAttachedAudioPath(payload.path);
@@ -8899,6 +8934,9 @@ export const NoteEditScreen = () => {
                     onSave={handleDrawingSave}
                     onAutosave={handleDrawingAutosave}
                     onClose={handleDrawingClose}
+                    getNoteText={getNoteTextForDrawing}
+                    onWriteNote={handleDrawingNoteWrite}
+                    aiOnDeviceOnly={isProtected || !isAuthenticated || isGuest}
                     onRecordingFinish={(recording) => new Promise<string | null>((resolve) => {
                         // Written-while-recorded ink: the audio is kept like any recording
                         // (card, sync, transcript as plain text); the drawing links to it.

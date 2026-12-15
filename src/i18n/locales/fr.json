@@ -1520,6 +1520,34 @@
       "canvas": "Toile",
       "pagesHint": "Page par page, comme un cahier",
       "canvasHint": "Infini dans toutes les directions"
+    },
+    "ai": {
+      "open": "Demander à l'IA à propos de la page",
+      "scopeSelection": "Sur la sélection",
+      "scopeView": "Sur ce qui est à l'écran",
+      "placeholder": "Demandez ce que vous voulez",
+      "send": "Envoyer",
+      "speak": "Le dire",
+      "listening": "Écoute… touchez pour envoyer",
+      "hearing": "Reconnaissance de vos mots…",
+      "thinking": "Je regarde la page…",
+      "addedToNote": "Ajouté à la note",
+      "undo": "Annuler sur la page",
+      "done": "Fait.",
+      "noted": "Ajouté à la note.",
+      "nothing": "Je n'ai rien à ajouter ici.",
+      "failed": "Impossible d'obtenir une réponse. Réessayez.",
+      "suggest": {
+        "explain": "Explique",
+        "solve": "Résous",
+        "fix": "Vérifie les fautes",
+        "neat": "Mets au propre",
+        "translate": "Traduis en anglais",
+        "notes": "Prends des notes de cette page",
+        "tasks": "Fais une liste de tâches",
+        "finish": "Termine le dessin",
+        "read": "Retranscris en texte"
+      }
     }
   },
   "listen": {
