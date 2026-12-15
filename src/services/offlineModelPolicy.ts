@@ -10,8 +10,16 @@ export type SpeechPlatform = 'ios' | 'android';
  * tops out at Small. Small q5 halves Base's errors in Russian for 40 MB more;
  * Tiny is kept for low-memory Android phones only.
  */
-export const speechModelLineup = (platform: SpeechPlatform): SpeechModelKey[] =>
-    platform === 'ios' ? ['turbo', 'small', 'base'] : ['small', 'base', 'tiny'];
+export const speechModelLineup = (platform: SpeechPlatform, capabilities?: DeviceCapabilities): SpeechModelKey[] => {
+    if (platform === 'ios') return ['turbo', 'small', 'base'];
+    // A flagship may still pick Turbo by hand: it is marked heavy ("may be slow")
+    // and never chosen automatically until it is measured on such a phone.
+    return capabilities && isAndroidFlagship(capabilities) ? ['turbo', 'small', 'base'] : ['small', 'base', 'tiny'];
+};
+
+/** 8 GB of memory and 8 cores: room for Turbo next to the app, and the fastest CPUs. */
+export const isAndroidFlagship = ({ totalMemoryBytes, cpuCount, isLowRamDevice }: DeviceCapabilities): boolean =>
+    !isLowRamDevice && totalMemoryBytes >= 7.5e9 && cpuCount >= 8;
 
 // RAM is a capacity check, not a speed benchmark. Keep automatic downloads
 // modest when the device is unknown or has little room for the app and OS.

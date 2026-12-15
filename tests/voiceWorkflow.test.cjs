@@ -40,6 +40,14 @@ test('speech models follow the platform: Turbo only where whisper runs on the GP
   assert.equal(policy.recommendSpeechModel(caps(3e9), 'ios'), 'small');
   assert.equal(policy.recommendSpeechModel(caps(0), 'ios'), 'small');
   assert.equal(policy.recommendSpeechModel(caps(2e9), 'ios'), 'base');
+  // Android flagships (8 GB, 8 cores) may pick Turbo by hand; Small stays the default.
+  const flagship = { totalMemoryBytes: 12e9, cpuCount: 8, isLowRamDevice: false };
+  assert.equal(policy.isAndroidFlagship(flagship), true);
+  assert.equal(policy.isAndroidFlagship({ ...flagship, cpuCount: 6 }), false);
+  assert.equal(policy.isAndroidFlagship({ ...flagship, totalMemoryBytes: 6e9 }), false);
+  assert.equal(JSON.stringify(policy.speechModelLineup('android', flagship)), '["turbo","small","base"]');
+  assert.equal(JSON.stringify(policy.speechModelLineup('android', caps(12e9))), '["small","base","tiny"]');
+  assert.equal(policy.recommendSpeechModel(flagship, 'android'), 'small');
   for (const platform of ['ios', 'android']) {
     for (const ram of [0, 1.5e9, 3e9, 8e9]) {
       assert.ok(policy.speechModelLineup(platform).includes(policy.recommendSpeechModel(caps(ram), platform)));

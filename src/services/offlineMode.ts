@@ -34,9 +34,10 @@ import { getAIProvider, getOnDeviceTranscription, setAIProvider, setLocalModelsE
 
 const speechPlatform = () => (Platform.OS === 'ios' ? 'ios' : 'android');
 
-// Best first, per platform (see speechModelLineup). Whisper Large is left out:
-// Turbo is as accurate at a fifth of the size.
-const WHISPER_PREFERENCE: LocalWhisperModelKey[] = speechModelLineup(speechPlatform());
+// Best first, per platform and phone (see speechModelLineup). Whisper Large is
+// left out: Turbo is as accurate at a fifth of the size.
+const whisperPreference = async (): Promise<LocalWhisperModelKey[]> =>
+    speechModelLineup(speechPlatform(), await getDeviceCapabilities());
 const LLM_PREFERENCE: LocalLLMModelKey[] = ['qwen3.5-4b', 'qwen3.5-2b', 'qwen3.5-0.8b'];
 
 export type OfflinePlan = {
@@ -94,7 +95,8 @@ export const planOfflineModels = async (): Promise<OfflinePlan | null> => {
         whisperOptions.push(current.selectedModel.key as LocalWhisperModelKey);
     } else {
         const recommended = await getRecommendedWhisperKey();
-        for (const key of WHISPER_PREFERENCE.slice(WHISPER_PREFERENCE.indexOf(recommended))) {
+        const preference = await whisperPreference();
+        for (const key of preference.slice(Math.max(0, preference.indexOf(recommended)))) {
             if (await isLocalWhisperModelSupportedByDevice(key).catch(() => false)) whisperOptions.push(key);
         }
     }
@@ -159,7 +161,7 @@ const TIERS: ModelTier[] = ['fast', 'balanced', 'best'];
 export const getModelChoices = async (): Promise<{ speech: ModelChoice[]; ai: ModelChoice[] }> => {
     const recommendedSpeech = await getRecommendedWhisperKey();
     const currentSpeech = await getLocalWhisperModelStatus().catch(() => null);
-    const speechKeys = [...WHISPER_PREFERENCE].reverse();
+    const speechKeys = [...(await whisperPreference())].reverse();
     // A model this platform no longer offers (Turbo on Android) stays visible
     // while it is on the phone, as the heaviest choice, so it is not orphaned.
     const currentKey = currentSpeech?.isDownloaded ? currentSpeech.selectedModel.key as LocalWhisperModelKey : null;
