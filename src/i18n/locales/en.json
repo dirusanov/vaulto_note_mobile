@@ -1524,6 +1524,8 @@
       "send": "Send",
       "speak": "Say it",
       "listening": "Listening… tap to send",
+      "listeningAuto": "Say what to do — it is sent when you stop talking",
+      "typeInstead": "Type instead",
       "hearing": "Getting your words…",
       "thinking": "Looking at the page…",
       "addedToNote": "Added to the note",

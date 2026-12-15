@@ -1513,6 +1513,8 @@
       "send": "发送",
       "speak": "说出来",
       "listening": "正在听… 点按发送",
+      "listeningAuto": "说出要做什么——你停下来就会自动发送",
+      "typeInstead": "改为输入",
       "hearing": "正在识别…",
       "thinking": "正在查看页面…",
       "addedToNote": "已添加到笔记",

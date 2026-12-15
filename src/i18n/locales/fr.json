@@ -1529,6 +1529,8 @@
       "send": "Envoyer",
       "speak": "Le dire",
       "listening": "Écoute… touchez pour envoyer",
+      "listeningAuto": "Dites ce qu'il faut faire — c'est envoyé dès que vous vous taisez",
+      "typeInstead": "Écrire plutôt",
       "hearing": "Reconnaissance de vos mots…",
       "thinking": "Je regarde la page…",
       "addedToNote": "Ajouté à la note",

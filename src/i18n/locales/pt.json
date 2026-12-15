@@ -1529,6 +1529,8 @@
       "send": "Enviar",
       "speak": "Falar",
       "listening": "Ouvindo… toque para enviar",
+      "listeningAuto": "Diga o que fazer — é enviado quando você para de falar",
+      "typeInstead": "Digitar",
       "hearing": "Reconhecendo suas palavras…",
       "thinking": "Olhando a página…",
       "addedToNote": "Adicionado à nota",

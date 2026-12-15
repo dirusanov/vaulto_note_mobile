@@ -1705,6 +1705,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                     onClose={() => setAiOpen(false)}
                                     canTakeBack={assistant.canTakeBack}
                                     onTakeBack={assistant.takeBack}
+                                    autoListen
                                 />
                             )}
                             {tip && (
