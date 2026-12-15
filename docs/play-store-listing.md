@@ -1,6 +1,8 @@
 # Google Play: страница приложения и Data safety
 
 Тексты сверены с кодом версии 1.0.83: только то, что приложение реально умеет.
+Блок про рукописный ввод и рисование добавлен 2026-12-15 по коду 1.0.119. Тексты только для Google Play:
+распознавание рукописи и PDF пока работают только на Android, в App Store их не переносить.
 Ограничения: обычная запись до 5 минут, режим встречи до 60 минут (Android),
 end-to-end шифрование синхронизации включается пользователем (не по умолчанию).
 
@@ -56,7 +58,7 @@ Vaulto: Private AI Voice Notes
 
 **Short description (80):**
 ```
-Speak, get clean text. AI voice notes that work offline and stay private.
+Speak or write by hand. Private AI notes that work offline.
 ```
 
 **Full description:**
@@ -72,6 +74,14 @@ Unlike most AI note apps, Vaulto can run completely on your phone. Speech-to-tex
 • Free unlimited on-device transcription (Whisper) — no internet needed
 • Live dictation right inside a note
 • Agent mode: say "make this a shopping list" and get a checklist
+
+✍️ HANDWRITING & DRAWING
+• Made for tablets: low-latency ink that keeps up with the pen, like paper
+• Write and sketch with a stylus or your finger: pen, pencil, highlighter, shapes
+• Handwriting is read on your device: search finds handwritten words, the AI understands them, and the lasso turns them into typed text
+• Write on photos and PDF pages
+• Record while you write, then tap any line to hear what was said at that moment
+• Share a drawing as a PDF or an image
 
 📋 MEETING NOTES
 • Record meetings and lectures up to 60 minutes
@@ -110,6 +120,7 @@ Unlike most AI note apps, Vaulto can run completely on your phone. Speech-to-tex
 PERFECT FOR
 • Capturing ideas while walking or driving
 • Meetings, lectures and interviews
+• Handwritten lecture notes and sketches on a tablet with a stylus
 • To-do lists, shopping lists and plans in one breath
 • People with ADHD who lose thoughts before they can type them
 • Anyone who wants AI without giving their notes to the cloud
@@ -121,6 +132,8 @@ Your thoughts belong to you.
 
 **Release notes (What's new):**
 ```
+• Handwriting and drawing: write with a stylus or finger on notes, photos and PDFs
+• Handwriting search and lasso to typed text, right on your device
 • Tablet layouts and rotation support
 • Dark theme, undo for deletes, haptics
 • Offline AI on your phone: transcription, AI edits and chat with your notes without internet
@@ -136,7 +149,7 @@ Vaulto: голосовые заметки с ИИ
 
 **Краткое описание (80):**
 ```
-Говорите — получайте текст. ИИ-заметки работают офлайн и остаются приватными.
+Говорите или пишите от руки. Приватные ИИ-заметки, работают офлайн.
 ```
 
 **Полное описание:**
@@ -152,6 +165,14 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 • Бесплатная безлимитная расшифровка на телефоне (Whisper), без интернета
 • Диктовка прямо в заметку
 • Режим агента: скажите «сделай из этого список покупок» — получите чек-лист
+
+✍️ РУКОПИСНЫЙ ВВОД И РИСОВАНИЕ
+• Создано для планшетов: линия успевает за пером, как на бумаге
+• Пишите и рисуйте стилусом или пальцем: ручка, карандаш, маркер, фигуры
+• Почерк распознаётся на устройстве: поиск находит написанные от руки слова, ИИ их понимает, а лассо превращает их в печатный текст
+• Пишите поверх фото и страниц PDF
+• Записывайте звук, пока пишете, а потом нажмите на любую строку — услышите, что говорилось в этот момент
+• Делитесь рисунком как PDF или картинкой
 
 📋 ПРОТОКОЛЫ ВСТРЕЧ
 • Запись встреч и лекций до 60 минут
@@ -190,6 +211,7 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 ДЛЯ ЧЕГО
 • Записывать идеи на прогулке или за рулём
 • Встречи, лекции и интервью
+• Рукописные конспекты и наброски на планшете со стилусом
 • Списки дел и покупок, планы — на одном дыхании
 • Людям с СДВГ, которые теряют мысль, пока её печатают
 • Всем, кто хочет ИИ, но не хочет отдавать свои заметки в облако
@@ -201,24 +223,11 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 
 ---
 
-## 3. Скриншоты (подписи и порядок)
+## 3. Скриншоты
 
-Рамка Android (без Dynamic Island и «9:41»), актуальный интерфейс 1.0.83.
-
-| # | Заголовок EN | Подзаголовок EN | Что на экране |
-|---|---|---|---|
-| 1 | Speak. It's text. | Voice to clean text in seconds | Список заметок + панель записи (новые переключатели «To text / Agent») |
-| 2 | Works in airplane mode | Transcription and AI run on your phone | Экран «On-device models»: Whisper + Qwen «Ready · works offline», значок авиарежима в статус-баре |
-| 3 | Ask your notes | Answers from everything you've written | Чат «Ask your notes» с ответом и номерами источников |
-| 4 | Tasks from your voice | Deadlines go straight to your calendar | Лист «Find tasks» с датами |
-| 5 | Clean it up with AI | Fix, summarize, restructure — one tap | Лист AI-правок (текущий скриншот 3, новый UI) |
-| 6 | Only you hold the key | Optional end-to-end encrypted sync | Настройки: E2EE On, App lock |
-| 7 | Every edit is a version | Compare with the original anytime | Версии + сравнение (diff) |
-| 8 | Dark theme & tablets | — | Тёмная тема на планшете |
-
-Feature graphic: добавить плашку «Works offline» рядом с «Voice → text», «Encrypted».
-
-Локализовать скриншоты минимум для: ru, es, pt-BR, hi, de.
+Актуальный порядок, заголовки и планшетный набор — в `store/google-play/README.md`.
+Рукопись: телефон — `03_handwriting` («Write it. Draw it.» / «Пишите. Рисуйте.») и feature graphic;
+планшеты 7" и 10" — весь набор `<lang>/tablet/` (рукопись, PDF и фото, запись во время письма).
 
 ---
 
