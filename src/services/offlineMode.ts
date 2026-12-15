@@ -22,7 +22,8 @@ import {
 } from './LocalLLMService';
 import { hasRoomForModel } from './modelDownload';
 import { getDeviceCapabilities } from './DeviceCapabilities';
-import { recommendOfflineAI, recommendSpeechModel } from './offlineModelPolicy';
+import { recommendOfflineAI, recommendSpeechModel, speechModelLineup } from './offlineModelPolicy';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAIProvider, getOnDeviceTranscription, setAIProvider, setLocalModelsEnabled } from '../utils/storage';
 
@@ -31,8 +32,11 @@ import { getAIProvider, getOnDeviceTranscription, setAIProvider, setLocalModelsE
  * model this phone can run, downloaded together. Nobody picks models by hand.
  */
 
-// Best first. Whisper Large is left out: Turbo is as accurate at a fifth of the size.
-const WHISPER_PREFERENCE: LocalWhisperModelKey[] = ['turbo', 'base', 'tiny'];
+const speechPlatform = () => (Platform.OS === 'ios' ? 'ios' : 'android');
+
+// Best first, per platform (see speechModelLineup). Whisper Large is left out:
+// Turbo is as accurate at a fifth of the size.
+const WHISPER_PREFERENCE: LocalWhisperModelKey[] = speechModelLineup(speechPlatform());
 const LLM_PREFERENCE: LocalLLMModelKey[] = ['qwen3.5-4b', 'qwen3.5-2b', 'qwen3.5-0.8b'];
 
 export type OfflinePlan = {
@@ -128,7 +132,7 @@ export const planOfflineModels = async (): Promise<OfflinePlan | null> => {
  * recording and thermal state; RAM alone cannot promise a transcription speed.
  */
 export const getRecommendedWhisperKey = async (): Promise<LocalWhisperModelKey> => {
-    return recommendSpeechModel(await getDeviceCapabilities());
+    return recommendSpeechModel(await getDeviceCapabilities(), speechPlatform());
 };
 
 export type ModelTier = 'fast' | 'balanced' | 'best';
@@ -153,16 +157,20 @@ const TIERS: ModelTier[] = ['fast', 'balanced', 'best'];
 
 /** Every model the user may pick, lightest first, with how it suits this phone. */
 export const getModelChoices = async (): Promise<{ speech: ModelChoice[]; ai: ModelChoice[] }> => {
-    const speechKeys = [...WHISPER_PREFERENCE].reverse();
     const recommendedSpeech = await getRecommendedWhisperKey();
     const currentSpeech = await getLocalWhisperModelStatus().catch(() => null);
+    const speechKeys = [...WHISPER_PREFERENCE].reverse();
+    // A model this platform no longer offers (Turbo on Android) stays visible
+    // while it is on the phone, as the heaviest choice, so it is not orphaned.
+    const currentKey = currentSpeech?.isDownloaded ? currentSpeech.selectedModel.key as LocalWhisperModelKey : null;
+    if (currentKey && !speechKeys.includes(currentKey)) speechKeys.push(currentKey);
     const speech: ModelChoice[] = [];
     for (const [index, key] of speechKeys.entries()) {
         const descriptor = getAvailableLocalWhisperModels().find((m) => m.key === key);
         if (!descriptor) continue;
         speech.push({
             key,
-            tier: TIERS[index],
+            tier: TIERS[Math.min(index, TIERS.length - 1)],
             name: `Whisper ${descriptor.label}`,
             sizeBytes: descriptor.sizeBytes,
             supported: await isLocalWhisperModelSupportedByDevice(key).catch(() => false),

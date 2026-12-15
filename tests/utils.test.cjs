@@ -169,6 +169,38 @@ test('whisper silence hallucinations are dropped, real speech kept', () => {
     assert.equal(stripWhisperHallucinations('Позвонить стоматологу завтра в десять'), 'Позвонить стоматологу завтра в десять');
 });
 
+test('a whisper decoding loop keeps one copy of the repeated phrase', () => {
+    const { stripWhisperHallucinations, collapseRepeatedPhrases } = require('../.test-build/utils/whisperText');
+    assert.equal(
+        stripWhisperHallucinations('Купить хлеб. И потом мы пошли домой. И потом мы пошли домой. И потом мы пошли домой. И потом мы пошли домой.'),
+        'Купить хлеб. И потом мы пошли домой.'
+    );
+    assert.equal(stripWhisperHallucinations('Thank you. Thank you. Thank you. Thank you.'), 'Thank you.');
+    assert.equal(collapseRepeatedPhrases('и и и и и и и вот'), 'и вот');
+});
+
+test('auto language detection is retried only when it lands outside the user languages', () => {
+    const { pickRetryLanguage, toWhisperLanguages } = require('../.test-build/utils/whisperText');
+    assert.deepEqual(toWhisperLanguages(['ru-RU', 'en', 'ru', 'nb-NO', null]), ['ru', 'en', 'no']);
+    // Russian with English names misread as Ukrainian: one more pass in Russian.
+    assert.equal(pickRetryLanguage('uk', ['ru', 'en']), 'ru');
+    assert.equal(pickRetryLanguage('uk', ['en', 'ru']), 'ru');
+    // Expected languages, English included, are kept as they are.
+    assert.equal(pickRetryLanguage('ru', ['ru']), null);
+    assert.equal(pickRetryLanguage('en', ['ru']), null);
+    // Nothing to compare against, or an English-only phone: keep the result.
+    assert.equal(pickRetryLanguage('uk', []), null);
+    assert.equal(pickRetryLanguage('de', ['en']), null);
+    assert.equal(pickRetryLanguage(undefined, ['ru']), null);
+});
+
+test('ordinary repetition in speech is not collapsed', () => {
+    const { stripWhisperHallucinations, collapseRepeatedPhrases } = require('../.test-build/utils/whisperText');
+    assert.equal(stripWhisperHallucinations('Очень очень очень хорошо получилось'), 'Очень очень очень хорошо получилось');
+    assert.equal(stripWhisperHallucinations('Нет, нет. Я сказал нет, нет.'), 'Нет, нет. Я сказал нет, нет.');
+    assert.equal(collapseRepeatedPhrases('Line one\nLine two'), 'Line one\nLine two');
+});
+
 // --- note card preview --------------------------------------------------------
 
 test('an untitled checklist card lists its items without a boxed bold lead', () => {

@@ -200,21 +200,17 @@ class AudioServiceClass {
 
             console.log('[V3] Creating audio recording...');
 
-            // AAC/m4a, 44.1 kHz stereo @ 128 kbps – identical to the HIGH_QUALITY preset
-            // Meetings: mono 64 kbps keeps an hour near 30 MB (speech loses nothing).
-            const recordingOptions: RecordingOptions = mode === 'meeting'
-                ? {
-                    ...RecordingPresets.HIGH_QUALITY,
-                    numberOfChannels: 1,
-                    bitRate: 64000,
-                    android: { ...RecordingPresets.HIGH_QUALITY.android, numberOfChannels: 1, bitRate: 64000 } as any,
-                    ios: { ...RecordingPresets.HIGH_QUALITY.ios, numberOfChannels: 1, bitRate: 64000 } as any,
-                    isMeteringEnabled: true,
-                }
-                : {
-                    ...RecordingPresets.HIGH_QUALITY,
-                    isMeteringEnabled: true,
-                };
+            // AAC/m4a, 44.1 kHz mono @ 64 kbps for every recording. Phone microphones
+            // are mono, so the HIGH_QUALITY stereo 128 kbps preset only doubled the file:
+            // slower cloud uploads and sync for no gain in speech (meetings proved it).
+            const recordingOptions: RecordingOptions = {
+                ...RecordingPresets.HIGH_QUALITY,
+                numberOfChannels: 1,
+                bitRate: 64000,
+                android: { ...RecordingPresets.HIGH_QUALITY.android, numberOfChannels: 1, bitRate: 64000 } as any,
+                ios: { ...RecordingPresets.HIGH_QUALITY.ios, numberOfChannels: 1, bitRate: 64000 } as any,
+                isMeteringEnabled: true,
+            };
 
             // Ensure any existing recording is released before creating a new one
             if (this.recording) {

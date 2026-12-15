@@ -1,11 +1,32 @@
 import type { DeviceCapabilities } from './DeviceCapabilities';
 
+export type SpeechModelKey = 'tiny' | 'base' | 'small' | 'turbo';
+export type SpeechPlatform = 'ios' | 'android';
+
+/**
+ * Speech models offered on each platform, best first. whisper.rn runs on the GPU
+ * (Metal) only on iOS; Android decodes on the CPU, where Turbo took ~4 minutes per
+ * minute of audio even on a desktop CPU (scripts/stt-eval, 2026-12-15), so Android
+ * tops out at Small. Small q5 halves Base's errors in Russian for 40 MB more;
+ * Tiny is kept for low-memory Android phones only.
+ */
+export const speechModelLineup = (platform: SpeechPlatform): SpeechModelKey[] =>
+    platform === 'ios' ? ['turbo', 'small', 'base'] : ['small', 'base', 'tiny'];
+
 // RAM is a capacity check, not a speed benchmark. Keep automatic downloads
 // modest when the device is unknown or has little room for the app and OS.
-export const recommendSpeechModel = ({ totalMemoryBytes, isLowRamDevice }: DeviceCapabilities): 'tiny' | 'base' | 'turbo' => {
+export const recommendSpeechModel = (
+    { totalMemoryBytes, isLowRamDevice }: DeviceCapabilities,
+    platform: SpeechPlatform = 'android',
+): SpeechModelKey => {
+    if (platform === 'ios') {
+        if (totalMemoryBytes > 0 && totalMemoryBytes < 2.4e9) return 'base';
+        if (!totalMemoryBytes || totalMemoryBytes < 3.6e9) return 'small';
+        return 'turbo';
+    }
     if (isLowRamDevice || (totalMemoryBytes > 0 && totalMemoryBytes < 2.4e9)) return 'tiny';
     if (!totalMemoryBytes || totalMemoryBytes < 3.6e9) return 'base';
-    return 'turbo';
+    return 'small';
 };
 
 /** Small devices still get offline speech; a language model is an explicit opt-in. */

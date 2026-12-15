@@ -227,6 +227,8 @@ type NoteEditScreenRouteProp = RouteProp<RootStackParamList, 'NoteEdit'>;
 type NoteEditScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'NoteEdit'>;
 const CUSTOM_AI_UNIVERSAL_ERROR = 'Unable to connect to your Custom AI provider. Check provider API key and provider settings.';
 const NEW_NOTE_AUTO_SCALE_DRAFT_ID = '__new_note_auto_scale_draft__';
+/** Meeting parts uploaded at once: an hour (14 parts) in ~5 rounds instead of 14. */
+const MEETING_CLOUD_CONCURRENCY = 3;
 const FLOATING_MIC_BASE_BOTTOM_OFFSET = spacing.xxl + 20;
 const FLOATING_MIC_KEYBOARD_GAP = 28;
 const FLOATING_MIC_TOOLBAR_HEIGHT = 44;
@@ -5912,7 +5914,10 @@ export const NoteEditScreen = () => {
         segments: string[], onDeviceOnly: boolean, recordingId: string, encrypted: boolean = false,
     ): Promise<MeetingTranscriptionResult> => {
         try {
+            // Cloud parts go up three at a time; the phone's single speech model takes them in turn.
+            const onDevice = onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive();
             return await transcribeMeetingParts(segments, recordingId, encrypted, {
+                concurrency: onDevice ? 1 : MEETING_CLOUD_CONCURRENCY,
                 exists: async (uri) => (await FileSystem.getInfoAsync(uri)).exists,
                 decrypt: (uri, prefix) => AudioService.readAudioFile(uri, prefix),
                 remove: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),

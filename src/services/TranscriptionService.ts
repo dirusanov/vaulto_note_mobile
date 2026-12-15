@@ -26,6 +26,8 @@ import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWith
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
 import { isDeviceOffline } from '../utils/connectivity';
 import { recordLocalTranscription } from './localSpeechSpeed';
+import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
+import { getLocales } from 'expo-localization';
 import { clearAiLimit, isLlmLimitReason, markAiLimitReached } from '../utils/aiLimitState';
 
 const MAX_RETRIES = 3;
@@ -638,7 +640,7 @@ export async function transcribeAudio(
 
             const result = await response.json();
             return {
-                text: result.text || '',
+                text: stripWhisperHallucinations(result.text || ''),
                 success: true,
             };
         } catch (error) {
@@ -665,6 +667,15 @@ export async function transcribeAudio(
         success: false,
         error: lastError?.message || 'Transcription failed. If using Custom AI, please check your Base URL settings and ensure the provider supports the Whisper API.',
     };
+}
+
+/** The phone's languages, as Whisper codes: what "auto" should expect to hear. */
+function deviceSpeechLanguages(): string[] {
+    try {
+        return toWhisperLanguages(getLocales().map((locale) => locale.languageCode));
+    } catch {
+        return [];
+    }
 }
 
 async function resolvePreferredTranscriptionLanguage(): Promise<string | undefined> {
@@ -707,7 +718,10 @@ async function transcribeViaLocalWhisper(audioUri: string, language?: string): P
         const startedAt = Date.now();
         preparedAudioUri = await prepareAudioForLocalWhisper(audioUri);
         const resolvedLanguage = await resolvePreferredLocalWhisperLanguage(language);
-        const { text, segments } = await transcribeWithLocalWhisperTimed(preparedAudioUri, { language: resolvedLanguage });
+        const { text, segments } = await transcribeWithLocalWhisperTimed(preparedAudioUri, {
+            language: resolvedLanguage,
+            userLanguages: deviceSpeechLanguages(),
+        });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {
             // The converted file is 16 kHz mono 16-bit PCM: its size gives the length.
@@ -795,7 +809,8 @@ async function transcribeViaBackend(
             ? result.duration
             : undefined;
         return {
-            text: result.text || '',
+            // Cloud models loop and invent subtitle credits too, only less often.
+            text: stripWhisperHallucinations(result.text || ''),
             success: true,
             ...(segments.length ? { segments, segmentsSource: result?.segments_source === 'aligned' ? 'aligned' as const : 'cloud' as const } : {}),
             ...(duration ? { durationSeconds: duration } : {}),

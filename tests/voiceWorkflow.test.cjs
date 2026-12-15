@@ -28,6 +28,24 @@ test('automatic offline downloads keep weak/unknown devices to speech, without b
   assert.equal(policy.recommendSpeechModel(caps(8e9, true)), 'tiny');
   assert.equal(policy.recommendOfflineAI(caps(4e9)), true);
 });
+test('speech models follow the platform: Turbo only where whisper runs on the GPU', () => {
+  assert.equal(JSON.stringify(policy.speechModelLineup('ios')), '["turbo","small","base"]');
+  assert.equal(JSON.stringify(policy.speechModelLineup('android')), '["small","base","tiny"]');
+  // Android decodes on the CPU: a capable phone gets Small, never Turbo.
+  assert.equal(policy.recommendSpeechModel(caps(8e9), 'android'), 'small');
+  assert.equal(policy.recommendSpeechModel(caps(3e9), 'android'), 'base');
+  assert.equal(policy.recommendSpeechModel(caps(1.5e9), 'android'), 'tiny');
+  // iPhones: Metal makes Turbo fast; smaller ones still get Small rather than Base.
+  assert.equal(policy.recommendSpeechModel(caps(6e9), 'ios'), 'turbo');
+  assert.equal(policy.recommendSpeechModel(caps(3e9), 'ios'), 'small');
+  assert.equal(policy.recommendSpeechModel(caps(0), 'ios'), 'small');
+  assert.equal(policy.recommendSpeechModel(caps(2e9), 'ios'), 'base');
+  for (const platform of ['ios', 'android']) {
+    for (const ram of [0, 1.5e9, 3e9, 8e9]) {
+      assert.ok(policy.speechModelLineup(platform).includes(policy.recommendSpeechModel(caps(ram), platform)));
+    }
+  }
+});
 function queueStore() {
   const values = new Map();
   let failWrite = false;
@@ -74,6 +92,8 @@ function transcription(options = {}) {
     '../utils/env': { API_URL: 'https://qa.invalid' },
     '../utils/storage': { storage: { getToken: async () => 'synthetic-token' }, getAIProvider: async () => state.provider, getOnDeviceTranscription: async () => state.privateMode, getLocalModelsEnabled: async () => state.localEnabled, getTranscriptionLanguage: async () => 'auto', getOpenAIApiKey: async () => 'synthetic-key', getOpenAIBaseUrl: async () => 'https://qa.invalid' },
     '../utils/featureFlags': { LOCAL_WHISPER_ENABLED: true },
+    '../utils/whisperText': { stripWhisperHallucinations: (text) => text, toWhisperLanguages: () => [] },
+    'expo-localization': { getLocales: () => [] },
     '../utils/openaiCompat': { buildOpenAICompatibleUrl: (base, route) => base + route }, '../utils/richContent': {},
     '../utils/uuid': { generateUUID: async () => 'qa-request' },
     '../utils/authEvents': {}, '../api/tokenRefresh': {}, '../utils/deviceIdentity': {},
@@ -390,6 +410,53 @@ test('a real failure after a successful silent meeting segment retains the retry
   assert.equal(result.error, 'upstream unavailable');
   assert.deepEqual(calls, ['meeting:part:0', 'meeting:part:1', 'meeting:part:2']);
   assert.deepEqual(removed, ['plain:a', 'plain:b', 'plain:c']);
+});
+
+test('cloud meeting parts run in parallel, keep their order, and stop launching after a failure', async () => {
+  const { transcribeMeetingParts } = load('src/services/meetingTranscription.ts');
+  const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+  const gates = [0, 1, 2, 3].map(deferred);
+  let inFlight = 0, peak = 0;
+  const removed = [];
+  const run = transcribeMeetingParts(['a', 'b', 'c', 'd'], 'm', true, {
+    concurrency: 3,
+    exists: async () => true,
+    decrypt: async (uri) => `plain:${uri}`,
+    remove: async (uri) => { removed.push(uri); },
+    onPart() {},
+    transcribe: async (_uri, key) => {
+      const index = Number(key.split(':').pop());
+      inFlight++; peak = Math.max(peak, inFlight);
+      await gates[index].promise;
+      inFlight--;
+      return { success: true, text: `Part ${index}`, durationSeconds: index + 1 };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(peak, 3);
+  // Finish out of order: the text still follows the recording.
+  for (const index of [2, 0, 1, 3]) { gates[index].resolve(); await new Promise((r) => setTimeout(r, 0)); }
+  const result = await run;
+  assert.equal(result.success, true);
+  assert.equal(result.text, 'Part 0\n\nPart 1\n\nPart 2\n\nPart 3');
+  assert.equal(JSON.stringify(result.parts.map((part) => part.durationSeconds)), "[1,2,3,4]");
+  assert.equal(removed.length, 4);
+
+  const calls = [];
+  const failed = await transcribeMeetingParts(['a', 'b', 'c', 'd', 'e'], 'm', false, {
+    concurrency: 2,
+    exists: async () => true,
+    remove: async () => {},
+    onPart() {},
+    transcribe: async (_uri, key) => {
+      calls.push(key);
+      return key.endsWith(':0') ? { success: false, text: '', error: 'upstream unavailable' } : { success: true, text: 'ok' };
+    },
+  });
+  assert.equal(failed.success, false);
+  assert.equal(failed.error, 'upstream unavailable');
+  assert.equal(failed.text, '');
+  assert.ok(!calls.includes('m:part:4'), 'no new part starts after a failure');
 });
 
 test('an incomplete encrypted meeting save preserves raw input and cleans only its attempted copies', async () => {

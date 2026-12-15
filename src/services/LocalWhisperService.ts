@@ -1,5 +1,5 @@
 import { AppState, NativeModules, Platform } from 'react-native';
-import { stripWhisperHallucinations } from '../utils/whisperText';
+import { pickRetryLanguage, stripWhisperHallucinations } from '../utils/whisperText';
 import * as FileSystem from 'expo-file-system/legacy';
 import { getLocalWhisperModelKey, setLocalWhisperModelKey } from '../utils/storage';
 import { canDeviceRunModel, describeDeviceMemory } from './DeviceCapabilities';
@@ -18,7 +18,7 @@ import {
 
 import type { TimedSegment } from '../utils/phraseTiming';
 
-export type LocalWhisperModelKey = 'tiny' | 'base' | 'large' | 'turbo';
+export type LocalWhisperModelKey = 'tiny' | 'base' | 'small' | 'large' | 'turbo';
 
 export interface LocalWhisperModelDescriptor {
     key: LocalWhisperModelKey;
@@ -47,6 +47,8 @@ type WhisperTranscriptPayload = {
     text?: string;
     /** whisper.cpp segments; t0/t1 are in centiseconds (10 ms). */
     segments?: Array<{ text?: string; t0?: number; t1?: number }>;
+    /** Language whisper detected (or was given). */
+    language?: string;
 };
 
 type WhisperRealtimeEvent = {
@@ -98,6 +100,15 @@ const MODELS: Record<LocalWhisperModelKey, LocalWhisperModelDescriptor> = {
         filename: 'ggml-base.bin',
         url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
         power: 2,
+    },
+    small: {
+        key: 'small',
+        label: 'Small',
+        sizeLabel: '~181 MB',
+        sizeBytes: 190085487,
+        filename: 'ggml-small-q5_1.bin',
+        url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+        power: 3,
     },
     large: {
         key: 'large',
@@ -417,10 +428,37 @@ export const transcribeWithLocalWhisper = async (
     options?: { language?: string }
 ): Promise<string> => (await transcribeWithLocalWhisperTimed(audioUri, options)).text;
 
+/**
+ * Recordings that reach the phone's model at the same time (meeting parts sent
+ * in parallel that fell back to the device, a queued retry) wait for each other
+ * instead of failing with "another recording is being transcribed".
+ */
+const withTranscriptionQueue = createMutex();
+
 /** The transcript plus whisper's segments in seconds, for "tap a phrase to hear it". */
-export const transcribeWithLocalWhisperTimed = async (
+export const transcribeWithLocalWhisperTimed = (
     audioUri: string,
-    options?: { language?: string }
+    options?: LocalTranscribeOptions
+): Promise<{ text: string; segments: TimedSegment[] }> =>
+    withTranscriptionQueue(() => runLocalTranscription(audioUri, options));
+
+type LocalTranscribeOptions = {
+    /** Whisper code, or "auto" / undefined to detect. */
+    language?: string;
+    /** The user's languages (device locales as Whisper codes): a detected language outside them is retried. */
+    userLanguages?: string[];
+};
+
+/**
+ * Beam search keeps the 5 best guesses instead of the first: fewer misheard words
+ * (Small: 7% -> 5% of words in Russian). On the iPhone GPU it costs little; on
+ * Android's CPU it doubled the time, so there it stays greedy.
+ */
+const decodingOptions = () => (Platform.OS === 'ios' ? { beamSize: 5 } : {});
+
+const runLocalTranscription = async (
+    audioUri: string,
+    options?: LocalTranscribeOptions
 ): Promise<{ text: string; segments: TimedSegment[] }> => {
     if (Platform.OS === 'web') {
         throw new Error('Local Whisper is not supported in the browser');
@@ -435,14 +473,23 @@ export const transcribeWithLocalWhisperTimed = async (
     beginJob('transcribe');
     try {
         const context = await getReadyContext(status.fileUri);
-        const response = context.transcribe(audioUri, {
-            language: options?.language,
-            translate: false,
-        });
+        const run = async (language?: string): Promise<WhisperTranscriptPayload> => {
+            const response = context.transcribe(audioUri, {
+                language,
+                translate: false,
+                ...decodingOptions(),
+            });
+            return hasAsyncTranscript(response)
+                ? (await response.promise) ?? {}
+                : await response;
+        };
 
-        const result: WhisperTranscriptPayload = hasAsyncTranscript(response)
-            ? (await response.promise) ?? {}
-            : await response;
+        let result = await run(options?.language);
+        const detecting = !options?.language || options.language === 'auto';
+        const retryLanguage = detecting ? pickRetryLanguage(result?.language, options?.userLanguages ?? []) : null;
+        if (retryLanguage) {
+            result = await run(retryLanguage);
+        }
 
         const text = result?.result || result?.text || '';
         const segments: TimedSegment[] = (Array.isArray(result?.segments) ? result.segments : [])

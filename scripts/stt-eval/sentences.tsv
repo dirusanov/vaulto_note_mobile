@@ -1,0 +1,17 @@
+id	voice	lang	text
+ru-01	Milena	ru	Купить молоко, хлеб и 2 килограмма яблок по дороге домой.
+ru-02	Milena	ru	Напомни мне позвонить Андрею Сергеевичу в четверг в половине пятого.
+ru-03	Milena	ru	Встреча с командой перенесена на понедельник, нужно подготовить отчёт по продажам за третий квартал.
+ru-04	Milena	ru	Идея для приложения: добавить тёмную тему и синхронизацию заметок между телефоном и компьютером.
+ru-05	Milena	ru	Записать рецепт: 200 граммов муки, 3 яйца, стакан молока и щепотка соли.
+ru-06	Milena	ru	Сегодня я прочитал интересную статью о том, как нейросети распознают речь на смартфоне без интернета.
+ru-07	Milena	ru	Не забыть оплатить интернет до 15 числа и продлить подписку на облако.
+ru-08	Milena	ru	Задеплоить бэкенд на сервер и проверить логи после релиза новой версии.
+mix-01	Milena	ru	Открыть Google Docs и отправить ссылку на презентацию в Telegram.
+mix-02	Milena	ru	Созвон в Zoom с клиентом из Берлина насчёт API и интеграции с Notion.
+en-01	Samantha	en	Remind me to call the dentist tomorrow morning at 9:30.
+en-02	Samantha	en	The quarterly report needs two more charts and a short summary for the board meeting.
+en-03	Samantha	en	Grocery list: avocados, almond milk, spinach, and a dozen eggs.
+en-04	Samantha	en	Idea for the blog post: how on-device speech recognition keeps your notes private.
+en-05	Daniel	en	Book a table for 4 people at the Italian place on Friday evening.
+en-06	Daniel	en	Ask Sarah whether the design review moved from Wednesday to Thursday afternoon.

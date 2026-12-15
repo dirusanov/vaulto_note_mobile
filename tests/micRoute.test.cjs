@@ -46,6 +46,8 @@ function transcriptionService(state) {
       getOpenAIBaseUrl: async () => 'https://qa.invalid',
     },
     '../utils/featureFlags': { LOCAL_WHISPER_ENABLED: true },
+    '../utils/whisperText': { stripWhisperHallucinations: (text) => text, toWhisperLanguages: () => [] },
+    'expo-localization': { getLocales: () => [] },
     '../utils/openaiCompat': { buildOpenAICompatibleUrl: (base, route) => base + route }, '../utils/richContent': {},
     '../utils/uuid': { generateUUID: async () => 'qa-request' },
     '../utils/authEvents': {}, '../api/tokenRefresh': {}, '../utils/deviceIdentity': {},
