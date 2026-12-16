@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.124] - 2026-12-16
+
+### Added
+- Recording goes on with the screen off or the app in the background, like a voice recorder. Android shows a "Vaulto is recording" notification while it runs; tapping it returns to the recording.
+- Every voice note comes in clean: filler words and marked self-corrections are dropped, a dictated list becomes a checklist or bullets (with Undo), and "I bought tomatoes" ticks "Buy tomatoes". Works on every route, with no model or network. Settings → Clean up dictation (on by default). The recording keeps the words as heard.
+- The drawing assistant learns which language you speak, so its live words start in the right language.
+
+### Fixed
+- A voice note recorded with the phone locked or in a pocket no longer comes out cut short.
+
 ## [1.0.123] - 2026-12-16
 
 ### Added
