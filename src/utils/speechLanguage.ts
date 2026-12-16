@@ -128,3 +128,83 @@ export const languageFromText = (text: string, candidates: string[]): string => 
 /** What a finished transcript says about the spoken language: Whisper's own word first, else the script. */
 export const heardLanguageOf = (text: string, reported: string | null | undefined, candidates: string[]): string =>
     languageCode(reported) || languageFromText(text, candidates);
+
+// Letters only some Latin- or Cyrillic-script languages use.
+const MARKS: Array<[RegExp, string[]]> = [
+    [/[ąęłńśźż]/i, ['pl']],
+    [/[ěřů]/i, ['cs']],
+    [/[čšž]/i, ['cs', 'sk', 'sl', 'hr', 'bs', 'sr', 'lt', 'lv']],
+    [/[ľĺŕ]/i, ['sk']],
+    [/[äöüß]/i, ['de', 'sv', 'fi', 'tr', 'et', 'hu']],
+    [/[çèêëîïôûœ]/i, ['fr', 'pt', 'ca', 'tr']],
+    [/[ñ¿¡]/i, ['es']],
+    [/[ãõ]/i, ['pt']],
+    [/[ğış]/i, ['tr']],
+    [/[ăâșțţş]/i, ['ro']],
+    [/[åæø]/i, ['da', 'no', 'sv']],
+    [/[őű]/i, ['hu']],
+    [/[іїєґ]/i, ['uk']],
+    [/[ў]/i, ['be']],
+];
+const SLAVIC = new Set([...CYRILLIC, 'pl', 'cs', 'sk', 'sl', 'hr', 'bs']);
+
+const mainScript = (text: string): 'cyrillic' | 'latin' | 'other' | '' => {
+    let cyrillic = 0, latin = 0, other = 0;
+    for (const ch of text) {
+        if (/\p{Script=Cyrillic}/u.test(ch)) cyrillic++;
+        else if (/\p{Script=Latin}/u.test(ch)) latin++;
+        else if (/\p{L}/u.test(ch)) other++;
+    }
+    const total = cyrillic + latin + other;
+    if (total < 6) return '';
+    if (cyrillic / total >= 0.6) return 'cyrillic';
+    if (latin / total >= 0.6) return 'latin';
+    return other / total >= 0.6 ? 'other' : '';
+};
+
+/**
+ * A transcript in a language this person does not speak: auto-detection
+ * misheard (Russian came back as Polish or Czech). Judged by the script and
+ * the letters only certain languages use. False when unsure.
+ */
+export const misheardLanguage = (text: string, known: string[]): string => {
+    const codes = new Set(known.map(languageCode).filter((code) => code && code !== OTHER_LANGUAGE));
+    if (!codes.size) return '';
+    const script = mainScript(text);
+    if (!script) return '';
+    if (script === 'other') {
+        const language = languageFromText(text, []);
+        return language && !codes.has(language) ? language : '';
+    }
+    // A borrowed word ("naïve", "café") is not a language: the telltale letters
+    // must come up at least twice.
+    for (const [letters, languages] of MARKS) {
+        const count = text.match(new RegExp(letters.source, 'gi'))?.length ?? 0;
+        if (count >= 2 && !languages.some((code) => codes.has(code))) return languages[0];
+    }
+    return '';
+};
+
+/** The person's language to ask for after a mishearing: a Slavic one for Slavic-sounding text, else the latest heard. */
+export const retryLanguage = (misheard: string, known: string[], history: string[]): string => {
+    const codes = known.map(languageCode).filter((code) => code && code !== OTHER_LANGUAGE);
+    if (SLAVIC.has(misheard)) {
+        const slavic = [...history].reverse().concat(codes).find((code) => SLAVIC.has(code) && code !== misheard);
+        if (slavic) return slavic;
+    }
+    for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i] !== OTHER_LANGUAGE && history[i] !== misheard) return history[i];
+    }
+    return codes.find((code) => code !== misheard) ?? '';
+};
+
+/**
+ * The languages this person speaks: the phone's, plus any heard at least twice
+ * (one stray mishearing does not make Czech one of them).
+ */
+export const knownLanguages = (phoneLocales: string[], history: string[]): string[] => {
+    const counts = new Map<string, number>();
+    history.forEach((code) => counts.set(code, (counts.get(code) ?? 0) + 1));
+    const heard = [...counts].filter(([code, count]) => code !== OTHER_LANGUAGE && count >= 2).map(([code]) => code);
+    return [...new Set([...speakerLanguages(phoneLocales), ...heard])];
+};

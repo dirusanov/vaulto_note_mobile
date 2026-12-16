@@ -16,6 +16,7 @@
  * VOICE_RECOGNITION), so it shares the microphone with the recorder (source
  * MIC, which keeps priority) instead of competing with it.
  */
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as Localization from 'expo-localization';
 import type {
@@ -97,7 +98,24 @@ export interface LiveSession {
 
 /** Asked once per app run; a refusal is re-read (not re-asked) later. */
 let permissionAsked = false;
-const modelDownloadRequested = new Set<string>();
+// Offline models live text is missing. Android asks before downloading with a
+// system dialog, so it is offered after the recording, not over it, and once.
+const ASKED_KEY = 'vaulto_speech_models_offered_v1';
+const missingModels = new Set<string>();
+const wantModel = (locale: string) => { missingModels.add(locale); };
+
+/** After a recording: offer the missing offline speech models, each once ever. */
+export const offerMissingSpeechModels = async (): Promise<void> => {
+    const module = speechModule();
+    if (!module || Platform.OS !== 'android' || !missingModels.size) return;
+    let asked: string[] = [];
+    try { asked = JSON.parse((await AsyncStorage.getItem(ASKED_KEY)) || '[]'); } catch { /* none */ }
+    const locale = [...missingModels].find((tag) => !asked.includes(tag));
+    missingModels.clear();
+    if (!locale) return;
+    await AsyncStorage.setItem(ASKED_KEY, JSON.stringify([...asked, locale])).catch(() => undefined);
+    module.androidTriggerOfflineModelDownload({ locale }).catch(() => undefined);
+};
 /** A phone whose recognizer failed with language switching on: one language from then on. */
 let languageSwitchBroken = false;
 
@@ -157,10 +175,7 @@ const resolveLocale = async (module: SpeechModule, language: string): Promise<st
         const installedLocale = pickRecognizerLocale(language, devices, installed);
         if (installedLocale) return installedLocale;
         const offerable = pickRecognizerLocale(language, devices, supported);
-        if (offerable && Number(Platform.Version) >= 34 && !modelDownloadRequested.has(offerable)) {
-            modelDownloadRequested.add(offerable);
-            module.androidTriggerOfflineModelDownload({ locale: offerable }).catch(() => undefined);
-        }
+        if (offerable && Number(Platform.Version) >= 34) wantModel(offerable);
         // Some phones report no lists at all: let the recognizer try; it
         // answers language-not-supported if it cannot.
         if (installed.length === 0 && supported.length === 0) {
@@ -200,10 +215,7 @@ const switchLocales = async (module: SpeechModule, locale: string, languages: st
             continue;
         }
         const offerable = pickRecognizerLocale(language, devices, supported);
-        if (offerable && !modelDownloadRequested.has(offerable)) {
-            modelDownloadRequested.add(offerable);
-            module.androidTriggerOfflineModelDownload({ locale: offerable }).catch(() => undefined);
-        }
+        if (offerable) wantModel(offerable);
     }
     return out.length >= 2 ? out : [];
 };

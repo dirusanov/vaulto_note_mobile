@@ -43,6 +43,7 @@ function audioStore() {
   const service = load('src/services/AudioService.ts', {
     'expo-audio': {},
     'react-native': { Platform: { OS: 'android' }, NativeModules: {} },
+    '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => {} },
     '../utils/audioFormat': format,
     '../utils/recordingClock': load('src/utils/recordingClock.ts'),
     '../crypto/encryption': {

@@ -7,6 +7,9 @@ const {
     pickLiveLanguage,
     canTrustLiveText,
     languageFromText,
+    misheardLanguage,
+    retryLanguage,
+    knownLanguages,
     heardLanguageOf,
     OTHER_LANGUAGE,
     HEARD_HISTORY_SIZE,
@@ -85,4 +88,31 @@ test('heard language: Whisper’s own report wins over the script', () => {
     assert.equal(heardLanguageOf('Привет всем', 'uk', ['ru-RU']), 'uk');
     assert.equal(heardLanguageOf('Привет всем', 'russian', []), 'ru');
     assert.equal(heardLanguageOf('Привет всем', undefined, ['en-US']), 'ru');
+});
+
+test('mishearing: Russian written out as Polish or Czech is caught, real text is not', () => {
+    const known = ['ru', 'en'];
+    assert.equal(misheardLanguage('Kupiłem kurczaka i zadzwoniłem do Andrzeja, żeby wysłać umowę', known), 'pl');
+    assert.equal(misheardLanguage('Zítra musím zavolat Ondřejovi a poslat mu smlouvu před polednem', known), 'cs');
+    assert.equal(misheardLanguage('Завтра нужно позвонить Андрею', known), '');
+    assert.equal(misheardLanguage('Tomorrow I need to call Andrew', known), '');
+    // A borrowed word or two is not a language.
+    assert.equal(misheardLanguage('A naïve café in Zürich', known), '');
+    assert.equal(misheardLanguage('明日アンドリューに電話する', known), 'ja');
+    // A Czech speaker writing Czech is fine.
+    assert.equal(misheardLanguage('Zítra musím zavolat Ondřejovi a poslat mu smlouvu', ['cs', 'en']), '');
+    // Nothing known: nothing to judge by.
+    assert.equal(misheardLanguage('Kupiłem kurczaka żeby źle', []), '');
+});
+
+test('retry language: a Slavic mishearing goes back to the person’s Slavic language', () => {
+    assert.equal(retryLanguage('pl', ['en', 'ru'], ['en', 'en']), 'ru');
+    assert.equal(retryLanguage('cs', ['en', 'uk'], ['uk']), 'uk');
+    assert.equal(retryLanguage('ja', ['en', 'ru'], ['ru', 'en']), 'en');
+    assert.equal(retryLanguage('ja', ['de'], []), 'de');
+});
+
+test('known languages: the phone’s plus those heard twice', () => {
+    assert.deepEqual(knownLanguages(['en-US'], ['ru', 'cs', 'ru']), ['en', 'ru']);
+    assert.deepEqual(knownLanguages(['en-US', 'ru-RU'], ['?', '?']), ['en', 'ru']);
 });

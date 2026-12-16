@@ -60,7 +60,8 @@ function transcriptionService(state) {
       requireCloudAIConsent: async () => () => {},
       authorizeVaultoAIRequest: async () => () => ({ 'X-Vaulto-AI-Provider': 'vaulto_local' }),
     },
-    './heardLanguages': { noteHeardSpeech: async () => {} },
+    './heardLanguages': { noteHeardSpeech: async () => {}, getHeardLanguages: async () => [], phoneLocaleTags: () => [] },
+    '../utils/speechLanguage': { knownLanguages: () => [], misheardLanguage: () => '', retryLanguage: () => '' },
     './localSpeechSpeed': { recordLocalTranscription: async () => {} },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => ({ isDownloaded: state.speechDownloaded }),

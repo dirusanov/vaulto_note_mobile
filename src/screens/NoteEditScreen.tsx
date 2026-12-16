@@ -77,7 +77,7 @@ import {
 import { loadVersionSources, recordVersionSource } from '../services/versionSources';
 import { IMPROVE_LABEL_MAX_FONT_SCALE, editorHeaderLayout } from '../utils/toolbarLayout';
 import { UNDO_WINDOW_MS, UndoSnackbar } from '../components/UndoSnackbar';
-import { readableTimeout } from '../utils/screenReader';
+import { announceNotice, readableTimeout } from '../utils/screenReader';
 import { notesPendingDelete } from '../utils/notesPendingDelete';
 
 import { AudioService, AudioRecording } from '../services/AudioService';
@@ -1084,10 +1084,12 @@ export const NoteEditScreen = () => {
     // After a voice request changed the note: one calm line saying what changed
     // and in which version, with Undo beside it.
     const voiceEditUndoRef = useRef<(() => Promise<void>) | null>(null);
-    const showVoiceEditSummary = useCallback((message: string, undo: () => Promise<void>) => {
-        voiceEditUndoRef.current = undo;
-        showAgentNotice({ kind: 'voiceEdit', message });
-    }, [showAgentNotice]);
+    // The change itself is on screen (a ticked item, new text) and the toolbar's
+    // undo arrow takes it back, so no banner over the mic: it got in the way of
+    // the next recording. A screen reader still hears what changed.
+    const showVoiceEditSummary = useCallback((message: string, _undo: () => Promise<void>) => {
+        announceNotice(message);
+    }, []);
     useEffect(() => () => {
         if (agentNoticeTimerRef.current) clearTimeout(agentNoticeTimerRef.current);
     }, []);

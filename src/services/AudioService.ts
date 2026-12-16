@@ -8,8 +8,9 @@ import {
     type RecorderState,
     type RecordingOptions,
 } from 'expo-audio';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { encrypt, decrypt } from '../crypto/encryption';
 import { audioExtension } from '../utils/audioFormat';
 import { ActiveClock, msToStoredSeconds, resolveRecordedMs } from '../utils/recordingClock';
@@ -57,6 +58,26 @@ function flattenRecordingOptions(options: RecordingOptions): Partial<RecordingOp
         return { ...common, ...options.android };
     }
     return { ...common, ...options.web };
+}
+
+/**
+ * Android 13+ keeps the microphone in the background through a notification,
+ * and expo-audio refuses to start at all without permission to show it. Asked
+ * once; without it the recording still works, only not with the screen off.
+ */
+const NOTIFICATIONS_ASKED_KEY = 'vaulto_recording_notifications_asked_v1';
+async function canRecordInBackground(): Promise<boolean> {
+    if (Platform.OS !== 'android' || Number(Platform.Version) < 33) return true;
+    const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+    try {
+        if (await PermissionsAndroid.check(permission)) return true;
+        // Asked once ever: a "no" is not asked again before every recording.
+        if (await AsyncStorage.getItem(NOTIFICATIONS_ASKED_KEY)) return false;
+        await AsyncStorage.setItem(NOTIFICATIONS_ASKED_KEY, '1');
+        return (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+        return false;
+    }
 }
 
 class AudioServiceClass {
@@ -201,7 +222,7 @@ class AudioServiceClass {
             await setAudioModeAsync({
                 allowsRecording: true,
                 playsInSilentMode: true,
-                allowsBackgroundRecording: true,
+                allowsBackgroundRecording: await canRecordInBackground(),
             });
 
             console.log('[V3] Creating audio recording...');

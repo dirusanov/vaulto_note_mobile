@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getLocales } from 'expo-localization';
-import { HEARD_HISTORY_SIZE, heardLanguageOf, rememberHeard } from '../utils/speechLanguage';
+import { HEARD_HISTORY_SIZE, heardLanguageOf, knownLanguages, misheardLanguage, rememberHeard } from '../utils/speechLanguage';
 
 /** Languages Whisper confirmed the person speaks, most recent last (on this phone only). */
 const KEY = 'vaulto_heard_languages_v1';
@@ -41,6 +41,8 @@ export const phoneLocaleTags = (): string[] => {
 export const noteHeardSpeech = async (text: string, reportedLanguage?: string | null): Promise<void> => {
     if (!text.trim()) return;
     const history = await getHeardLanguages();
+    // A mishearing (Russian written out as Czech) teaches nothing.
+    if (misheardLanguage(text, knownLanguages(phoneLocaleTags(), history))) return;
     const language = heardLanguageOf(text, reportedLanguage, [...phoneLocaleTags(), ...history]);
     if (language) await addHeardLanguage(language);
 };

@@ -120,7 +120,8 @@ function transcription(options = {}) {
       },
       requireCloudAIConsent: async () => () => {},
     },
-    './heardLanguages': { noteHeardSpeech: async () => {} },
+    './heardLanguages': { noteHeardSpeech: async () => {}, getHeardLanguages: async () => [], phoneLocaleTags: () => ['ru-RU'] },
+    '../utils/speechLanguage': { knownLanguages: () => ['ru'], misheardLanguage: (text) => (state.misheard && text === 'Kupiłem kurczaka' ? 'pl' : ''), retryLanguage: () => 'ru' },
     './localSpeechSpeed': { recordLocalTranscription: async (elapsedMs, audioMs) => { calls.timings.push({ elapsedMs, audioMs }); } },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => {
@@ -133,13 +134,15 @@ function transcription(options = {}) {
   };
   const service = load('src/services/TranscriptionService.ts', imports, {
     Error, TypeError,
-    FormData: class { append(field, value, filename) { if (field === 'file') calls.uploads.push(filename); } },
+    FormData: class { append(field, value, filename) { if (field === 'file') calls.uploads.push(filename); if (field === 'language') calls.formLanguage = value; } },
     fetch: async (_url, init) => {
       calls.cloud++; calls.keys.push(init.headers['Idempotency-Key']);
       if (state.networkFailure === 'timeout') { const error = new Error('Aborted'); error.name = 'AbortError'; throw error; }
       if (state.networkFailure) throw new TypeError('Network request failed');
       const status = state.limited ? 403 : state.status;
-      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(state.serverSegments || {}) }) };
+      calls.languages = [...(calls.languages || []), calls.formLanguage];
+      const misheardFirst = state.misheard && calls.cloud === 1;
+      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(state.serverSegments || {}) }) };
     },
   });
   return { service, calls, state };
@@ -158,6 +161,19 @@ test('phrase timestamps: requested opt-in, read when the server sends them, abse
   const localResult = await local.service.transcribeAudio('file:///cache/a.m4a');
   assert.equal(localResult.segmentsSource, 'device');
   assert.equal(localResult.durationSeconds, 5);
+});
+test('a misheard language is asked for once more in the person’s language', async () => {
+  const { service, calls } = transcription({ misheard: true });
+  const result = await service.transcribeAudio('file:///cache/a.m4a', undefined, { idempotencyKey: 'rec-1' });
+  assert.equal(result.text, 'Cloud transcript');
+  assert.equal(result.language, 'ru');
+  assert.equal(calls.cloud, 2);
+  assert.deepEqual(calls.keys, ['rec-1', 'rec-1-ru'], 'the retry is a new request, not a replay');
+  assert.equal(calls.languages[1], 'ru');
+
+  const plainRun = transcription();
+  await plainRun.service.transcribeAudio('file:///cache/a.m4a');
+  assert.equal(plainRun.calls.cloud, 1, 'a normal transcript is sent once');
 });
 test('transcription uploads preserve the materialized audio filename for every container', async () => {
   const { service, calls } = transcription();

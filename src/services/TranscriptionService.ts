@@ -28,7 +28,8 @@ import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWith
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
 import { isDeviceOffline } from '../utils/connectivity';
 import { recordLocalTranscription } from './localSpeechSpeed';
-import { noteHeardSpeech } from './heardLanguages';
+import { getHeardLanguages, noteHeardSpeech, phoneLocaleTags } from './heardLanguages';
+import { knownLanguages, misheardLanguage, retryLanguage } from '../utils/speechLanguage';
 import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
 import { getLocales } from 'expo-localization';
 import { clearAiLimit, isLlmLimitReason, markAiLimitReached } from '../utils/aiLimitState';
@@ -564,6 +565,15 @@ export async function isOnDeviceTranscriptionActive(): Promise<boolean> {
  */
 export const ON_DEVICE_MODEL_REQUIRED = 'on_device_model_required';
 
+/** With "auto": the language to ask for again when the text came back in one the person does not speak. */
+async function misheardRetryLanguage(text: string): Promise<string> {
+    if ((await getTranscriptionLanguage().catch(() => 'auto')) !== 'auto') return '';
+    const history = await getHeardLanguages();
+    const known = knownLanguages(phoneLocaleTags(), history);
+    const misheard = misheardLanguage(text, known);
+    return misheard ? retryLanguage(misheard, known, history) : '';
+}
+
 /**
  * Transcribes a recording (cloud or on-device, see transcribeAudioOnce) and
  * remembers the language it was spoken in, for the next live text.
@@ -573,7 +583,22 @@ export async function transcribeAudio(
     language?: string,
     options: Parameters<typeof transcribeAudioOnce>[2] = {},
 ): Promise<TranscriptionResult> {
-    const result = await transcribeAudioOnce(audioUri, language, options);
+    let result = await transcribeAudioOnce(audioUri, language, options);
+    // "Auto" sometimes mishears the language (Russian written out as Polish or
+    // Czech). Text in a language this person never speaks is asked for once more
+    // in their own language.
+    if (result.success && result.text && !language) {
+        const retry = await misheardRetryLanguage(result.text).catch(() => '');
+        if (retry) {
+            console.warn('[Transcription] misheard language, retrying as', retry);
+            const again = await transcribeAudioOnce(audioUri, retry, {
+                ...options,
+                allowConsentPrompt: false,
+                idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}-${retry}` : undefined,
+            });
+            if (again.success && again.text.trim()) result = { ...again, language: again.language || retry };
+        }
+    }
     if (result.success && result.text) {
         void noteHeardSpeech(result.text, result.language).catch(() => undefined);
     }

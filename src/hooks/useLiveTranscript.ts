@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getTranscriptionLanguage } from '../utils/storage';
-import { startLiveSession, type LiveSession, type LiveSessionOptions } from '../services/liveTranscription';
+import { offerMissingSpeechModels, startLiveSession, type LiveSession, type LiveSessionOptions } from '../services/liveTranscription';
 import {
     EMPTY_LIVE_TRANSCRIPT,
     applyLiveResult,
@@ -104,6 +104,10 @@ export const useLiveTranscript = (active: boolean, resetKey: number, options?: L
             setTranscript(endLiveSession);
         };
     }, [active, resetKey]);
+
+    // Once the recorder is gone (not merely paused), the missing offline
+    // languages may be offered: never with a dialog over a recording.
+    useEffect(() => () => { void offerMissingSpeechModels(); }, []);
 
     return transcript;
 };
