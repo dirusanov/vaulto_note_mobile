@@ -1,3 +1,4 @@
+import { authorizeVaultoAIRequest, CloudAIConsentRequired, requireCloudAIConsent } from './cloudAIConsent';
 /**
  * Transcription service for sending audio to OpenAI Whisper API.
  */
@@ -48,7 +49,7 @@ export interface TranscriptionResult {
     success: boolean;
     error?: string;
     /** A transport failure can use a downloaded speech model without changing settings. */
-    errorKind?: 'network';
+    errorKind?: 'network' | 'cloudConsent';
     /**
      * When each part of the audio was said, if the transcriber told us
      * (on-device whisper always, the server when it supports timestamps).
@@ -283,6 +284,7 @@ const buildBackendTranscriptionFormData = (audioUri: string, language?: string):
 
 async function performBackendTranscriptionRequest(
     audioUri: string,
+    providerHeaders: Record<string, string>,
     idempotencyKey: string,
     accessToken: string,
     language?: string,
@@ -293,6 +295,7 @@ async function performBackendTranscriptionRequest(
         {
             method: 'POST',
             headers: {
+                ...providerHeaders,
                 Authorization: `Bearer ${accessToken}`,
                 'Idempotency-Key': idempotencyKey,
             },
@@ -306,6 +309,7 @@ async function fetchBackendTranscriptionWithAuth(
     audioUri: string,
     idempotencyKey: string,
     language?: string,
+    allowConsentPrompt?: boolean,
 ): Promise<Response> {
     const accessToken = await waitForAccessToken();
     if (!accessToken) {
@@ -314,8 +318,10 @@ async function fetchBackendTranscriptionWithAuth(
     }
 
     transcriptionUnauthorizedEmitted = false;
+    const providerHeaders = await authorizeVaultoAIRequest(allowConsentPrompt);
     const initialResponse = await performBackendTranscriptionRequest(
         audioUri,
+        providerHeaders(),
         idempotencyKey,
         accessToken,
         language,
@@ -332,6 +338,7 @@ async function fetchBackendTranscriptionWithAuth(
 
     return performBackendTranscriptionRequest(
         audioUri,
+        providerHeaders(),
         idempotencyKey,
         refreshedAccessToken,
         language,
@@ -387,6 +394,7 @@ const buildBackendAgentFormData = (
 
 async function performBackendAgentRequest(
     transcript: string,
+    providerHeaders: Record<string, string>,
     accessToken: string,
     idempotencyKey: string,
     currentContent?: string,
@@ -398,6 +406,7 @@ async function performBackendAgentRequest(
         {
             method: 'POST',
             headers: {
+                ...providerHeaders,
                 Authorization: `Bearer ${accessToken}`,
                 // Retries below must never bill the user twice for the same command.
                 'Idempotency-Key': idempotencyKey,
@@ -414,6 +423,7 @@ async function fetchBackendAgentWithAuth(
     currentContent?: string,
     recentMessages: string[] = [],
     existingTags: string[] = [],
+    allowConsentPrompt?: boolean,
 ): Promise<Response> {
     const accessToken = await waitForAccessToken();
     if (!accessToken) {
@@ -422,8 +432,10 @@ async function fetchBackendAgentWithAuth(
     }
 
     transcriptionUnauthorizedEmitted = false;
+    const providerHeaders = await authorizeVaultoAIRequest(allowConsentPrompt);
     const initialResponse = await performBackendAgentRequest(
         transcript,
+        providerHeaders(),
         accessToken,
         idempotencyKey,
         currentContent,
@@ -442,6 +454,7 @@ async function fetchBackendAgentWithAuth(
 
     return performBackendAgentRequest(
         transcript,
+        providerHeaders(),
         refreshedAccessToken,
         idempotencyKey,
         currentContent,
@@ -539,7 +552,7 @@ export const ON_DEVICE_MODEL_REQUIRED = 'on_device_model_required';
 export async function transcribeAudio(
     audioUri: string,
     language?: string,
-    options: { onDeviceOnly?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void } = {},
+    options: { onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
     const local = () => {
@@ -565,8 +578,8 @@ export async function transcribeAudio(
         // A downloaded model handles exhausted minutes or a lost connection.
         // Keep the cloud preference for the next request after reconnection.
         const localReady = await isLocalSpeechReady();
-        const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, idempotencyKey: options.idempotencyKey });
-        if (localReady && (cloud.error === USAGE_LIMIT_REACHED || cloud.errorKind === 'network')) {
+        const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey });
+        if (localReady && (cloud.error === USAGE_LIMIT_REACHED || cloud.errorKind === 'network' || cloud.errorKind === 'cloudConsent')) {
             return local();
         }
         return cloud;
@@ -625,6 +638,8 @@ export async function transcribeAudio(
             const whisperUrl = buildOpenAICompatibleUrl(baseUrl || DEFAULT_OPENAI_BASE_URL, '/audio/transcriptions');
 
             // Send request
+            const assertConsent = await requireCloudAIConsent(baseUrl || DEFAULT_OPENAI_BASE_URL, options.allowConsentPrompt);
+            assertConsent();
             const response = await fetch(whisperUrl, {
                 method: 'POST',
                 headers: {
@@ -644,6 +659,10 @@ export async function transcribeAudio(
                 success: true,
             };
         } catch (error) {
+            if (error instanceof CloudAIConsentRequired) {
+                if (await isLocalSpeechReady()) return local();
+                return { text: '', success: false, error: error.message, errorKind: 'cloudConsent' };
+            }
             lastError = error as Error;
             console.error(`Transcription attempt ${attempt + 1} failed:`, error);
 
@@ -755,7 +774,7 @@ const USAGE_LIMIT_REACHED = 'Usage limit reached';
 async function transcribeViaBackend(
     audioUri: string,
     language?: string,
-    options: { announceLimit?: boolean; idempotencyKey?: string } = {},
+    options: { announceLimit?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string } = {},
 ): Promise<TranscriptionResult> {
     const idempotencyKey = options.idempotencyKey || await generateUUID();
 
@@ -771,7 +790,7 @@ async function transcribeViaBackend(
             }
         }
 
-        const response = await fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language);
+        const response = await fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
 
         if (response.status === 403) {
             if (options.announceLimit !== false) {
@@ -816,6 +835,9 @@ async function transcribeViaBackend(
             ...(duration ? { durationSeconds: duration } : {}),
         };
     } catch (error) {
+        if (error instanceof CloudAIConsentRequired) {
+            return { text: '', success: false, error: error.message, errorKind: 'cloudConsent' };
+        }
         console.error('[Transcription] Backend call failed', error);
         const message = isAbortError(error)
             ? 'Transcription request timed out. Please try again.'
@@ -864,7 +886,7 @@ export async function processVoiceNote(
     currentContent?: string,
     preTranscribedText?: string,
     recentMessages: string[] = [],
-    options: { onDevice?: boolean; existingTags?: string[] } = {},
+    options: { onDevice?: boolean; allowConsentPrompt?: boolean; existingTags?: string[] } = {},
 ): Promise<VoiceNoteResult> {
     // There is no agent switch: the caller already chose cloud or device
     // (see resolveVoiceAgentRoute); the on-device agent never sends anything.
@@ -891,7 +913,7 @@ export async function processVoiceNote(
 
     let transcriptText = preTranscribedText || '';
     if (!transcriptText) {
-        const transResult = await transcribeAudio(audioUri, language);
+        const transResult = await transcribeAudio(audioUri, language, { allowConsentPrompt: options.allowConsentPrompt });
         if (!transResult.success || !transResult.text) {
             return {
                 originalText: '',
@@ -911,6 +933,7 @@ export async function processVoiceNote(
                 normalizedCurrentContent,
                 recentMessages,
                 options.existingTags ?? [],
+                options.allowConsentPrompt,
             );
 
             if (response.status === 403) {
@@ -983,6 +1006,9 @@ export async function processVoiceNote(
                 success: true
             };
         } catch (error) {
+            if (error instanceof CloudAIConsentRequired) {
+                return { originalText: transcriptText, success: false, error: error.message, hasInstruction: false };
+            }
             const formattedError = formatAgentRequestError(error);
             const shouldRetry = attempt < BACKEND_AGENT_MAX_ATTEMPTS && isRetryableAgentError(error);
 

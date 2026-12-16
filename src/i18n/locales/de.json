@@ -1,4 +1,16 @@
 {
+  "cloudAIConsent": {
+    "title": "Cloud-KI erlauben?",
+    "allow": "Cloud-KI erlauben",
+    "cancel": "Abbrechen",
+    "declined": "Für Cloud-KI ist deine Zustimmung erforderlich.",
+    "vaulto": "Vaulto sendet die für diese Funktion benötigten Audioaufnahmen oder Texte zur Verarbeitung an seine eigenen Server. Dort betreibt Vaulto die KI-Modelle. Du kannst die Erlaubnis in den Einstellungen zurücksetzen.",
+    "openai": "Wenn du die Cloud-KI von Vaulto nutzt, sendet die App die benötigten Aufnahmen, Transkripte, Notiztexte und Anfragen an ihre Server. Vaulto leitet die für die Transkription oder Textverarbeitung nötigen Inhalte an OpenAI weiter. Du kannst die Erlaubnis in den Einstellungen zurücksetzen.",
+    "custom": "Die Cloud-KI sendet Aufnahmen oder Notiztexte und Anfragen an {{provider}}, um Audio zu transkribieren oder Text zu verarbeiten. Du kannst die Erlaubnis in den Einstellungen zurücksetzen.",
+    "reset": "Erlaubnis für Cloud-KI zurücksetzen",
+    "resetDone": "Erlaubnis für Cloud-KI zurückgesetzt",
+    "resetFailed": "Erlaubnis für Cloud-KI konnte nicht zurückgesetzt werden"
+  },
   "common": {
     "settings": "Einstellungen",
     "save": "Speichern",

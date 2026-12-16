@@ -1,0 +1,116 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import i18n from 'i18next';
+import { Platform } from 'react-native';
+import { appAlert } from '../components/AppAlert';
+import { API_URL } from '../utils/env';
+
+const STORAGE_KEY = 'vaulto_cloud_ai_consent_v2';
+const PROVIDER_HEADER = 'X-Vaulto-AI-Provider';
+
+type VaultoAIProvider = 'vaulto_local' | 'openai';
+let generation = 0;
+let queue: Promise<void> = Promise.resolve();
+const pending = new Map<string, Promise<void>>();
+
+export class CloudAIConsentRequired extends Error {
+    constructor() {
+        super(i18n.t('cloudAIConsent.declined', 'Cloud AI permission required.'));
+        this.name = 'CloudAIConsentRequired';
+    }
+}
+
+function askPermission(message: string): Promise<boolean> {
+    const title = i18n.t('cloudAIConsent.title', 'Allow cloud AI?');
+    if (Platform.OS === 'web') {
+        return Promise.resolve(typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`));
+    }
+    return new Promise(resolve => {
+        appAlert(title, message, [
+            { text: i18n.t('cloudAIConsent.cancel', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+            { text: i18n.t('cloudAIConsent.allow', 'Allow cloud AI'), onPress: () => resolve(true) },
+        ], { cancelable: true, onDismiss: () => resolve(false) });
+    });
+}
+
+export async function requireCloudAIConsent(customBaseUrl?: string, allowPrompt = true, provider: VaultoAIProvider = 'vaulto_local'): Promise<() => void> {
+    // Consent for one custom server cannot approve sending data to another.
+    if (Platform.OS === 'ios' && customBaseUrl) throw new CloudAIConsentRequired();
+    const customUrl = customBaseUrl ? new URL(customBaseUrl) : undefined;
+    if (customUrl && (!['https:', 'http:'].includes(customUrl.protocol) || !customUrl.host || customUrl.username || customUrl.password)) {
+        throw new CloudAIConsentRequired();
+    }
+    const recipient = customUrl?.origin.split(/[?#]/, 1)[0];
+    const key = recipient ? `custom:${recipient}` : provider;
+    const requestGeneration = generation;
+    let consent = allowPrompt ? pending.get(key) : undefined;
+    if (!consent) {
+        consent = queue.then(async () => {
+            if (requestGeneration !== generation) throw new CloudAIConsentRequired();
+            const stored = await AsyncStorage.getItem(STORAGE_KEY);
+            const approved: string[] = stored ? JSON.parse(stored) : [];
+            if (requestGeneration !== generation) throw new CloudAIConsentRequired();
+            if (approved.includes(key)) return;
+            if (!allowPrompt) throw new CloudAIConsentRequired();
+
+            const message = recipient
+                ? i18n.t('cloudAIConsent.custom', {
+                    defaultValue: 'Vaulto sends recordings or note text and prompts to {{provider}} when you use its cloud AI features. This lets the provider transcribe audio or process text. You can reset this permission in Settings.',
+                    provider: recipient,
+                    interpolation: { escapeValue: false },
+                })
+                : i18n.t(provider === 'openai' ? 'cloudAIConsent.openai' : 'cloudAIConsent.vaulto');
+            if (!(await askPermission(message)) || requestGeneration !== generation) {
+                throw new CloudAIConsentRequired();
+            }
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([...approved, key]));
+        });
+        if (allowPrompt) pending.set(key, consent);
+        queue = consent.then(() => {}, () => {});
+    }
+    try {
+        await consent;
+        const assertCurrent = () => {
+            if (requestGeneration !== generation) throw new CloudAIConsentRequired();
+        };
+        assertCurrent();
+        return assertCurrent;
+    } finally {
+        if (pending.get(key) === consent) pending.delete(key);
+    }
+}
+
+export function resetCloudAIConsent(): Promise<void> {
+    generation += 1;
+    pending.clear();
+    const reset = queue.then(() => AsyncStorage.removeItem(STORAGE_KEY));
+    queue = reset.catch(() => {});
+    return reset;
+}
+
+/** Discover the recipient before constructing a request containing user content. */
+export async function authorizeVaultoAIRequest(allowPrompt = true): Promise<() => Record<string, string>> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    let provider: VaultoAIProvider;
+    try {
+        const response = await fetch(`${API_URL}/ai/provider`, {
+            cache: 'no-store',
+            signal: controller.signal,
+        });
+        const current = response.ok ? (await response.json()).provider : undefined;
+        if (current !== 'vaulto_local' && (current !== 'openai' || Platform.OS === 'ios')) {
+            throw new Error('Unrecognized cloud AI provider');
+        }
+        provider = current;
+    } catch {
+        throw new Error(i18n.t('cloudAIConsent.unavailable', 'Could not verify the cloud AI provider. Try again later.'));
+    } finally {
+        clearTimeout(timeout);
+    }
+
+    const assertConsent = await requireCloudAIConsent(undefined, allowPrompt, provider);
+    return () => {
+        assertConsent();
+        return { [PROVIDER_HEADER]: provider };
+    };
+}

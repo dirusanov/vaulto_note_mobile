@@ -54,6 +54,11 @@ function transcriptionService(state) {
     '../utils/connectivity': { isDeviceOffline: async () => state.offline },
     '../utils/limitEvents': { onLimitReached: { emit: () => {} } },
     '../utils/aiLimitState': { clearAiLimit: () => {}, isLlmLimitReason: () => false, markAiLimitReached: () => {} },
+    './cloudAIConsent': {
+      CloudAIConsentRequired: class extends Error {},
+      requireCloudAIConsent: async () => () => {},
+      authorizeVaultoAIRequest: async () => () => ({ 'X-Vaulto-AI-Provider': 'vaulto_local' }),
+    },
     './localSpeechSpeed': { recordLocalTranscription: async () => {} },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => ({ isDownloaded: state.speechDownloaded }),

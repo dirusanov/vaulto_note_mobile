@@ -92,6 +92,7 @@ test('failed persistence rejects instead of promising a durable retry', async ()
 function transcription(options = {}) {
   const state = { downloaded: false, offline: false, privateMode: false, localEnabled: true, converted: false, limited: false, networkFailure: false, status: 200, provider: 'vaulto_ai', ...options };
   const calls = { cloud: 0, local: 0, limit: 0, keys: [], timings: [], uploads: [] };
+  class CloudAIConsentRequired extends Error {}
   const imports = {
     axios: { isAxiosError: () => false },
     'expo-file-system/legacy': { getInfoAsync: async (uri) => ({ exists: true, size: uri.endsWith('.wav') ? 44 + 32 * 5000 : 100 }), deleteAsync: async () => {} },
@@ -108,6 +109,14 @@ function transcription(options = {}) {
     '../utils/connectivity': { isDeviceOffline: async () => state.offline },
     '../utils/limitEvents': { onLimitReached: { emit: () => { calls.limit++; } } },
     '../utils/aiLimitState': { clearAiLimit: () => {}, isLlmLimitReason: () => false, markAiLimitReached: () => {} },
+    './cloudAIConsent': {
+      CloudAIConsentRequired,
+      authorizeVaultoAIRequest: async () => {
+        if (state.denyCloudConsent) throw new CloudAIConsentRequired('Cloud AI permission required.');
+        return () => ({ 'X-Vaulto-AI-Provider': 'vaulto_local' });
+      },
+      requireCloudAIConsent: async () => () => {},
+    },
     './localSpeechSpeed': { recordLocalTranscription: async (elapsedMs, audioMs) => { calls.timings.push({ elapsedMs, audioMs }); } },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => {
@@ -573,4 +582,89 @@ test('inline player dispatches distinct waveform, track, speed and transport act
     assert.ok(svg.includes('>0:31</text>') && svg.includes('>−1:29</text>'));
     assert.ok(svg.includes(theme.colors.surface));
   }
+});
+
+function cloudConsentHarness(platform = 'ios', currentProvider = 'vaulto_local') {
+  const dialogs = [];
+  let stored = null;
+  const consent = load('src/services/cloudAIConsent.ts', {
+    '@react-native-async-storage/async-storage': { getItem: async () => stored, setItem: async (_key, value) => { stored = value; }, removeItem: async () => { stored = null; } },
+    i18next: { t: (key, fallback) => !fallback ? key.replace('openai', 'OpenAI') : typeof fallback === 'string' ? fallback : fallback.defaultValue.replace('{{provider}}', fallback.provider) },
+    'react-native': { Platform: { OS: platform } },
+    '../utils/env': { API_URL: 'https://qa.invalid' },
+    '../components/AppAlert': { appAlert: (...args) => dialogs.push(args) },
+  }, {
+    URL,
+    fetch: async (url, options) => {
+      assert.equal(url, 'https://qa.invalid/ai/provider');
+      assert.equal(options.body, undefined);
+      return { ok: true, json: async () => ({ provider: currentProvider }) };
+    },
+  });
+  return { consent, dialogs };
+}
+
+const flushDialogs = () => new Promise(resolve => setImmediate(resolve));
+
+test('parallel cloud operations wait for the same explicit decision and cancellation leaves no grant', async () => {
+  const { consent, dialogs } = cloudConsentHarness();
+  const first = consent.requireCloudAIConsent(undefined, true, 'openai');
+  const second = consent.requireCloudAIConsent(undefined, true, 'openai');
+  const results = Promise.allSettled([first, second]);
+  await flushDialogs();
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0][1], /OpenAI/);
+  dialogs[0][2][0].onPress();
+  assert.ok((await results).every(result => result.status === 'rejected' && result.reason.name === 'CloudAIConsentRequired'));
+  await assert.rejects(consent.requireCloudAIConsent(undefined, false), { name: 'CloudAIConsentRequired' });
+  assert.equal(dialogs.length, 1, 'a background retry never presents the permission dialog');
+});
+
+test('custom destinations get their own grants and reset invalidates existing permission checks', async () => {
+  const { consent, dialogs } = cloudConsentHarness('android');
+  const host = consent.requireCloudAIConsent();
+  await flushDialogs();
+  dialogs[0][2][1].onPress();
+  const checkHost = await host;
+  assert.doesNotThrow(checkHost);
+
+  const custom = consent.requireCloudAIConsent('https://example.test/api');
+  await flushDialogs();
+  assert.match(dialogs[1][1], /https:\/\/example\.test/);
+  dialogs[1][2][1].onPress();
+  await custom;
+  await consent.requireCloudAIConsent(undefined, false);
+  await assert.rejects(consent.requireCloudAIConsent('https://other.test/api', false), { name: 'CloudAIConsentRequired' });
+
+  const reset = consent.resetCloudAIConsent();
+  assert.throws(checkHost, { name: 'CloudAIConsentRequired' });
+  await reset;
+  await assert.rejects(consent.requireCloudAIConsent('https://example.test/api', false), { name: 'CloudAIConsentRequired' });
+});
+
+test('denied consent blocks audio uploads and preserves available local transcription', async () => {
+  const denied = transcription({ denyCloudConsent: true });
+  const rejected = await denied.service.transcribeAudio('file://recording.m4a');
+  assert.equal(rejected.errorKind, 'cloudConsent');
+  assert.equal(denied.calls.cloud, 0);
+
+  const local = transcription({ denyCloudConsent: true, downloaded: true });
+  const transcript = await local.service.transcribeAudio('file://recording.m4a');
+  assert.equal(transcript.text, 'Local transcript');
+  assert.equal(local.calls.cloud, 0);
+});
+
+test('iOS sends content only when discovery confirms the Vaulto server provider', async () => {
+  const external = cloudConsentHarness('ios', 'openai');
+  await assert.rejects(external.consent.authorizeVaultoAIRequest());
+  await assert.rejects(external.consent.requireCloudAIConsent('https://other.test'));
+  assert.equal(external.dialogs.length, 0);
+
+  const own = cloudConsentHarness();
+  const request = own.consent.authorizeVaultoAIRequest();
+  await flushDialogs();
+  assert.match(own.dialogs[0][1], /vaulto/);
+  own.dialogs[0][2][1].onPress();
+  const headers = await request;
+  assert.equal(headers()['X-Vaulto-AI-Provider'], 'vaulto_local');
 });

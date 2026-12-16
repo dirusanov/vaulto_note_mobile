@@ -1,4 +1,16 @@
 {
+  "cloudAIConsent": {
+    "title": "Autoriser l’IA dans le cloud ?",
+    "allow": "Autoriser l’IA dans le cloud",
+    "cancel": "Annuler",
+    "declined": "L’IA dans le cloud nécessite votre autorisation.",
+    "vaulto": "Vaulto envoie l’audio ou le texte nécessaire à ses propres serveurs pour la transcription ou le traitement. Vaulto exécute les modèles sur ces serveurs. Vous pouvez réinitialiser cette autorisation dans Réglages.",
+    "openai": "Lorsque vous utilisez l’IA dans le cloud, Vaulto envoie les enregistrements, transcriptions, textes de notes et requêtes nécessaires à ses serveurs. Vaulto transmet à OpenAI le contenu requis pour transcrire l’audio ou traiter le texte. Vous pouvez réinitialiser cette autorisation dans Réglages.",
+    "custom": "Les fonctions d’IA dans le cloud envoient les enregistrements ou le texte des notes et les requêtes à {{provider}} pour transcrire l’audio ou traiter le texte. Vous pouvez réinitialiser cette autorisation dans Réglages.",
+    "reset": "Réinitialiser l’autorisation de l’IA dans le cloud",
+    "resetDone": "Autorisation de l’IA dans le cloud réinitialisée",
+    "resetFailed": "Impossible de réinitialiser l’autorisation de l’IA dans le cloud"
+  },
   "common": {
     "settings": "Paramètres",
     "save": "Enregistrer",

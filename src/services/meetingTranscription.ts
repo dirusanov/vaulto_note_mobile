@@ -25,7 +25,7 @@ interface MeetingDependencies {
 
 type PartOutcome =
     | { ok: true; text: string; timing: MeetingPartTiming }
-    | { ok: false; error: string };
+    | { ok: false; error: string; errorKind?: TranscriptionResult['errorKind'] };
 
 /** Never acknowledge a partial meeting as a complete transcript. */
 export async function transcribeMeetingParts(
@@ -41,7 +41,7 @@ export async function transcribeMeetingParts(
         try {
             const source = encrypted ? (plaintext = await deps.decrypt(paths[index], `transcription_${recordingId}_${index}`)) : paths[index];
             const result = await deps.transcribe(source, `${recordingId}:part:${index}`);
-            if (!result.success) return { ok: false, error: result.error || 'Recording segment transcription failed' };
+            if (!result.success) return { ok: false, error: result.error || 'Recording segment transcription failed', errorKind: result.errorKind };
             // A successfully recognised silent segment is complete. Continue to
             // later speech instead of retrying the whole meeting indefinitely.
             return {
@@ -74,7 +74,7 @@ export async function transcribeMeetingParts(
     await Promise.all(Array.from({ length: workers }, worker));
 
     const failure = outcomes.find((outcome): outcome is Extract<PartOutcome, { ok: false }> => !!outcome && !outcome.ok);
-    if (failure) return { success: false, text: '', error: failure.error };
+    if (failure) return { success: false, text: '', error: failure.error, ...(failure.errorKind ? { errorKind: failure.errorKind } : {}) };
     const done = outcomes as Extract<PartOutcome, { ok: true }>[];
     return {
         success: true,

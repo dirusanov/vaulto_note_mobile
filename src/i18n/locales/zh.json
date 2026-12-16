@@ -1,4 +1,16 @@
 {
+  "cloudAIConsent": {
+    "title": "允许使用云端 AI？",
+    "allow": "允许使用云端 AI",
+    "cancel": "取消",
+    "declined": "使用云端 AI 需要你的许可。",
+    "vaulto": "Vaulto 会将此功能所需的音频或文本发送到自己的服务器进行转录或处理。AI 模型在 Vaulto 的服务器上运行。你可以在设置中重置许可。",
+    "openai": "使用 Vaulto 云端 AI 时，应用会将所需的录音、转录文本、笔记内容和指令发送到 Vaulto 服务器。Vaulto 会将完成音频转录或文本处理所需的内容转交给 OpenAI。你可以在设置中重置许可。",
+    "custom": "使用云端 AI 时，Vaulto 会将录音或笔记内容与指令发送到 {{provider}}，用于音频转录或文本处理。你可以在设置中重置许可。",
+    "reset": "重置云端 AI 许可",
+    "resetDone": "已重置云端 AI 许可",
+    "resetFailed": "无法重置云端 AI 许可"
+  },
   "common": {
     "settings": "设置",
     "save": "保存",

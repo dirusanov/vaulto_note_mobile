@@ -1,4 +1,16 @@
 {
+  "cloudAIConsent": {
+    "title": "Permitir IA na nuvem?",
+    "allow": "Permitir IA na nuvem",
+    "cancel": "Cancelar",
+    "declined": "É necessária permissão para usar a IA na nuvem.",
+    "vaulto": "Vaulto envia o áudio ou texto necessário aos seus próprios servidores para transcrição ou processamento. O Vaulto executa os modelos nesses servidores. Você pode redefinir a permissão em Configurações.",
+    "openai": "Ao usar a IA na nuvem do Vaulto, o app envia as gravações, transcrições, textos de anotações e solicitações necessárias aos servidores do Vaulto. O Vaulto encaminha ao OpenAI o conteúdo necessário para transcrever áudio ou processar texto. Você pode redefinir a permissão em Configurações.",
+    "custom": "Os recursos de IA na nuvem enviam gravações ou textos de anotações e solicitações para {{provider}} para transcrever áudio ou processar texto. Você pode redefinir a permissão em Configurações.",
+    "reset": "Redefinir a permissão de IA na nuvem",
+    "resetDone": "Permissão de IA na nuvem redefinida",
+    "resetFailed": "Não foi possível redefinir a permissão de IA na nuvem"
+  },
   "common": {
     "settings": "Configurações",
     "save": "Salvar",

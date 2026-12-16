@@ -46,7 +46,6 @@ import { VoiceRecorder } from '../components/VoiceRecorder';
 import { getLocalWhisperModelStatus, startRealtimeDictation } from '../services/LocalWhisperService';
 import { LocalWhisperDownloadModal } from '../components/LocalWhisperDownloadModal';
 import { AudioPlayer } from '../components/AudioPlayer';
-import { PrivacyWarningModal } from '../components/PrivacyWarningModal';
 import { DeleteConfirmationDialog } from '../components/DeleteConfirmationDialog';
 import { VersionsSheet, VersionListItem } from '../components/VersionsSheet';
 import { TasksSheet, TaskSheetItem } from '../components/TasksSheet';
@@ -724,6 +723,7 @@ interface AgentQueueTask {
     noteId: string | undefined;
     targetVariantId: string;
     agentContextContent?: string;
+    allowConsentPrompt?: boolean;
     followLatestDerivedVariant?: boolean;
     micMode: MicInputMode;
     recordingId?: string;
@@ -1264,7 +1264,6 @@ export const NoteEditScreen = () => {
 
     // Audio state
     const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
-    const [showPrivacyWarning, setShowPrivacyWarning] = useState(false);
     const [topPlayer, setTopPlayer] = useState<{ uri: string; duration: number } | null>(null);
     const closeTopPlayer = useCallback(() => setTopPlayer(null), []);
     const [recordingsPreviewUri, setRecordingsPreviewUri] = useState<string | null>(null);
@@ -1597,7 +1596,7 @@ export const NoteEditScreen = () => {
         };
     }, [scheduleOfflineOffer]);
 
-    const requestPrivateAIConsent = useCallback(async (): Promise<boolean> => {
+    const requestPrivateAIConsent = useCallback(async (allowPrompt = true): Promise<boolean> => {
         // Protected notes go by the stored choice, never the offline fallback:
         // if the network came back mid-request the text would reach the server.
         const storedProvider = await getAIProvider();
@@ -1622,6 +1621,7 @@ export const NoteEditScreen = () => {
             return true;
         }
 
+        if (!allowPrompt) return false;
         return await new Promise<boolean>((resolve) => {
             appAlert(
                 t("edit.privateProtectionTitle"),
@@ -4967,13 +4967,6 @@ export const NoteEditScreen = () => {
         openVoiceRecorderForMode('force_text');
     };
 
-    const handlePrivacyAccept = () => {
-        setShowPrivacyWarning(false);
-        setShowVoiceRecorder(true);
-    };
-
-
-
     // Process transcribed text queue strictly sequentially
     /**
      * A voice request ("add an item: buy coffee") the agent could not carry out.
@@ -5136,7 +5129,11 @@ export const NoteEditScreen = () => {
                             contextContent,
                             normalizedTaskText,
                             requestHistoryRef.current,
-                            { onDevice: task.agentRoute === 'device', existingTags: task.agentRoute === 'device' ? [] : shareableUserTags() }
+                            {
+                                onDevice: task.agentRoute === 'device',
+                                allowConsentPrompt: validBatch.some(item => item.allowConsentPrompt !== false),
+                                existingTags: task.agentRoute === 'device' ? [] : shareableUserTags(),
+                            }
                         ),
                         new Promise<never>((_, reject) => {
                             setTimeout(() => reject(new Error('Agent task timeout')), AGENT_TASK_TIMEOUT_MS);
@@ -5823,6 +5820,7 @@ export const NoteEditScreen = () => {
             recordingId?: string;
             micMode?: MicInputMode;
             agentContextContent?: string;
+            allowConsentPrompt?: boolean;
             preserveOriginalOnInstruction?: boolean;
             dictationAlreadyApplied?: boolean;
             agentRoute?: VoiceAgentRoute;
@@ -5892,6 +5890,7 @@ export const NoteEditScreen = () => {
             noteId: localNoteIdRef.current,
             targetVariantId,
             agentContextContent: options?.agentContextContent,
+            allowConsentPrompt: options?.allowConsentPrompt,
             followLatestDerivedVariant: hasPendingAgentWork,
             micMode: options?.micMode ?? 'agent',
             recordingId: options?.recordingId,
@@ -5911,7 +5910,7 @@ export const NoteEditScreen = () => {
 
     /** Meeting: each segment is transcribed on its own, then the texts are joined. */
     const transcribeMeetingSegments = async (
-        segments: string[], onDeviceOnly: boolean, recordingId: string, encrypted: boolean = false,
+        segments: string[], onDeviceOnly: boolean, recordingId: string, encrypted: boolean = false, allowConsentPrompt = true,
     ): Promise<MeetingTranscriptionResult> => {
         try {
             // Cloud parts go up three at a time; the phone's single speech model takes them in turn.
@@ -5921,7 +5920,7 @@ export const NoteEditScreen = () => {
                 exists: async (uri) => (await FileSystem.getInfoAsync(uri)).exists,
                 decrypt: (uri, prefix) => AudioService.readAudioFile(uri, prefix),
                 remove: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
-                transcribe: (uri, key) => transcribeAudio(uri, undefined, { onDeviceOnly, idempotencyKey: key, onMode: (mode) => setTranscribingOnDevice(mode === 'device') }),
+                transcribe: (uri, key) => transcribeAudio(uri, undefined, { onDeviceOnly, allowConsentPrompt, idempotencyKey: key, onMode: (mode) => setTranscribingOnDevice(mode === 'device') }),
                 onPart: (part, total) => setActiveImprovementTask({
                     id: 'meeting-transcribe',
                     text: t('meeting.transcribing', 'Transcribing the meeting: part {{part}} of {{total}}', { part, total }),
@@ -6239,9 +6238,8 @@ export const NoteEditScreen = () => {
             isTranscriptionSuccess = transcription.success && !!transcription.text.trim();
             transcribedText = isTranscriptionSuccess ? transcription.text : '';
             const noSpeech = transcription.success && !transcription.text.trim();
-            if (noSpeech && ownerId) {
-                // An empty successful answer is terminal, not a network failure.
-                // Keep the audio, but never bill automatic silence retries on reopen.
+            if ((noSpeech || (transcription.errorKind === 'cloudConsent' && !meetingParts?.length)) && ownerId) {
+                // Silence or a declined upload leaves the audio available for manual transcription.
                 await removePendingTranscription(ownerId, currentNoteId, voiceId);
             }
 
@@ -7239,7 +7237,6 @@ export const NoteEditScreen = () => {
         || showPromptBuilder
         || showMenu
         || showShareSheet
-        || showPrivacyWarning
         || tasksSheet.visible
         || listenSheet.visible
         || showVersionsSheet
@@ -7363,7 +7360,7 @@ export const NoteEditScreen = () => {
         const onDeviceOnly = isProtectedRef.current || await getOnDeviceTranscription();
         setTranscribingOnDevice(onDeviceOnly || await isOnDeviceTranscriptionActive());
         // Local speech does not need permission to send text to a cloud AI.
-        if (!onDeviceOnly && !(await isOnDeviceTranscriptionActive()) && !(await requestPrivateAIConsent())) return false;
+        if (!onDeviceOnly && !(await isOnDeviceTranscriptionActive()) && !(await requestPrivateAIConsent(!options.silent))) return false;
         const retryAgentRoute = await resolveAgentRoute();
 
         setTrackedIsTranscribing(true);
@@ -7373,8 +7370,8 @@ export const NoteEditScreen = () => {
         try {
             sourceUri = options.segments?.length ? undefined : await AudioService.readAudioFile(targetRecording.file_path, `transcription_${targetRecording.id}`);
             const transcription = options.segments?.length
-                ? await transcribeMeetingSegments(options.segments, onDeviceOnly, targetRecording.id, options.segmentsEncrypted)
-                : await transcribeAudio(sourceUri!, undefined, { onDeviceOnly, idempotencyKey: targetRecording.id, onMode: (mode) => setTranscribingOnDevice(mode === 'device') });
+                ? await transcribeMeetingSegments(options.segments, onDeviceOnly, targetRecording.id, options.segmentsEncrypted, !options.silent)
+                : await transcribeAudio(sourceUri!, undefined, { onDeviceOnly, allowConsentPrompt: !options.silent, idempotencyKey: targetRecording.id, onMode: (mode) => setTranscribingOnDevice(mode === 'device') });
 
             if (!transcription.success) {
                 setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
@@ -7469,6 +7466,7 @@ export const NoteEditScreen = () => {
                 micMode: 'agent',
                 recordingId: targetRecording.id,
                 agentRoute: retryAgentRoute,
+                allowConsentPrompt: !options.silent,
             });
             return true;
         } catch (error: any) {
@@ -8813,12 +8811,6 @@ export const NoteEditScreen = () => {
                     </View>
                 )
             }
-
-            <PrivacyWarningModal
-                visible={showPrivacyWarning}
-                onAccept={handlePrivacyAccept}
-                onCancel={() => setShowPrivacyWarning(false)}
-            />
 
             <TasksSheet
                 visible={tasksSheet.visible}

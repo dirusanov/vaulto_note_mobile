@@ -15,6 +15,7 @@ import {
 import { fetchWithSession } from '../api/sessionFetch';
 import { generateWithLocalLLM } from './LocalLLMService';
 import { getEffectiveAIProvider } from './effectiveProvider';
+import { authorizeVaultoAIRequest, requireCloudAIConsent } from './cloudAIConsent';
 
 const BACKEND_IMPROVE_URL = `${API_URL}/ai/improve`;
 const AI_PROMPTS_STORAGE_KEY = 'vaulto_ai_prompts_v1';
@@ -288,6 +289,8 @@ export async function improveText(text: string, option: AIImprovementOption): Pr
             requestBody.response_format = { type: 'json_object' };
         }
 
+        const assertConsent = await requireCloudAIConsent(baseUrl || DEFAULT_OPENAI_BASE_URL);
+        assertConsent();
         const response = await fetch(chatUrl, {
             method: 'POST',
             headers: {
@@ -360,15 +363,19 @@ async function improveViaBackend(text: string, option: AIImprovementOption): Pro
 
     // An access token that expired since the last request is renewed and the
     // request sent again; the same idempotency key keeps that from billing twice.
-    const response = await fetchWithSession(baseUrl, (token) => ({
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-            'Idempotency-Key': idempotencyKey,
-        },
-        body: JSON.stringify(body),
-    }));
+    const providerHeaders = await authorizeVaultoAIRequest();
+    const response = await fetchWithSession(baseUrl, (token) => {
+        return {
+            method: 'POST',
+            headers: {
+                ...providerHeaders(),
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
+                'Idempotency-Key': idempotencyKey,
+            },
+            body: JSON.stringify(body),
+        };
+    });
 
     if (response.status === 403) {
         throw await refuseForLimit(response, true);
@@ -427,15 +434,19 @@ async function runInstruction(
     if (provider === 'vaulto_ai') {
         await refuseKnownLimit(announceLimit);
         const idempotencyKey = await generateUUID();
-        const response = await fetchWithSession(BACKEND_IMPROVE_URL, (token) => ({
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`,
-                'Idempotency-Key': idempotencyKey,
-            },
-            body: JSON.stringify({ text, prompt: instruction, json_mode: json }),
-        }));
+        const providerHeaders = await authorizeVaultoAIRequest();
+        const response = await fetchWithSession(BACKEND_IMPROVE_URL, (token) => {
+            return {
+                method: 'POST',
+                headers: {
+                    ...providerHeaders(),
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`,
+                    'Idempotency-Key': idempotencyKey,
+                },
+                body: JSON.stringify({ text, prompt: instruction, json_mode: json }),
+            };
+        });
         if (response.status === 403) {
             throw await refuseForLimit(response, announceLimit);
         }
@@ -461,6 +472,8 @@ async function runInstruction(
         ],
     };
     if (modelSupportsTemperature(model)) body.temperature = 0.2;
+    const assertConsent = await requireCloudAIConsent(baseUrl || DEFAULT_OPENAI_BASE_URL);
+    assertConsent();
     const response = await fetch(buildOpenAICompatibleUrl(baseUrl || DEFAULT_OPENAI_BASE_URL, '/chat/completions'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },

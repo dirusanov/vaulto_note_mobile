@@ -36,6 +36,7 @@ import { resolveVoiceAgentRoute } from '../services/voiceAgent';
 import { formatModelSize } from '../components/OnDeviceModelSection';
 import { attachOfflineDownload, cancelOfflineDownload, downloadOfflineModels, getModelChoices, getOfflineDownloadProgress, getOfflineStatus, ModelTier, OfflinePlan, OfflineStatus, planOfflineModels, removeOfflineModels } from '../services/offlineMode';
 import { ModelPickerSheet } from '../components/ModelPickerSheet';
+import { resetCloudAIConsent } from '../services/cloudAIConsent';
 import { testOpenAIConnection } from '../services/TranscriptionService';
 import { SignInRequiredModal } from '../components/SignInRequiredModal';
 import { DeleteConfirmationDialog } from '../components/DeleteConfirmationDialog';
@@ -1500,6 +1501,16 @@ export const SettingsScreen = () => {
                                 </View>
                             )}
 
+                    <Divider />
+                    <Row
+                        title={t('cloudAIConsent.reset', 'Reset cloud AI permission')}
+                        onPress={() => {
+                            void resetCloudAIConsent().then(
+                                () => appAlert(t('cloudAIConsent.resetDone', 'Cloud AI permission reset')),
+                                () => appAlert(t('cloudAIConsent.resetFailed', 'Could not reset cloud AI permission')),
+                            );
+                        }}
+                    />
                 </Section>
                 </View>
 
