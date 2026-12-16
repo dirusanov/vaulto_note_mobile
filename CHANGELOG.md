@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.125] - 2026-12-16
+
+### Fixed
+- Android 13 and later: recording no longer fails with "Could not start recording" when notifications are not allowed. Recording with the screen off needs that permission, asked once; without it the app records while open.
+- iPhone: cloud transcription and the voice agent work again. The server's AI provider is named in the permission dialog before anything is sent; without a connection, a downloaded speech model transcribes instead.
+- Russian speech written out as Polish or Czech (language on Auto) is transcribed once more in your language.
+
+### Changed
+- No more "Changed · Undo" banner over the microphone after a voice edit: the change is on screen and the undo arrow at the top takes it back.
+- Live text starts in the language you actually speak, learned from your recordings, rather than the phone's language.
+- Android asks to download an offline speech language once, after a recording, instead of over it.
+
 ## [1.0.124] - 2026-12-16
 
 ### Added
