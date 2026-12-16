@@ -6,6 +6,9 @@ import { colors } from '../theme/colors';
 import { createStyles } from '../theme/createStyles';
 import { AudioService } from '../services/AudioService';
 import { transcribeAudio } from '../services/TranscriptionService';
+import { prepareLiveTranscription } from '../services/liveTranscription';
+import { useLiveTranscript } from '../hooks/useLiveTranscript';
+import { liveTranscriptTail, liveTranscriptText } from '../utils/liveTranscript';
 import type { InkTurn } from './useInkAssistant';
 
 type Props = {
@@ -44,6 +47,8 @@ const QUIET_SENDS_MS = 1500;
 /** Nothing said this long after the mic opened: stop and let them type or tap. */
 const NOTHING_SAID_MS = 8000;
 const LONGEST_MS = 60000;
+/** The listening row has two lines: the last words said are enough. */
+const LIVE_SHOWN_CHARS = 90;
 
 /** Metering in dBFS to 0…1 for the level dot. */
 const levelOf = (db: number) => Math.min(1, Math.max(0, (db + 55) / 55));
@@ -62,6 +67,15 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const scrollRef = useRef<ScrollView>(null);
     const micRef = useRef<MicState>('idle');
     micRef.current = mic;
+    // The phone's own recognizer shows the words while they are said (iOS 17+,
+    // Android 13+, on the device only) and they are the request; Whisper only
+    // where the phone has no recognizer for the language.
+    const [micOpen, setMicOpen] = useState(false);
+    const [liveKey, setLiveKey] = useState(0);
+    const live = useLiveTranscript(mic === 'recording' && micOpen, liveKey);
+    const liveText = liveTranscriptText(live).trim();
+    const liveTextRef = useRef('');
+    liveTextRef.current = liveText;
 
     const suggestions = hasSelection
         ? [
@@ -91,8 +105,10 @@ export const InkAssistantSheet: React.FC<Props> = ({
         return () => clearTimeout(timer);
     }, [turns.length, busy]);
 
+    const mountedRef = useRef(true);
     // A recording still running when the panel goes away is stopped and dropped.
     useEffect(() => () => {
+        mountedRef.current = false;
         if (watcher.current) clearInterval(watcher.current);
         if (micRef.current === 'recording') {
             void AudioService.stopRecording().catch(() => undefined);
@@ -113,6 +129,16 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const startMic = async () => {
         if (micBusy || busy || micRef.current !== 'idle') return;
         Keyboard.dismiss();
+        setLiveKey((key) => key + 1);
+        // iOS asks for speech recognition in its own dialog the first time:
+        // before the mic opens, so the wait for speech does not run under it.
+        if (Platform.OS === 'ios') {
+            micRef.current = 'recording';
+            setMic('recording');
+            await prepareLiveTranscription();
+            // Closed, or switched to typing, while the dialog was up.
+            if (micRef.current !== 'recording' || !mountedRef.current) return;
+        }
         const now = Date.now();
         voice.current = { startedAt: now, spoke: false, lastLoudAt: now, noise: Number.NaN, loudRun: 0 };
         try {
@@ -144,11 +170,13 @@ export const InkAssistantSheet: React.FC<Props> = ({
                     v.lastLoudAt = Date.now();
                 }
             });
+            if (micRef.current === 'recording') setMicOpen(true);
         } catch (error) {
             console.warn('[InkAI] mic failed', error);
             stopWatching();
             micRef.current = 'idle';
             setMic('idle');
+            setMicOpen(false);
         }
     };
 
@@ -158,6 +186,7 @@ export const InkAssistantSheet: React.FC<Props> = ({
         if (micRef.current !== 'recording') return;
         micRef.current = 'idle';
         setMic('idle');
+        setMicOpen(false);
         setLevel(0);
         await AudioService.stopRecording().catch(() => undefined);
     }, []);
@@ -165,8 +194,21 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const stopMic = async () => {
         stopWatching();
         if (micRef.current !== 'recording') return;
+        // The phone already heard the request: send it at once, no upload and no wait
+        // for Whisper. A short command is what this recognizer is good at.
+        const heardLive = liveTextRef.current;
+        if (heardLive) {
+            micRef.current = 'idle';
+            setMic('idle');
+            setMicOpen(false);
+            setLevel(0);
+            send(heardLive);
+            await AudioService.stopRecording().catch(() => undefined);
+            return;
+        }
         micRef.current = 'transcribing';
         setMic('transcribing');
+        setMicOpen(false);
         setLevel(0);
         try {
             const recording = await AudioService.stopRecording();
@@ -177,9 +219,8 @@ export const InkAssistantSheet: React.FC<Props> = ({
             const result = await transcribeAudio(recording.uri);
             setMic('idle');
             const heard = (result.text || '').trim();
-            if (result.success && heard) {
-                send(heard);
-            }
+            // No live text on this phone (no on-device recognizer or language): Whisper hears it.
+            if (result.success && heard) send(heard);
         } catch (error) {
             console.warn('[InkAI] transcription failed', error);
             setMic('idle');
@@ -196,6 +237,14 @@ export const InkAssistantSheet: React.FC<Props> = ({
 
 
     const recording = mic === 'recording';
+    const shownLive = liveTranscriptTail(live, LIVE_SHOWN_CHARS);
+    const liveLine = liveText ? (
+        <Text style={[styles.listeningText, { color: colors.text }]} numberOfLines={2}>
+            {shownLive.committed}
+            {!!shownLive.committed && !!shownLive.interim ? ' ' : ''}
+            {!!shownLive.interim && <Text style={{ color: colors.textSecondary }}>{shownLive.interim}</Text>}
+        </Text>
+    ) : null;
     const scopeLabel = hasSelection
         ? t('drawing.ai.scopeSelection', 'About the selection')
         : t('drawing.ai.scopeView', 'About what is on screen');
@@ -274,15 +323,21 @@ export const InkAssistantSheet: React.FC<Props> = ({
             <View style={[styles.inputRow, { borderColor: colors.border }]}>
                 {recording ? (
                     <TouchableOpacity
-                        onPress={() => void dropMic()}
+                        onPress={() => {
+                            // Typing instead keeps what was already heard, to fix by hand.
+                            if (liveText) setText(liveText);
+                            void dropMic();
+                        }}
                         style={styles.listening}
                         accessibilityRole="button"
                         accessibilityLabel={t('drawing.ai.typeInstead', 'Type instead')}
                     >
                         <View style={[styles.levelDot, { backgroundColor: colors.error, transform: [{ scale: 0.8 + level * 0.8 }] }]} />
-                        <Text style={[styles.listeningText, { color: colors.text }]} numberOfLines={2}>
-                            {t('drawing.ai.listeningAuto', 'Say what to do — it is sent when you stop talking')}
-                        </Text>
+                        {liveLine ?? (
+                            <Text style={[styles.listeningText, { color: colors.text }]} numberOfLines={2}>
+                                {t('drawing.ai.listeningAuto', 'Say what to do — it is sent when you stop talking')}
+                            </Text>
+                        )}
                         <MaterialCommunityIcons name="keyboard-outline" size={20} color={colors.textSecondary} />
                     </TouchableOpacity>
                 ) : mic === 'transcribing' ? (
@@ -382,7 +437,7 @@ const styles = createStyles(() => ({
     },
     listening: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, paddingHorizontal: 4 },
     levelDot: { width: 10, height: 10, borderRadius: 5 },
-    listeningText: { fontSize: 15 },
+    listeningText: { flexShrink: 1, fontSize: 15 },
     roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
     dim: { opacity: 0.4 },
 }));
