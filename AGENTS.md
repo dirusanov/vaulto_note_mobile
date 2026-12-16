@@ -14,6 +14,9 @@ the repository is public, so never commit them back.
 
 The app is built locally; nobody types signing passwords.
 
+0. **Clean tree.** `git status` must be empty in this repo and in every repo the
+   release depends on (gateway, worktrees). Finish and commit unfinished edits, or ask
+   the user, before bumping the version. Build only from the pushed `master`.
 1. **Version.** Bump to the next `1.0.N` / build `N` in all of:
    `android/app/build.gradle` (`versionCode`, `versionName`), `app.json` (`version`,
    `ios.buildNumber`, `android.versionCode`), `package.json`, `ios/VaultoNote/Info.plist`,
