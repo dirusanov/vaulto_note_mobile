@@ -64,7 +64,9 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Vaulto Note to access your microphone to record voice notes."
+          "microphonePermission": "Allow Vaulto Note to access your microphone to record voice notes.",
+          "enableBackgroundRecording": true,
+          "enableBackgroundPlayback": false
         }
       ],
       [

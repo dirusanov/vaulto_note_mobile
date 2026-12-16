@@ -5,4 +5,7 @@
   <string name="widget_ask">नोट्स के बारे में पूछें</string>
   <string name="widget_description">एक टैप में रिकॉर्ड करें, लिखें और पूछें</string>
   <string name="tile_record">Vaulto: रिकॉर्ड</string>
+  <string name="recording_notification_title">Vaulto रिकॉर्ड कर रहा है</string>
+  <string name="recording_notification_text">रिकॉर्डिंग पर लौटने के लिए टैप करें</string>
+  <string name="recording_notification_channel">रिकॉर्डिंग</string>
 </resources>

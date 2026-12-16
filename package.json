@@ -43,6 +43,15 @@
     "test:theme-layout": "tsc --ignoreConfig src/theme/themePreference.ts src/utils/notesGridLayout.ts --target ES2020 --module commonjs --outDir .test-build/themeLayout --rootDir src --skipLibCheck --esModuleInterop && node --test tests/themeLayout.test.cjs",
     "test:live-transcript": "tsc --ignoreConfig src/utils/liveTranscript.ts src/utils/liveRestart.ts --target ES2020 --module commonjs --outDir .test-build/liveTranscript --skipLibCheck --esModuleInterop && node --test tests/liveTranscript.test.cjs"
   },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-audio"
+        ]
+      }
+    }
+  },
   "dependencies": {
     "@10play/tentap-editor": "^1.0.1",
     "@expo/app-integrity": "~57.0.2",
