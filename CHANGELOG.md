@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.123] - 2026-12-16
+
+### Added
+- Before a recording or note text goes to a cloud AI for the first time, the app asks for permission and names who processes it. Turning it down keeps the recording, ready to transcribe on the phone or later. Settings → "Reset cloud AI permission" asks again.
+
 ## [1.0.122] - 2026-12-15
 
 ### Changed
