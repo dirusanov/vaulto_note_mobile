@@ -59,6 +59,10 @@
     <string>Vaulto Note shows your words as you speak. Speech is recognized on this device only.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Allow Vaulto Note to access your microphone to record voice notes.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+      <string>audio</string>
+    </array>
     <key>RCTNewArchEnabled</key>
     <true/>
     <key>UILaunchStoryboardName</key>

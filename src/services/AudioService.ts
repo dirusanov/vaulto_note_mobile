@@ -193,9 +193,15 @@ class AudioServiceClass {
             }
 
             // Set audio mode for recording
+            // Background recording: without it the recorder pauses itself as soon
+            // as the screen turns off or another app comes to the front, and a
+            // voice note taken with the phone in a pocket came out cut short.
+            // Android keeps the microphone through a foreground service with a
+            // "recording" notification; iOS through the audio background mode.
             await setAudioModeAsync({
                 allowsRecording: true,
                 playsInSilentMode: true,
+                allowsBackgroundRecording: true,
             });
 
             console.log('[V3] Creating audio recording...');

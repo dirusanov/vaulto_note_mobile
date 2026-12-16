@@ -1,0 +1,69 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
+index 9a76836..e8cad80 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
+@@ -85,9 +85,8 @@ class AudioRecorder(
+       throw AudioRecorderAlreadyPreparedException()
+     }
+ 
+-    if (useForegroundService && !hasNotificationPermissions()) {
+-      throw NotificationPermissionsException()
+-    }
++    // Vaulto: a foreground service runs without POST_NOTIFICATIONS too (Android then
++    // lists it in the Task Manager only), so a denied permission must not block recording.
+ 
+     val recordingOptions = options ?: this.options
+     val mediaRecorder = createRecorder(recordingOptions)
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt
+index 2c92303..050a560 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt
+@@ -61,7 +61,7 @@ class AudioRecordingService : Service() {
+       if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+         val channel = NotificationChannel(
+           CHANNEL_ID,
+-          "Audio Recording",
++          appString("recording_notification_channel", "Audio Recording"),
+           NotificationManager.IMPORTANCE_LOW
+         ).apply {
+           description = "Shows when audio is being recorded in the background"
+@@ -95,17 +95,14 @@ class AudioRecordingService : Service() {
+       )
+     }
+ 
++    // Vaulto: the app's own wording and icon; no Stop action, because stopping the
++    // recorder natively behind the app's back loses the file the app is waiting for.
+     return NotificationCompat.Builder(this, CHANNEL_ID)
+-      .setContentTitle("Recording audio")
+-      .setContentText("Tap to return to app")
+-      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
++      .setContentTitle(appString("recording_notification_title", "Recording audio"))
++      .setContentText(appString("recording_notification_text", "Tap to return to app"))
++      .setSmallIcon(appDrawable("ic_tile_mic", android.R.drawable.ic_btn_speak_now))
+       .setOngoing(true)
+       .setContentIntent(contentIntent)
+-      .addAction(
+-        android.R.drawable.ic_delete,
+-        "Stop",
+-        stopPendingIntent
+-      )
+       .setCategory(NotificationCompat.CATEGORY_SERVICE)
+       .setSilent(true)
+       .setShowWhen(false)
+@@ -113,6 +110,16 @@ class AudioRecordingService : Service() {
+       .build()
+   }
+ 
++  private fun appString(name: String, fallback: String): String {
++    val id = resources.getIdentifier(name, "string", packageName)
++    return if (id != 0) getString(id) else fallback
++  }
++
++  private fun appDrawable(name: String, fallback: Int): Int {
++    val id = resources.getIdentifier(name, "drawable", packageName)
++    return if (id != 0) id else fallback
++  }
++
+   private fun startForegroundWithNotification() {
+     val notification = buildNotification()
+ 

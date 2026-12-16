@@ -5,4 +5,7 @@
   <string name="widget_ask">Interroger vos notes</string>
   <string name="widget_description">Enregistrer, écrire et demander en un geste</string>
   <string name="tile_record">Vaulto : enregistrer</string>
+  <string name="recording_notification_title">Vaulto enregistre</string>
+  <string name="recording_notification_text">Touchez pour revenir à l\'enregistrement</string>
+  <string name="recording_notification_channel">Enregistrement</string>
 </resources>

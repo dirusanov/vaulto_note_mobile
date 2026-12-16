@@ -5,4 +5,7 @@
   <string name="widget_ask">Zu Notizen fragen</string>
   <string name="widget_description">Aufnehmen, schreiben und fragen mit einem Tipp</string>
   <string name="tile_record">Vaulto: Aufnahme</string>
+  <string name="recording_notification_title">Vaulto nimmt auf</string>
+  <string name="recording_notification_text">Tippen, um zur Aufnahme zurückzukehren</string>
+  <string name="recording_notification_channel">Aufnahme</string>
 </resources>
