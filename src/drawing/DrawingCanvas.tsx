@@ -768,6 +768,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
      * where the gesture started (document units; `startAngle` for turning).
      */
     const selectionDrag = useSharedValue({ ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 });
+    /**
+     * Where the pen has taken the selection. Pen samples write here only, and
+     * the frame callback shows it (see eraserTarget): written straight to
+     * selectionDrag, every sample redrew the whole canvas, hundreds of times a
+     * second, and the selection fell seconds behind the pen.
+     */
+    const selectionDragTarget = useSharedValue({ ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 });
     const eraser = useSharedValue({ x: -100, y: -100, visible: false });
     // Input samples must not invalidate Skia: RNGH flushes its mappers after
     // every sample, which would synchronously present the whole canvas at pen
@@ -782,6 +789,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const textBoxesSV = useSharedValue<number[]>([]);
     const textGesture = useSharedValue({ index: -1, startX: 0, startY: 0, screenX: 0, screenY: 0, moved: false });
     const dragOffset = useSharedValue({ dx: 0, dy: 0 });
+    /** Where the pen has taken the dragged label; shown once per frame, as selectionDragTarget is. */
+    const dragOffsetTarget = useSharedValue({ dx: 0, dy: 0 });
     /** A second finger joined (pinch/scroll) or the touch was cancelled: the one-finger action it interrupted is void. */
     const multiTouch = useSharedValue(false);
     const stylusSeen = useSharedValue(false);
@@ -1066,18 +1075,20 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             movePending.current = false;
             runOnUI(() => {
                 'worklet';
-                selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
+                selectionDragTarget.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
+                selectionDrag.value = selectionDragTarget.value;
             })();
         }
-    }, [strokes, texts, selectionDrag]);
+    }, [strokes, texts, selectionDrag, selectionDragTarget]);
 
     const finishTextDrag = useCallback((index: number, dx: number, dy: number) => {
         onTextMove(index, dx, dy);
         requestAnimationFrame(() => {
             setDragIndex(null);
+            dragOffsetTarget.value = { dx: 0, dy: 0 };
             dragOffset.value = { dx: 0, dy: 0 };
         });
-    }, [onTextMove, dragOffset]);
+    }, [onTextMove, dragOffset, dragOffsetTarget]);
 
     // A stroke from the native layer, in this drawing's coordinates. The layer
     // maps the pen with the pan and zoom it last heard of, which trails the
@@ -1219,8 +1230,21 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         } else if (gestureMode.value === 'lasso' && lasso.value.length !== lassoShown.value) {
             lassoShown.value = lasso.value.length;
             lasso.modify(undefined, true);
+        } else if (gestureMode.value === 'move' || gestureMode.value === 'scale' || gestureMode.value === 'rotate') {
+            const target = selectionDragTarget.value;
+            const shown = selectionDrag.value;
+            if (target.dx !== shown.dx || target.dy !== shown.dy || target.scale !== shown.scale || target.angle !== shown.angle
+                || target.px !== shown.px || target.py !== shown.py) {
+                selectionDrag.value = target;
+            }
+        } else if (gestureMode.value === 'text') {
+            const target = dragOffsetTarget.value;
+            const shown = dragOffset.value;
+            if (target.dx !== shown.dx || target.dy !== shown.dy) {
+                dragOffset.value = target;
+            }
         }
-    }, [gestureMode, publishStroke, publishEraserCursor, lasso, lassoShown]);
+    }, [gestureMode, publishStroke, publishEraserCursor, lasso, lassoShown, selectionDrag, selectionDragTarget, dragOffset, dragOffsetTarget]);
     useFrameCallback(publishInputFrame);
 
     // Gestures are built once (below): rebuilding them on every render made
@@ -1343,20 +1367,20 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     if (handles && Math.hypot(pt.x - handles.scaleX, pt.y - handles.scaleY) <= reach) {
                         // Corner handle: scale about the opposite corner.
                         gestureMode.value = 'scale';
-                        selectionDrag.value = {
+                        selectionDragTarget.value = {
                             ...IDENTITY_TRANSFORM, px: handles.left, py: handles.top,
                             startX: handles.scaleX, startY: handles.scaleY, startAngle: 0,
                         };
                     } else if (handles && Math.hypot(pt.x - handles.rotateX, pt.y - handles.rotateY) <= reach) {
                         // Top handle: turn about the centre.
                         gestureMode.value = 'rotate';
-                        selectionDrag.value = {
+                        selectionDragTarget.value = {
                             ...IDENTITY_TRANSFORM, px: handles.centreX, py: handles.centreY,
                             startX: pt.x, startY: pt.y, startAngle: Math.atan2(pt.y - handles.centreY, pt.x - handles.centreX),
                         };
                     } else if (box && pt.x >= box.minX - pad && pt.x <= box.maxX + pad && pt.y >= box.minY - pad && pt.y <= box.maxY + pad) {
                         gestureMode.value = 'move';
-                        selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: pt.x, startY: pt.y, startAngle: 0 };
+                        selectionDragTarget.value = { ...IDENTITY_TRANSFORM, startX: pt.x, startY: pt.y, startAngle: 0 };
                     } else if (NATIVE_INK) {
                         // The native layer draws the loop (see handleNativeLasso). A
                         // touch that reaches here off the selection is the first of
@@ -1411,7 +1435,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                         textGesture.value = { ...g, moved: true };
                         runOnJS(callJs)('setDragIndex', g.index);
                     }
-                    dragOffset.value = { dx: pt.x - g.startX, dy: pt.y - g.startY };
+                    dragOffsetTarget.value = { dx: pt.x - g.startX, dy: pt.y - g.startY };
                     return;
                 }
                 if (current === 'listen') {
@@ -1436,22 +1460,22 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     return;
                 }
                 if (current === 'move') {
-                    const drag = selectionDrag.value;
-                    selectionDrag.value = { ...drag, dx: pt.x - drag.startX, dy: pt.y - drag.startY };
+                    const drag = selectionDragTarget.value;
+                    selectionDragTarget.value = { ...drag, dx: pt.x - drag.startX, dy: pt.y - drag.startY };
                     return;
                 }
                 if (current === 'scale') {
                     // Uniform: the pen's progress along the pivot→handle diagonal.
-                    const drag = selectionDrag.value;
+                    const drag = selectionDragTarget.value;
                     const hx = drag.startX - drag.px;
                     const hy = drag.startY - drag.py;
                     const length2 = hx * hx + hy * hy;
                     const along = length2 > 0 ? ((pt.x - drag.px) * hx + (pt.y - drag.py) * hy) / length2 : 1;
-                    selectionDrag.value = { ...drag, scale: Math.min(MAX_SELECTION_SCALE, Math.max(MIN_SELECTION_SCALE, along)) };
+                    selectionDragTarget.value = { ...drag, scale: Math.min(MAX_SELECTION_SCALE, Math.max(MIN_SELECTION_SCALE, along)) };
                     return;
                 }
                 if (current === 'rotate') {
-                    const drag = selectionDrag.value;
+                    const drag = selectionDragTarget.value;
                     let angle = Math.atan2(pt.y - drag.py, pt.x - drag.px) - drag.startAngle;
                     // Snaps to right angles (and 45°) when close, so text lines can be put back level.
                     const step = Math.PI / 4;
@@ -1459,7 +1483,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     if (Math.abs(angle - nearest) < ROTATE_SNAP) {
                         angle = nearest;
                     }
-                    selectionDrag.value = { ...drag, angle };
+                    selectionDragTarget.value = { ...drag, angle };
                     return;
                 }
                 if (current === 'erase') {
@@ -1554,7 +1578,9 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 if (current === 'text') {
                     const g = textGesture.value;
                     if (g.moved) {
-                        const offset = dragOffset.value;
+                        // The last samples may not have been shown yet.
+                        const offset = dragOffsetTarget.value;
+                        dragOffset.value = offset;
                         runOnJS(callJs)('finishTextDrag', g.index, offset.dx, offset.dy);
                     } else if (!multiTouch.value) {
                         runOnJS(callJs)('onTextTap', {
@@ -1589,13 +1615,16 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                     return;
                 }
                 if (current === 'move' || current === 'scale' || current === 'rotate') {
-                    const drag = selectionDrag.value;
+                    const drag = selectionDragTarget.value;
                     const transform = { dx: drag.dx, dy: drag.dy, scale: drag.scale, angle: drag.angle, px: drag.px, py: drag.py };
                     // Inline, not isIdentityTransform: this runs on the UI thread.
                     if (multiTouch.value || (!transform.dx && !transform.dy && transform.scale === 1 && !transform.angle)) {
-                        selectionDrag.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
+                        selectionDragTarget.value = { ...IDENTITY_TRANSFORM, startX: 0, startY: 0, startAngle: 0 };
+                        selectionDrag.value = selectionDragTarget.value;
                         return;
                     }
+                    // Where the pen lifted, which the last frame may not have shown yet.
+                    selectionDrag.value = drag;
                     runOnJS(callJs)('finishMove', transform);
                     return;
                 }
