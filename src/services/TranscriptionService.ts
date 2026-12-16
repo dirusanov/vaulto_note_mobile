@@ -61,6 +61,8 @@ export interface TranscriptionResult {
     segmentsSource?: TimingSource;
     /** Length of the transcribed file, when known (meeting parts add up). */
     durationSeconds?: number;
+    /** The language the transcriber heard (or was given), when it says: 'ru', or a name like 'russian'. */
+    language?: string;
 }
 
 /** Server segments are plain JSON from the network: keep only well-formed ones. */
@@ -749,7 +751,7 @@ async function transcribeViaLocalWhisper(audioUri: string, language?: string): P
         const startedAt = Date.now();
         preparedAudioUri = await prepareAudioForLocalWhisper(audioUri);
         const resolvedLanguage = await resolvePreferredLocalWhisperLanguage(language);
-        const { text, segments } = await transcribeWithLocalWhisperTimed(preparedAudioUri, {
+        const { text, segments, language: heardLanguage } = await transcribeWithLocalWhisperTimed(preparedAudioUri, {
             language: resolvedLanguage,
             userLanguages: deviceSpeechLanguages(),
         });
@@ -766,6 +768,7 @@ async function transcribeViaLocalWhisper(audioUri: string, language?: string): P
             success: true,
             ...(segments.length ? { segments, segmentsSource: 'device' as const } : {}),
             ...(durationSeconds ? { durationSeconds } : {}),
+            ...(heardLanguage ? { language: heardLanguage } : {}),
         };
     } catch (error) {
         console.error('[Transcription] Local Whisper failed', error);
@@ -845,6 +848,7 @@ async function transcribeViaBackend(
             success: true,
             ...(segments.length ? { segments, segmentsSource: result?.segments_source === 'aligned' ? 'aligned' as const : 'cloud' as const } : {}),
             ...(duration ? { durationSeconds: duration } : {}),
+            ...(typeof result?.language === 'string' && result.language ? { language: result.language } : {}),
         };
     } catch (error) {
         if (error instanceof CloudAIConsentRequired) {
