@@ -178,42 +178,172 @@ export const isChecklistCheckIntent = (transcript: string, residual: string): bo
     return residualWords.some((word) => RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word));
 };
 
+// ---- Which items a phrase names ---------------------------------------------
+
+/** Words that do not name the thing in an item ("2 кг помидоров", "buy the milk"). */
+const ITEM_STOP_WORDS = new Set([
+    'и', 'в', 'во', 'на', 'с', 'со', 'для', 'к', 'по', 'за', 'из', 'у', 'о', 'об', 'а', 'или', 'ещё', 'еще', 'немного',
+    'the', 'a', 'an', 'to', 'of', 'for', 'and', 'or', 'some', 'more', 'up',
+]);
+const ITEM_UNIT_REGEX = /^(?:\d+(?:[.,]\d+)?|кг|г|гр|л|мл|шт|штук[аи]?|литр\w*|пачк\w*|бутылк\w*|упаковк\w*|банк[аи]|kg|g|lbs?|l|ml|pcs|packs?|bottles?|x\d*)$/;
+/** An item that opens with what to do with the thing ("Купить помидоры", "Buy milk"). */
+const ITEM_LEAD_VERBS_EN = new Set([
+    'buy', 'get', 'call', 'pay', 'send', 'pick', 'do', 'make', 'finish', 'order', 'book', 'take', 'grab',
+    'write', 'email', 'text', 'return', 'fix', 'clean', 'wash', 'cook', 'bring',
+]);
+const isRussianInfinitive = (word: string): boolean => word.length > 3 && /(?:ть|ти|чь|ться|тись)$/.test(word);
+
+/** The words of an item that name its thing: "Купить 2 кг помидоров" → ["помидоров"]. */
+const itemKeyWords = (itemText: string): string[] => {
+    const words = wordsOf(itemText);
+    const rest = words.length > 1 && (isRussianInfinitive(words[0]) || ITEM_LEAD_VERBS_EN.has(words[0]))
+        ? words.slice(1)
+        : words;
+    const keys = rest.filter((word) => !ITEM_STOP_WORDS.has(word) && !ITEM_UNIT_REGEX.test(word));
+    return keys.length > 0 ? keys : words;
+};
+
+const sharedPrefixLength = (a: string, b: string): number => {
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+    return i;
+};
+
+/**
+ * Two forms of one word: "помидоры"/"помидоров", "молоко"/"молока",
+ * "tomato"/"tomatoes". Not "кот"/"котлеты" or "молоко"/"молодой".
+ */
+export const sameWordStem = (left: string, right: string): boolean => {
+    const a = left.replace(/ё/g, 'е');
+    const b = right.replace(/ё/g, 'е');
+    if (a === b) return true;
+    const shorter = Math.min(a.length, b.length);
+    const longer = Math.max(a.length, b.length);
+    const shared = sharedPrefixLength(a, b);
+    if (shorter <= 3) return shared === shorter && longer - shorter <= 2;
+    // English adds endings ("tomato"/"tomatoes") but does not change them ("milk"/"mild").
+    if (/^[a-z']+$/.test(a) && /^[a-z']+$/.test(b)) return shared === shorter && longer - shorter <= 3;
+    // One changed ending letter; two in long words ("ребёнок"/"ребёнка").
+    return shared >= 3 && shared >= shorter - (shorter >= 7 ? 2 : 1) && shared >= longer - 3;
+};
+
+type ChecklistMentions = {
+    /** Unchecked items the phrase names. */
+    items: ParsedChecklistItem[];
+    /** The phrase's words that are not part of an item name. */
+    residualWords: string[];
+};
+
+/**
+ * The unchecked items a phrase names, matched by word forms: "я купил
+ * помидоры" names "Купить помидоры" and "2 кг помидоров".
+ */
+export const findMentionedChecklistItems = (content: string, transcript: string): ChecklistMentions => {
+    const normalizedTranscript = normalizeChecklistCommandText(transcript);
+    const transcriptWords = wordsOf(normalizedTranscript);
+    const consumed = new Set<number>();
+    const items: ParsedChecklistItem[] = [];
+    for (const item of parseChecklistItemsForCommandFallback(content)) {
+        if (item.checked || item.text.length < 2) continue;
+        const keys = itemKeyWords(item.text);
+        const used: number[] = [];
+        for (const key of keys) {
+            const index = transcriptWords.findIndex((word, i) => !used.includes(i) && sameWordStem(word, key));
+            if (index >= 0) used.push(index);
+        }
+        const required = keys.length <= 2 ? keys.length : keys.length - Math.floor(keys.length / 3);
+        if (keys.length > 0 && used.length >= required) {
+            items.push(item);
+            used.forEach((index) => consumed.add(index));
+        }
+    }
+    return {
+        items,
+        residualWords: transcriptWords.filter((_word, index) => !consumed.has(index)),
+    };
+};
+
+/** Whether the phrase names any unchecked checklist item of the note. */
+export const transcriptMentionsChecklistItem = (content: string, transcript: string): boolean =>
+    findMentionedChecklistItems(content, transcript).items.length > 0;
+
+const tickItems = (content: string, items: ParsedChecklistItem[]): string | null => {
+    const itemTextsToCheck = new Set(items.map((item) => item.text));
+    return isRichHtmlContent(content)
+        ? updateRichChecklistItemsCheckedPreservingFormat(content, itemTextsToCheck)
+        : updateMarkdownChecklistItemsCheckedPreservingFormat(content, itemTextsToCheck);
+};
+
+/** A phrase longer than this is dictation that happens to mention an item. */
+const MAX_TICK_PHRASE_WORDS = 25;
+
 /**
  * The content with the unchecked items the phrase names ticked, or null when
  * the phrase is not a tick command (then it is dictated as usual).
  */
 export const resolveDirectChecklistCheckFallback = (content: string, transcript: string): string | null => {
     const normalizedTranscript = normalizeChecklistCommandText(transcript);
-    if (!normalizedTranscript) return null;
+    if (!normalizedTranscript || wordsOf(normalizedTranscript).length > MAX_TICK_PHRASE_WORDS) return null;
 
-    const items = parseChecklistItemsForCommandFallback(content);
-    if (items.length === 0) return null;
+    const { items, residualWords } = findMentionedChecklistItems(content, normalizedTranscript);
+    if (items.length === 0 || residualWords.length === 0) return null;
+    if (!isChecklistCheckIntent(normalizedTranscript, residualWords.join(' '))) return null;
+    return tickItems(content, items);
+};
 
-    const directlyMentionedUncheckedItems = items.filter((item) => (
-        !item.checked &&
-        item.text.length >= 2 &&
-        normalizedTranscript.includes(item.text)
-    ));
-    if (directlyMentionedUncheckedItems.length === 0) return null;
+// ---- Instant tick, before any AI ----------------------------------------------
 
-    let residualIntent = normalizedTranscript;
-    directlyMentionedUncheckedItems
-        .slice()
-        .sort((left, right) => right.text.length - left.text.length)
-        .forEach((item) => {
-            residualIntent = residualIntent.replace(item.text, ' ');
-        });
-    residualIntent = residualIntent
-        .replace(/[.,!;:()[\]{}"`/\\+-]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+/** Words a plain "I bought the tomatoes" may have besides the items and the done word. */
+const PURE_TICK_WORDS = new Set([
+    'я', 'мы', 'уже', 'всё', 'все', 'вот', 'только', 'тоже', 'и', 'а', 'ну', 'сегодня', 'сейчас', 'наконец',
+    'это', 'их', 'его', 'её', 'ее', 'пункт', 'пункты',
+    'i', 'ive', 'we', 'weve', 'have', 'has', 'already', 'just', 'and', 'also', 'today', 'now', 'finally',
+    'the', 'a', 'some', 'it', 'them', 'as', 'item', 'items', 'off',
+]);
+const MAX_PURE_TICK_WORDS = 15;
 
-    if (!residualIntent || !isChecklistCheckIntent(normalizedTranscript, residualIntent)) {
-        return null;
+/**
+ * "Я купил помидоры", "Позвонил маме", "Bought milk and bread": a short phrase
+ * that only says named items are done. Ticked at once, before the voice agent,
+ * on every route (no model, no network). Anything more ("купил молоко, добавь
+ * сыр") is left to the agent; null then.
+ */
+export const resolvePureChecklistTick = (content: string, transcript: string): string | null => {
+    const normalizedTranscript = normalizeChecklistCommandText(transcript);
+    if (!normalizedTranscript || wordsOf(normalizedTranscript).length > MAX_PURE_TICK_WORDS) return null;
+    const { items, residualWords } = findMentionedChecklistItems(content, normalizedTranscript);
+    if (items.length === 0 || residualWords.length === 0) return null;
+    if (!isChecklistCheckIntent(normalizedTranscript, residualWords.join(' '))) return null;
+    const onlyDoneWords = residualWords.every((word) =>
+        PURE_TICK_WORDS.has(word) || RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word));
+    return onlyDoneWords ? tickItems(content, items) : null;
+};
+
+// ---- The agent only ticked items -------------------------------------------------
+
+const comparableChecklistText = (markdown: string): string => markdown
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^(\s*[-*]\s*)\[(?:[ xX])?\]/, '$1[ ]').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+
+/**
+ * When the voice agent's new note text differs from the note only by items it
+ * ticked ("купил молоко, и хлеб тоже"), the same items ticked in the note as it
+ * is (rich formatting kept), so the tick lands in place and not in a new
+ * version. Null for any other change (an item added, removed, unticked, text).
+ */
+export const applyAgentTicksInPlace = (before: string, after: string): string | null => {
+    const beforeMarkdown = isRichHtmlContent(before) ? richContentToAgentMarkdown(before) : before;
+    const afterMarkdown = isRichHtmlContent(after) ? richContentToAgentMarkdown(after) : after;
+    if (comparableChecklistText(beforeMarkdown) !== comparableChecklistText(afterMarkdown)) return null;
+    const beforeItems = parseChecklistItemsForCommandFallback(beforeMarkdown);
+    const afterItems = parseChecklistItemsForCommandFallback(afterMarkdown);
+    if (beforeItems.length === 0 || beforeItems.length !== afterItems.length) return null;
+    const ticked: ParsedChecklistItem[] = [];
+    for (let i = 0; i < beforeItems.length; i += 1) {
+        if (beforeItems[i].checked && !afterItems[i].checked) return null;
+        if (!beforeItems[i].checked && afterItems[i].checked) ticked.push(beforeItems[i]);
     }
-
-    const itemTextsToCheck = new Set(directlyMentionedUncheckedItems.map((item) => item.text));
-    return isRichHtmlContent(content)
-        ? updateRichChecklistItemsCheckedPreservingFormat(content, itemTextsToCheck)
-        : updateMarkdownChecklistItemsCheckedPreservingFormat(content, itemTextsToCheck);
+    return ticked.length > 0 ? tickItems(before, ticked) : null;
 };

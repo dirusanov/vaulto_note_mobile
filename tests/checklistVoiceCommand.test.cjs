@@ -20,6 +20,9 @@ Module._load = function (request) {
 
 const {
     resolveDirectChecklistCheckFallback,
+    resolvePureChecklistTick,
+    sameWordStem,
+    transcriptMentionsChecklistItem,
 } = require('../.test-build/checklistCommand/utils/checklistVoiceCommand');
 
 const MARKDOWN_RU = '- [ ] молоко\n- [ ] хлеб';
@@ -80,4 +83,76 @@ test('positive commands still tick the named item', () => {
     assert.match(rich, /data-checked="true"[^]*молоко/);
     assert.equal((rich.match(/data-checked="true"/g) || []).length, 1, 'only the named item is ticked');
     assert.match(rich, /<input type="checkbox" checked>/);
+});
+
+const SHOPPING = '- [ ] Купить помидоры\n- [ ] 2 кг огурцов\n- [ ] Позвонить маме\n- [ ] Кот\n- [x] хлеб';
+
+test('word forms of one word match, different words do not', () => {
+    for (const [a, b] of [['помидоры', 'помидоров'], ['молоко', 'молока'], ['хлеб', 'хлеба'], ['яйца', 'яйцо'], ['tomato', 'tomatoes'], ['egg', 'eggs'], ['кот', 'кота'], ['ёлка', 'елку']]) {
+        assert.ok(sameWordStem(a, b), `${a} ~ ${b}`);
+    }
+    for (const [a, b] of [['кот', 'котлеты'], ['молоко', 'молодой'], ['хлеб', 'хлопья'], ['мама', 'малина'], ['milk', 'mild']]) {
+        assert.ok(!sameWordStem(a, b), `${a} !~ ${b}`);
+    }
+});
+
+test('past tense ticks an item named in another form', () => {
+    assert.equal(
+        resolveDirectChecklistCheckFallback(SHOPPING, 'Я купил помидоры'),
+        '- [x] Купить помидоры\n- [ ] 2 кг огурцов\n- [ ] Позвонить маме\n- [ ] Кот\n- [x] хлеб',
+    );
+    assert.equal(
+        resolveDirectChecklistCheckFallback(SHOPPING, 'Купил огурцы и помидоры'),
+        '- [x] Купить помидоры\n- [x] 2 кг огурцов\n- [ ] Позвонить маме\n- [ ] Кот\n- [x] хлеб',
+    );
+    assert.equal(
+        resolveDirectChecklistCheckFallback(SHOPPING, 'Позвонил маме'),
+        '- [ ] Купить помидоры\n- [ ] 2 кг огурцов\n- [x] Позвонить маме\n- [ ] Кот\n- [x] хлеб',
+    );
+    assert.equal(resolveDirectChecklistCheckFallback(SHOPPING, 'Купил котлеты'), null);
+    assert.equal(resolveDirectChecklistCheckFallback(SHOPPING, 'Маме надо позвонить'), null);
+    assert.equal(resolveDirectChecklistCheckFallback(SHOPPING, 'Помидоры не купил'), null);
+    assert.equal(resolveDirectChecklistCheckFallback('- [ ] Buy tomatoes', 'I bought the tomatoes'), '- [x] Buy tomatoes');
+});
+
+test('the instant tick takes only a phrase that just says items are done', () => {
+    assert.equal(
+        resolvePureChecklistTick(SHOPPING, 'Я уже купил помидоры.'),
+        '- [x] Купить помидоры\n- [ ] 2 кг огурцов\n- [ ] Позвонить маме\n- [ ] Кот\n- [x] хлеб',
+    );
+    assert.equal(resolvePureChecklistTick(MARKDOWN_EN, 'I’ve bought milk and bread.'), '- [x] milk\n- [x] bread');
+    for (const phrase of [
+        'Купил помидоры, добавь сыр',
+        'Купил помидоры и сыр',
+        'Сегодня я купил помидоры и пошёл гулять в парк',
+        'Помидоры',
+        'Купил ли я помидоры?',
+        'Я не купил помидоры',
+    ]) {
+        assert.equal(resolvePureChecklistTick(SHOPPING, phrase), null, phrase);
+    }
+});
+
+test('a mention is found by word forms', () => {
+    assert.ok(transcriptMentionsChecklistItem(SHOPPING, 'что-то про помидоров'));
+    assert.ok(!transcriptMentionsChecklistItem(SHOPPING, 'хлеба'), 'a checked item is not a mention');
+    assert.ok(!transcriptMentionsChecklistItem(SHOPPING, 'погода'));
+});
+
+test('a cloud result that only ticks items is applied to the note in place', () => {
+    const { applyAgentTicksInPlace } = require('../.test-build/checklistCommand/utils/checklistVoiceCommand');
+    assert.equal(applyAgentTicksInPlace('Покупки:\n- [ ] молоко\n- [ ] хлеб', 'Покупки:\n- [x] молоко\n- [ ] хлеб'), 'Покупки:\n- [x] молоко\n- [ ] хлеб');
+    const rich = applyAgentTicksInPlace(RICH_RU, '- [ ] молоко\n- [x] хлеб');
+    assert.ok(rich && rich.includes('<ul data-type="taskList">'), 'rich formatting kept');
+    assert.equal((rich.match(/data-checked="true"/g) || []).length, 1);
+    assert.match(rich, /data-checked="true"[^]*хлеб/);
+    for (const after of [
+        '- [x] молоко\n- [ ] хлеб\n- [ ] сыр',
+        '- [x] молоко',
+        '- [x] молоко\n- [ ] батон',
+        '- [ ] молоко\n- [ ] хлеб',
+    ]) {
+        assert.equal(applyAgentTicksInPlace(MARKDOWN_RU, after), null, after);
+    }
+    assert.equal(applyAgentTicksInPlace('- [x] молоко\n- [ ] хлеб', '- [ ] молоко\n- [x] хлеб'), null, 'an untick is not in place');
 });

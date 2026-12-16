@@ -385,7 +385,9 @@
       "commandsDesc": "「チェックリストにして」「名前を…に変えて」と話しかけます",
       "commandsSignIn": "サインインして利用",
       "commandsUnavailable": "現在のAI設定では使えません",
-      "commandsNeedAI": "端末上のAIが必要です"
+      "commandsNeedAI": "端末上のAIが必要です",
+      "cleanup": "音声入力を整える",
+      "cleanupDesc": "「えーと」などの言いよどみや言い直しを除き、読み上げたリストをチェックリストにします"
     },
     "models": {
       "row": "モデル",
@@ -850,7 +852,8 @@
       "listUpdatedIn": "リストを更新しました",
       "changedIn": "完了",
       "checkedIn": "チェック済み",
-      "undoStale": "元に戻せません：メモが変更されています"
+      "undoStale": "元に戻せません：メモが変更されています",
+      "listMade": "リストを作成しました"
     },
     "improveAction": "改善",
     "share": {

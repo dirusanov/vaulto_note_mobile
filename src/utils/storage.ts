@@ -835,6 +835,34 @@ export const setAgentModeEnabled = async (enabled: boolean): Promise<void> => {
     }
 };
 
+// Clean up dictation: fillers out, self-corrections resolved, dictated lists
+// as checklists, "I bought X" ticks X. On by default; off keeps the words as heard.
+const DICTATION_CLEANUP_KEY = 'vaulto_dictation_cleanup_enabled';
+let dictationCleanupCache: boolean | null = null;
+export const getDictationCleanupEnabledCached = (): boolean => dictationCleanupCache ?? true;
+
+export const getDictationCleanupEnabled = async (): Promise<boolean> => {
+    try {
+        const value = await AsyncStorage.getItem(DICTATION_CLEANUP_KEY);
+        dictationCleanupCache = value === null ? true : value === 'true';
+        return dictationCleanupCache;
+    } catch (e) {
+        console.error('Failed to get dictation cleanup setting', e);
+        return true;
+    }
+};
+
+void getDictationCleanupEnabled();
+
+export const setDictationCleanupEnabled = async (enabled: boolean): Promise<void> => {
+    dictationCleanupCache = enabled;
+    try {
+        await AsyncStorage.setItem(DICTATION_CLEANUP_KEY, enabled.toString());
+    } catch (e) {
+        console.error('Failed to set dictation cleanup setting', e);
+    }
+};
+
 // Text Appearance Settings
 const FONT_SIZE_KEY = 'vaulto_font_size';
 const AUTO_SCALING_KEY = 'vaulto_auto_scaling_enabled';

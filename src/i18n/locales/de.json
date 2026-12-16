@@ -386,7 +386,9 @@
       "commandsDesc": "Sag „mach eine Checkliste“ oder „nenne sie …“",
       "commandsSignIn": "Zum Nutzen anmelden",
       "commandsUnavailable": "Mit dieser KI-Einstellung nicht verfügbar",
-      "commandsNeedAI": "Braucht KI auf dem Gerät"
+      "commandsNeedAI": "Braucht KI auf dem Gerät",
+      "cleanup": "Diktat bereinigen",
+      "cleanupDesc": "Entfernt „äh“, Füllwörter und Versprecher; Listen werden Checklisten"
     },
     "models": {
       "row": "Modelle",
@@ -853,7 +855,8 @@
       "listUpdatedIn": "Liste aktualisiert",
       "changedIn": "Fertig",
       "checkedIn": "Abgehakt",
-      "undoStale": "Rückgängig nicht möglich: Die Notiz wurde geändert"
+      "undoStale": "Rückgängig nicht möglich: Die Notiz wurde geändert",
+      "listMade": "Liste erstellt"
     },
     "improveAction": "Verbessern",
     "share": {

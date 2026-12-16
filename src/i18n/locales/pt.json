@@ -386,7 +386,9 @@
       "commandsDesc": "Diga “faça uma checklist” ou “renomeie para…”",
       "commandsSignIn": "Entre para usar",
       "commandsUnavailable": "Indisponível com esta configuração de IA",
-      "commandsNeedAI": "Requer IA no dispositivo"
+      "commandsNeedAI": "Requer IA no dispositivo",
+      "cleanup": "Limpar ditado",
+      "cleanupDesc": "Remove “hã”, vícios e lapsos; listas viram checklists"
     },
     "models": {
       "row": "Modelos",
@@ -854,7 +856,8 @@
       "listUpdatedIn": "Lista atualizada",
       "changedIn": "Pronto",
       "checkedIn": "Marcado",
-      "undoStale": "Não dá para desfazer: a nota mudou"
+      "undoStale": "Não dá para desfazer: a nota mudou",
+      "listMade": "Lista criada"
     },
     "improveAction": "Melhorar",
     "share": {

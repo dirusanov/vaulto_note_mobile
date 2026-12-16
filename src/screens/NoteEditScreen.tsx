@@ -200,7 +200,9 @@ import {
     resolveChecklistScaleForContent,
 } from '../utils/checklistScale';
 import { buildAudioEmbedHtml } from '../utils/audioEmbeds';
-import { normalizeChecklistCommandText, resolveDirectChecklistCheckFallback } from '../utils/checklistVoiceCommand';
+import { applyAgentTicksInPlace, normalizeChecklistCommandText, resolveDirectChecklistCheckFallback, resolvePureChecklistTick, transcriptMentionsChecklistItem } from '../utils/checklistVoiceCommand';
+import { instantVoicePass } from '../utils/instantVoice';
+import { cleanDictation, type DictatedList } from '../utils/dictationCleanup';
 import { shouldAutoCleanEmptyNote } from '../utils/emptyNote';
 import { saveThenProceed } from '../utils/saveThenProceed';
 import { sanitizeDisplayLabel, stripStoredTitleMarkdown } from '../utils/markdownUtils';
@@ -209,7 +211,7 @@ import { createStyles } from '../theme/createStyles';
 import { haptics } from '../utils/haptics';
 import { rtlFlip } from '../i18n/direction';
 import { getEffectiveAIProvider } from '../services/effectiveProvider';
-import { getAIProvider, storage } from '../utils/storage';
+import { getAIProvider, getDictationCleanupEnabledCached, storage } from '../utils/storage';
 import { getOfflineStatus } from '../services/offlineMode';
 import { isDeviceOffline } from '../utils/connectivity';
 import { contentDateOf } from '../utils/contentDate';
@@ -391,14 +393,13 @@ const removedChecklistItems = (before: string, after: string): string[] => {
         .filter((text) => text && !remaining.has(normalizeChecklistCommandText(text)));
 };
 
-const transcriptDirectlyMentionsChecklistItem = (content: string, transcript: string): boolean => {
-    const normalizedTranscript = normalizeChecklistCommandText(transcript);
-    if (!normalizedTranscript) return false;
+/** The words as they go into the note: cleaned when "Clean up dictation" is on. */
+const cleanDictationIfOn = (text: string): string =>
+    getDictationCleanupEnabledCached() ? cleanDictation(text) : text;
 
-    return extractChecklistItemTexts(content).some((itemText) => (
-        itemText.length >= 2 && normalizedTranscript.includes(itemText)
-    ));
-};
+// By word forms: "купил помидоры" mentions "Купить помидоры".
+const transcriptDirectlyMentionsChecklistItem = (content: string, transcript: string): boolean =>
+    transcriptMentionsChecklistItem(content, transcript);
 
 const extractListLikeItems = (text: string): string[] => {
     const trimmed = (text || '').trim();
@@ -733,6 +734,11 @@ interface AgentQueueTask {
     dictationAlreadyApplied?: boolean;
     /** Where the request is understood: our server, or the model on this phone. */
     agentRoute?: VoiceAgentRoute;
+    /**
+     * The recording was already put in as a list on the phone (utils/instantVoice):
+     * the agent only names and tags the note, it does not make another list.
+     */
+    localList?: boolean;
 }
 
 interface NoteProcessingState {
@@ -5186,11 +5192,15 @@ export const NoteEditScreen = () => {
                         const hasProcessedPayload =
                             typeof agentResult.processedText === 'string' &&
                             (agentResult.mode === 'edit_content' || processedText.length > 0);
+                        // A list made on the phone is already in the note: the agent's own
+                        // list of the same words would only repeat it.
+                        const batchHasLocalList = validBatch.some(item => !!item.localList);
                         const hasApplicableInstruction =
+                            !batchHasLocalList &&
                             agentResult.hasInstruction &&
                             hasProcessedPayload &&
                             !areTextsEquivalent(processedText, originalText);
-                        const checklistMentionFallback = transcriptDirectlyMentionsChecklistItem(
+                        const checklistMentionFallback = !batchHasLocalList && transcriptDirectlyMentionsChecklistItem(
                             commandBaseContent,
                             originalText || normalizedTaskText
                         );
@@ -5374,9 +5384,41 @@ export const NoteEditScreen = () => {
                                 }
 
                                 clearTranscribedInsertionExpectation();
+                                // Ticking items is not a rewrite: "купил молоко, и хлеб тоже"
+                                // ticks them where they are, the Original included.
+                                const tickedInPlace = taskVariantId === 'original'
+                                    ? applyAgentTicksInPlace(commandBaseContent, newText)
+                                    : null;
+                                if (tickedInPlace) {
+                                    if (hasPendingDraft) {
+                                        validBatch.forEach(t => {
+                                            if (t.recordingId) pendingVoiceInsertionsRef.current.delete(t.recordingId);
+                                        });
+                                        replaceCurrentHistoryState(
+                                            taskVariantId,
+                                            resolveImprovementVariantTitle(taskVariantId),
+                                            commandBaseContent
+                                        );
+                                    }
+                                    await setVariantContentWithOptions(taskVariantId, tickedInPlace, {
+                                        persist: true,
+                                        updateHistory: true,
+                                    });
+                                    dictationFinalized = true;
+                                    shouldFallbackToDictationOnError = false;
+                                    const tickStatus = t('edit.agent.updatedChecklist');
+                                    allRecordingIds.forEach(id => {
+                                        setRecordingOutcomeStatus(id, tickStatus);
+                                        showVoiceResultStatus(tickStatus, id);
+                                    });
+                                    const contentBeforeTick = commandBaseContent;
+                                    showVoiceEditSummary(
+                                        t('edit.voiceEdit.checkedIn', 'Checked off · “{{version}}”', { version: t('edit.original', 'Original') }),
+                                        () => undoVoiceContentEdit('original', tickedInPlace, contentBeforeTick),
+                                    );
                                 // Original note must never be overwritten by agent instructions:
                                 // a destructive result becomes a separate improvement instead.
-                                if (taskVariantId === 'original') {
+                                } else if (taskVariantId === 'original') {
                                     if (hasPendingDraft) {
                                         validBatch.forEach(t => {
                                             if (t.recordingId) pendingVoiceInsertionsRef.current.delete(t.recordingId);
@@ -5587,7 +5629,30 @@ export const NoteEditScreen = () => {
                                     );
                                 }
                             } else {
-                                await finalizeAsDictation(originalText || normalizedTaskText);
+                                // The cloud's finer clean-up of plain dictation (server-checked to
+                                // keep the speaker's words). One recording at a time, so it
+                                // stands for exactly the text it replaces.
+                                const cloudCleanText = !batchHasLocalList && validBatch.length === 1 && getDictationCleanupEnabledCached()
+                                    ? (agentResult.cleanText || '').trim()
+                                    : '';
+                                if (cloudCleanText && !areTextsEquivalent(cloudCleanText, normalizedTaskText)) {
+                                    if (shouldSkipDictationApply) {
+                                        // Already in the note (a note started by voice): swapped
+                                        // only while the note is still just these words.
+                                        await setVariantContentWithOptions(taskVariantId, (committed) => (
+                                            areTextsEquivalent(richContentToPlainText(committed), normalizedTaskText)
+                                                ? buildInsertedTextForVariant(taskVariantId, '', cloudCleanText)
+                                                : committed
+                                        ), { persist: true, updateHistory: true });
+                                        dictationFinalized = true;
+                                    } else {
+                                        allRecordingIds.forEach(id => pendingVoiceInsertionsRef.current.delete(id));
+                                        if (task.recordingId) pendingVoiceInsertionsRef.current.delete(task.recordingId);
+                                        await finalizeAsDictation(cloudCleanText);
+                                    }
+                                } else {
+                                    await finalizeAsDictation(originalText || normalizedTaskText);
+                                }
                             }
                         }
 
@@ -5826,6 +5891,7 @@ export const NoteEditScreen = () => {
             agentRoute?: VoiceAgentRoute;
             /** An explicit Retry asks the server even when the AI allowance looked used up. */
             ignoreKnownLimit?: boolean;
+            localList?: boolean;
         }
     ) => {
         const agentRoute = options?.agentRoute !== undefined ? options.agentRoute : await resolveAgentRoute();
@@ -5899,6 +5965,7 @@ export const NoteEditScreen = () => {
             preserveOriginalOnInstruction: options?.preserveOriginalOnInstruction ?? false,
             dictationAlreadyApplied: options?.dictationAlreadyApplied ?? false,
             agentRoute,
+            localList: options?.localList ?? false,
         };
         agentQueue.current.push(newTask);
         console.log(`[NoteEditScreen] Enqueued agent task ${taskId} (queue=${getPendingTaskCount(agentQueue.current)})`);
@@ -6237,6 +6304,31 @@ export const NoteEditScreen = () => {
 
             isTranscriptionSuccess = transcription.success && !!transcription.text.trim();
             transcribedText = isTranscriptionSuccess ? transcription.text : '';
+            // The words as heard stay with the recording. The note gets them at once
+            // cleaned, as a list, or as a tick (utils/instantVoice: no model, no
+            // network, the same on every route); `transcribedText` is then the
+            // cleaned words, `noteText` what goes into the note.
+            const rawTranscript = transcribedText;
+            let noteText = transcribedText;
+            let instantList: DictatedList | null = null;
+            let instantTick = false;
+            if (isTranscriptionSuccess && !recording.meeting) {
+                const instant = instantVoicePass(transcribedText, resolveVariantContent(targetVariantId), {
+                    cleanup: getDictationCleanupEnabledCached(),
+                    structure: micMode !== 'force_text',
+                });
+                if (instant.kind === 'tick') {
+                    instantTick = true;
+                } else {
+                    noteText = instant.noteText;
+                    transcribedText = instant.agentText;
+                    instantList = instant.list;
+                    if (instantList && isTodoImprovementVariant(targetVariantId, resolveVariantContent(targetVariantId))) {
+                        // A checklist version takes the items themselves.
+                        noteText = instantList.items.join('\n');
+                    }
+                }
+            }
             const noSpeech = transcription.success && !transcription.text.trim();
             if ((noSpeech || (transcription.errorKind === 'cloudConsent' && !meetingParts?.length)) && ownerId) {
                 // Silence or a declined upload leaves the audio available for manual transcription.
@@ -6259,11 +6351,18 @@ export const NoteEditScreen = () => {
             if (agentRoute === 'device' && !isDeviceAgentCandidate(transcribedText)) {
                 shouldUseAgentModeForThisRecording = false;
             }
-            if (isTranscriptionSuccess) {
-                if (shouldBypassAgentForThisRecording || !shouldUseAgentModeForThisRecording) {
-                    insertedPlainTextEarly = await applyPlainTextToVariant(targetVariantId, transcribedText);
+            // A tick or a list needs no agent to decide; the cloud still names and tags
+            // a note started as a list.
+            if (instantTick || (instantList && agentRoute !== 'cloud')) {
+                shouldUseAgentModeForThisRecording = false;
+            }
+            let contentBeforeInstantList: string | null = null;
+            if (isTranscriptionSuccess && !instantTick) {
+                if (shouldBypassAgentForThisRecording || !shouldUseAgentModeForThisRecording || instantList) {
+                    if (instantList) contentBeforeInstantList = resolveVariantContent(targetVariantId);
+                    insertedPlainTextEarly = await applyPlainTextToVariant(targetVariantId, noteText);
                     if (insertedPlainTextEarly) {
-                        registerTranscribedInsertion(transcribedText);
+                        registerTranscribedInsertion(noteText);
                     }
                 }
             }
@@ -6317,11 +6416,11 @@ export const NoteEditScreen = () => {
             if (ownerId && isTranscriptionSuccess) {
                 await saveVoiceRecordingLocal(ownerId, {
                     ...voiceRecording,
-                    transcription: transcribedText,
-                    timings: timingsFromTranscription(transcribedText, transcription),
+                    transcription: rawTranscript,
+                    timings: timingsFromTranscription(rawTranscript, transcription),
                 });
                 setVoiceRecordings(await getVoiceRecordingsLocal(ownerId, currentNoteId));
-                await updateNote(currentNoteId, { encrypted_transcription: transcribedText, has_audio: true });
+                await updateNote(currentNoteId, { encrypted_transcription: rawTranscript, has_audio: true });
                 await removeAudioEmbedsForRecording(savedPath);
                 await removePendingTranscription(ownerId, currentNoteId, voiceId);
             }
@@ -6340,10 +6439,72 @@ export const NoteEditScreen = () => {
                 return;
             }
 
+            // "Я купил помидоры": the named items are ticked where they are.
+            if (instantTick) {
+                let contentBeforeTick = '';
+                let contentAfterTick = '';
+                await setVariantContentWithOptions(targetVariantId, (committed) => {
+                    contentBeforeTick = committed;
+                    contentAfterTick = resolvePureChecklistTick(committed, rawTranscript) ?? committed;
+                    return contentAfterTick;
+                }, { persist: true, updateHistory: true });
+                if (contentAfterTick && contentAfterTick !== contentBeforeTick) {
+                    const tickStatus = t('edit.agent.updatedChecklist');
+                    setRecordingOutcomeStatus(voiceId, tickStatus);
+                    showVoiceResultStatus(tickStatus, voiceId);
+                    const tickedVersionName = targetVariantId === 'original'
+                        ? t('edit.original', 'Original')
+                        : voiceEditToolsRef.current.variantDisplayLabels[targetVariantId] || t('edit.improvement', 'Improvement');
+                    showVoiceEditSummary(
+                        t('edit.voiceEdit.checkedIn', 'Checked off · “{{version}}”', { version: tickedVersionName }),
+                        () => undoVoiceContentEdit(targetVariantId, contentAfterTick, contentBeforeTick),
+                    );
+                } else {
+                    // The note changed meanwhile and no longer has the item: the words go in.
+                    const inserted = await applyPlainTextToVariant(targetVariantId, cleanDictationIfOn(rawTranscript));
+                    const status = inserted ? (targetVariantId === 'original' ? 'Added to Original' : 'Added to Improved') : 'Saved recording';
+                    setRecordingOutcomeStatus(voiceId, status);
+                    showVoiceResultStatus(status, voiceId);
+                }
+                return;
+            }
+
+            // "Список покупок: молоко, хлеб" went in as a checklist above; Undo keeps
+            // the words as text instead.
+            if (instantList) {
+                if (insertedPlainTextEarly && contentBeforeInstantList !== null) {
+                    const listedContent = resolveVariantContent(targetVariantId);
+                    const asText = buildInsertedTextForVariant(targetVariantId, contentBeforeInstantList, transcribedText);
+                    const listStatus = t('edit.voiceEdit.listMade', 'List made');
+                    setRecordingOutcomeStatus(voiceId, listStatus);
+                    showVoiceResultStatus(listStatus, voiceId);
+                    showVoiceEditSummary(listStatus, () => undoVoiceContentEdit(targetVariantId, listedContent, asText));
+                } else {
+                    setRecordingOutcomeStatus(voiceId, 'Saved recording');
+                    showVoiceResultStatus('Saved recording', voiceId);
+                }
+                if (targetVariantId === 'original' && !(isAuthenticated && !isGuest)) {
+                    await applyLocalTitleIfUntitled(instantList.heading || transcribedText);
+                }
+                if (insertedPlainTextEarly && shouldUseAgentModeForThisRecording) {
+                    await executeAgentFlow(transcribedText, {
+                        isBackground: true,
+                        targetVariantId,
+                        recordingId: voiceId,
+                        micMode,
+                        agentContextContent: contentBeforeInstantList ?? targetVariantContentAtStart,
+                        dictationAlreadyApplied: true,
+                        agentRoute,
+                        localList: true,
+                    });
+                }
+                return;
+            }
+
             if (wasNewNoteCreation && targetVariantId === 'original' && !shouldBypassAgentForThisRecording && shouldUseAgentModeForThisRecording) {
                 const inserted = insertedPlainTextEarly
                     ? true
-                    : await applyPlainTextToVariant('original', transcribedText);
+                    : await applyPlainTextToVariant('original', noteText);
 
                 const status = inserted ? 'Added to Original' : 'Saved recording';
                 setRecordingOutcomeStatus(voiceId, status);
@@ -6361,7 +6522,7 @@ export const NoteEditScreen = () => {
                 return;
             }
 
-            const normalizedTranscript = normalizeTextForComparison(transcribedText);
+            const normalizedTranscript = normalizeTextForComparison(noteText);
             if (normalizedTranscript && (shouldBypassAgentForThisRecording || !shouldUseAgentModeForThisRecording)) {
                 const initialPlainText = normalizeTextForComparison(
                     richContentToPlainText(targetVariantContentAtStart)
@@ -6373,10 +6534,10 @@ export const NoteEditScreen = () => {
                 const currentOccurrences = countNormalizedOccurrences(currentPlainText, normalizedTranscript);
 
                 if (currentOccurrences <= initialOccurrences) {
-                    const insertedAfterSave = await applyPlainTextToVariant(targetVariantId, transcribedText);
+                    const insertedAfterSave = await applyPlainTextToVariant(targetVariantId, noteText);
                     if (insertedAfterSave) {
                         insertedPlainTextEarly = true;
-                        registerTranscribedInsertion(transcribedText);
+                        registerTranscribedInsertion(noteText);
                     }
                 }
             }
@@ -6384,10 +6545,10 @@ export const NoteEditScreen = () => {
             if (shouldBypassAgentForThisRecording || !shouldUseAgentModeForThisRecording) {
                 const inserted = insertedPlainTextEarly
                     ? true
-                    : await applyPlainTextToVariant(targetVariantId, transcribedText);
+                    : await applyPlainTextToVariant(targetVariantId, noteText);
                 if (inserted) {
                     if (!insertedPlainTextEarly) {
-                        registerTranscribedInsertion(transcribedText);
+                        registerTranscribedInsertion(noteText);
                     }
                     // Transcribed: the note shows only the text. The audio stays
                     // in the note's recordings (toolbar) to replay or re-transcribe.
@@ -6435,7 +6596,7 @@ export const NoteEditScreen = () => {
             }
 
             if (!insertedPendingEarly && !insertedPlainTextEarly) {
-                insertedPendingEarly = await insertPendingTranscriptionToVariant(targetVariantId, voiceId, transcribedText);
+                insertedPendingEarly = await insertPendingTranscriptionToVariant(targetVariantId, voiceId, noteText);
             }
 
             setRecordingOutcomeStatus(voiceId, 'Processing...');
@@ -7402,16 +7563,18 @@ export const NoteEditScreen = () => {
                 return true;
             }
 
+            // The note gets the words cleaned (not a meeting); the recording keeps them as heard.
+            const noteText = options.segments?.length ? text : cleanDictationIfOn(text);
             const shouldUseAgentModeForRetry = options.micMode !== 'force_text' && (retryAgentRoute === 'cloud'
                 || (retryAgentRoute === 'device' && isDeviceAgentCandidate(text)));
             const requestedVariant = options.variantId ?? activeVariantIdRef.current;
             const targetVariantId = requestedVariant === 'original' || visibleImprovements.some((item) => item.id === requestedVariant)
                 ? requestedVariant : 'original';
             const insertedEarly = !shouldUseAgentModeForRetry
-                ? await applyPlainTextToVariant(targetVariantId, text)
-                : await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, text);
+                ? await applyPlainTextToVariant(targetVariantId, noteText)
+                : await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, noteText);
             if (insertedEarly && !shouldUseAgentModeForRetry) {
-                registerTranscribedInsertion(text);
+                registerTranscribedInsertion(noteText);
             }
 
             if (userId) {
@@ -7443,24 +7606,24 @@ export const NoteEditScreen = () => {
             if (!shouldUseAgentModeForRetry) {
                 const inserted = insertedEarly
                     ? true
-                    : await applyPlainTextToVariant(targetVariantId, text);
+                    : await applyPlainTextToVariant(targetVariantId, noteText);
                 const status = inserted
                     ? (targetVariantId === 'original' ? 'Added to Original' : 'Added to Improved')
                     : 'Saved recording';
                 setRecordingOutcomeStatus(targetRecording.id, status);
                 showVoiceResultStatus(status, targetRecording.id);
                 if (inserted && !insertedEarly) {
-                    registerTranscribedInsertion(text);
+                    registerTranscribedInsertion(noteText);
                 }
                 return true;
             }
 
             if (!insertedEarly) {
-                await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, text);
+                await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, noteText);
             }
 
             setRecordingOutcomeStatus(targetRecording.id, 'Processing...');
-            await executeAgentFlow(text, {
+            await executeAgentFlow(noteText, {
                 isBackground: false,
                 targetVariantId,
                 micMode: 'agent',

@@ -15,6 +15,7 @@ import {
     getTranscriptionLanguage,
     getOnDeviceTranscription,
     getLocalModelsEnabled,
+    getDictationCleanupEnabledCached,
 } from '../utils/storage';
 import { LOCAL_WHISPER_ENABLED } from '../utils/featureFlags';
 import { buildOpenAICompatibleUrl, DEFAULT_OPENAI_BASE_URL } from '../utils/openaiCompat';
@@ -103,6 +104,12 @@ export interface VoiceNoteResult {
     suggestedTitle?: string | null;
     /** Topic tags the cloud agent suggests for the whole note (no '#'); empty when none fit. */
     tags?: string[];
+    /**
+     * Plain dictation as the cloud agent cleaned it (fillers out, self-corrections
+     * resolved, punctuation), checked on the server to keep the speaker's words.
+     * Empty for requests, lists, older servers and the on-device agent.
+     */
+    cleanText?: string;
     success: boolean;
     error?: string;
     /** The server's code when it refused for a usage limit (e.g. `llm_tokens_exhausted`). */
@@ -385,6 +392,11 @@ const buildBackendAgentFormData = (
     }
 
     // The user's own tags, so a suggested tag reuses one instead of a near-duplicate.
+    // Plain dictation comes back cleaned ("clean_text"): fillers, slips, punctuation.
+    if (getDictationCleanupEnabledCached()) {
+        formData.append('cleanup', '1');
+    }
+
     if (existingTags.length > 0) {
         formData.append('existing_tags', JSON.stringify(existingTags.slice(0, 60)));
     }
@@ -1003,6 +1015,7 @@ export async function processVoiceNote(
                 suggestedTitle: typeof result.suggested_title === 'string' ? result.suggested_title : null,
                 // A server older than tags sends none.
                 tags: Array.isArray(result.tags) ? result.tags.filter((tag: unknown): tag is string => typeof tag === 'string') : [],
+                cleanText: typeof result.clean_text === 'string' ? result.clean_text.trim() : '',
                 success: true
             };
         } catch (error) {

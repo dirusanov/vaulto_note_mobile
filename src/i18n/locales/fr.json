@@ -386,7 +386,9 @@
       "commandsDesc": "Dites « fais une checklist » ou « renomme-la… »",
       "commandsSignIn": "Connectez-vous pour les utiliser",
       "commandsUnavailable": "Indisponible avec ces réglages d’IA",
-      "commandsNeedAI": "Nécessite l’IA sur l’appareil"
+      "commandsNeedAI": "Nécessite l’IA sur l’appareil",
+      "cleanup": "Nettoyer la dictée",
+      "cleanupDesc": "Retire « euh », les tics et les lapsus ; les listes deviennent des checklists"
     },
     "models": {
       "row": "Modèles",
@@ -854,7 +856,8 @@
       "listUpdatedIn": "Liste mise à jour",
       "changedIn": "C’est fait",
       "checkedIn": "Coché",
-      "undoStale": "Annulation impossible : la note a changé"
+      "undoStale": "Annulation impossible : la note a changé",
+      "listMade": "Liste créée"
     },
     "improveAction": "Améliorer",
     "share": {

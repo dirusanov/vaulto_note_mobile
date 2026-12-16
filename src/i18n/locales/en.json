@@ -386,7 +386,9 @@
       "commandsDesc": "Say “make a checklist” or “rename it…”",
       "commandsSignIn": "Sign in to use",
       "commandsUnavailable": "Not available with this AI setup",
-      "commandsNeedAI": "Needs AI on this device"
+      "commandsNeedAI": "Needs AI on this device",
+      "cleanup": "Clean up dictation",
+      "cleanupDesc": "Drops “um”, “like” and slips; spoken lists become checklists"
     },
     "models": {
       "row": "Models",
@@ -853,7 +855,8 @@
       "listUpdatedIn": "List updated",
       "changedIn": "Done",
       "checkedIn": "Checked off",
-      "undoStale": "Can’t undo: the note has changed"
+      "undoStale": "Can’t undo: the note has changed",
+      "listMade": "List made"
     },
     "improveAction": "Improve",
     "share": {

@@ -385,7 +385,9 @@
       "commandsDesc": "说“做个清单”或“改名为……”",
       "commandsSignIn": "登录后使用",
       "commandsUnavailable": "当前 AI 设置下不可用",
-      "commandsNeedAI": "需要设备上的 AI"
+      "commandsNeedAI": "需要设备上的 AI",
+      "cleanup": "整理口述",
+      "cleanupDesc": "去掉“嗯”“那个”等口头语和口误；口述的列表变成清单"
     },
     "models": {
       "row": "模型",
@@ -850,7 +852,8 @@
       "listUpdatedIn": "清单已更新",
       "changedIn": "已完成",
       "checkedIn": "已勾选",
-      "undoStale": "无法撤销：笔记已更改"
+      "undoStale": "无法撤销：笔记已更改",
+      "listMade": "已生成列表"
     },
     "improveAction": "改进",
     "share": {

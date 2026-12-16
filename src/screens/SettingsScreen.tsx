@@ -31,6 +31,8 @@ import {
     setLocalModelsEnabled,
     getAgentModeEnabled,
     setAgentModeEnabled,
+    getDictationCleanupEnabled,
+    setDictationCleanupEnabled,
 } from '../utils/storage';
 import { resolveVoiceAgentRoute } from '../services/voiceAgent';
 import { formatModelSize } from '../components/OnDeviceModelSection';
@@ -585,6 +587,16 @@ export const SettingsScreen = () => {
         haptics.selection();
         setVoiceCommands(value);
         void setAgentModeEnabled(value);
+    };
+    // Clean up dictation works everywhere (no AI needed), so it is always a switch.
+    const [dictationCleanup, setDictationCleanup] = useState(true);
+    useEffect(() => {
+        void getDictationCleanupEnabled().then(setDictationCleanup).catch(() => undefined);
+    }, []);
+    const toggleDictationCleanup = (value: boolean) => {
+        haptics.selection();
+        setDictationCleanup(value);
+        void setDictationCleanupEnabled(value);
     };
 
     // Voice & AI card: the cloud works with no setup; one "Offline mode" switch
@@ -1318,6 +1330,19 @@ export const SettingsScreen = () => {
                                 value={voiceCommands}
                                 onChange={toggleVoiceCommands}
                                 label={t('settings.voice.commands', 'Voice commands')}
+                            />
+                        )}
+                    />
+                    <Divider />
+                    <Row
+                        title={t('settings.voice.cleanup', 'Clean up dictation')}
+                        detail={t('settings.voice.cleanupDesc', 'Drops “um”, “like” and slips; spoken lists become checklists')}
+                        onPress={() => toggleDictationCleanup(!dictationCleanup)}
+                        accessory={(
+                            <Toggle
+                                value={dictationCleanup}
+                                onChange={toggleDictationCleanup}
+                                label={t('settings.voice.cleanup', 'Clean up dictation')}
                             />
                         )}
                     />

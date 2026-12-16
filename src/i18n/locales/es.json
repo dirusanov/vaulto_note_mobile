@@ -386,7 +386,9 @@
       "commandsDesc": "Di «haz una lista de tareas» o «llámala…»",
       "commandsSignIn": "Inicia sesión para usarlos",
       "commandsUnavailable": "No disponible con esta configuración de IA",
-      "commandsNeedAI": "Requiere IA en el dispositivo"
+      "commandsNeedAI": "Requiere IA en el dispositivo",
+      "cleanup": "Limpiar dictado",
+      "cleanupDesc": "Quita muletillas y lapsus; las listas dictadas se vuelven checklists"
     },
     "models": {
       "row": "Modelos",
@@ -854,7 +856,8 @@
       "listUpdatedIn": "Lista actualizada",
       "changedIn": "Listo",
       "checkedIn": "Marcado",
-      "undoStale": "No se puede deshacer: la nota ha cambiado"
+      "undoStale": "No se puede deshacer: la nota ha cambiado",
+      "listMade": "Lista creada"
     },
     "improveAction": "Mejorar",
     "share": {

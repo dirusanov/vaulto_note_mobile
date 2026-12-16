@@ -1,0 +1,160 @@
+/**
+ * Instant clean-up of dictation (src/utils/dictationCleanup.ts): fillers out,
+ * marked self-corrections resolved, punctuation tidied, dictated lists found.
+ * The words themselves must never change.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+    cleanDictation,
+    detectDictatedList,
+    dictatedListToMarkdown,
+} = require('../.test-build/dictationCleanup/dictationCleanup');
+
+test('hesitation sounds are dropped', () => {
+    assert.equal(cleanDictation('Э-э, завтра, эм, позвонить в банк.'), 'Завтра позвонить в банк.');
+    assert.equal(cleanDictation('Я пришёл, э-э, а его нет.'), 'Я пришёл, а его нет.');
+    assert.equal(cleanDictation('Мы ммм пошли в парк.'), 'Мы пошли в парк.');
+    assert.equal(cleanDictation('So, um, I think, uh, we should go.'), 'So I think we should go.');
+});
+
+test('millimetres and real words that look like hums stay', () => {
+    assert.equal(cleanDictation('Толщина 5 мм.'), 'Толщина 5 мм.');
+    assert.equal(cleanDictation('Эмма придёт в пять.'), 'Эмма придёт в пять.');
+    assert.equal(cleanDictation('Underline the error.'), 'Underline the error.');
+});
+
+test('filler words between commas or opening a clause are dropped', () => {
+    assert.equal(cleanDictation('Ну, я пошёл в магазин.'), 'Я пошёл в магазин.');
+    assert.equal(cleanDictation('Ну я пошёл в магазин.'), 'Я пошёл в магазин.');
+    assert.equal(cleanDictation('Он, типа, устал и ушёл.'), 'Он устал и ушёл.');
+    assert.equal(cleanDictation('Я пришёл, как бы, а его нет.'), 'Я пришёл, а его нет.');
+    assert.equal(cleanDictation('Короче, встреча завтра.'), 'Встреча завтра.');
+    assert.equal(cleanDictation('Мы купили дом, вот.'), 'Мы купили дом.');
+    assert.equal(cleanDictation('It was, like, really cold.'), 'It was really cold.');
+    assert.equal(cleanDictation('You know, the meeting moved.'), 'The meeting moved.');
+    assert.equal(
+        cleanDictation('Ну вот, короче, завтра надо, э-э, позвонить Сергею насчёт, как бы, договора. И, это самое, напомнить про оплату, вот.'),
+        'Завтра надо позвонить Сергею насчёт договора. И напомнить про оплату.',
+    );
+    assert.equal(cleanDictation('I was, um, thinking that we could, like, move it.'), 'I was thinking that we could move it.');
+});
+
+test('the same words used for their meaning stay', () => {
+    for (const phrase of [
+        'Какого типа эта машина?',
+        'Нужно выйти пораньше, как бы не опоздать.',
+        'Ну и ну.',
+        'Вот так мы и решили.',
+        'Я люблю короче стрижки.',
+        'I like this idea.',
+        'Ключи вот здесь.',
+    ]) {
+        assert.equal(cleanDictation(phrase), phrase, phrase);
+    }
+});
+
+test('stuttered short words collapse, words said twice on purpose stay', () => {
+    assert.equal(cleanDictation('Я я пошёл в в магазин.'), 'Я пошёл в магазин.');
+    assert.equal(cleanDictation('The the plan is ready.'), 'The plan is ready.');
+    assert.equal(cleanDictation('Да да, конечно.'), 'Да да, конечно.');
+    assert.equal(cleanDictation('Нет нет, не надо.'), 'Нет нет, не надо.');
+    assert.equal(cleanDictation('Очень очень вкусно.'), 'Очень очень вкусно.');
+});
+
+test('marked self-corrections keep only the corrected words', () => {
+    assert.equal(cleanDictation('Встреча в среду, нет, в четверг.'), 'Встреча в четверг.');
+    assert.equal(cleanDictation('Встреча в среду, нет, в четверг, в офисе.'), 'Встреча в четверг, в офисе.');
+    assert.equal(cleanDictation('Позвонить в пять, ой, нет, в шесть.'), 'Позвонить в шесть.');
+    assert.equal(cleanDictation('Купить молоко, точнее кефир.'), 'Купить кефир.');
+    assert.equal(cleanDictation('Meet at 5, no, at 6 tomorrow.'), 'Meet at 6 tomorrow.');
+    assert.equal(cleanDictation('Call Anna, I mean Maria.'), 'Call Maria.');
+    assert.equal(cleanDictation('Встретиться с Олей в пятницу, ой, нет, в субботу в кафе на Невском.'), 'Встретиться с Олей в субботу в кафе на Невском.');
+    assert.equal(cleanDictation('Позвони Ане, точнее её маме.'), 'Позвони её маме.');
+});
+
+test('a "нет" that is not a correction is left alone', () => {
+    for (const phrase of [
+        'Ты придёшь, нет, наверное.',
+        'Я хотел пойти, нет, я пошёл.',
+        'Есть молоко, нет хлеба.',
+        'Мама сказала, нет, папа сказал.',
+        'Я забыл, ой, ключи.',
+        'Это хорошо, точнее, это лучше, чем ничего.',
+    ]) {
+        assert.equal(cleanDictation(phrase), phrase, phrase);
+    }
+});
+
+test('punctuation and sentence capitals are tidied', () => {
+    assert.equal(cleanDictation('привет ,как дела ?всё хорошо.'), 'Привет, как дела? Всё хорошо.');
+    assert.equal(cleanDictation('купить хлеб.. потом домой'), 'Купить хлеб. Потом домой');
+    assert.equal(cleanDictation('и т.д. и т.п. всё'), 'И т.д. и т.п. всё');
+    assert.equal(cleanDictation('iPhone сломался. eBay не отвечает.'), 'iPhone сломался. eBay не отвечает.');
+    assert.equal(cleanDictation('Подожди... я думаю'), 'Подожди... я думаю');
+    assert.equal(cleanDictation('Стоит 1,5 литра.'), 'Стоит 1,5 литра.');
+});
+
+test('only filler keeps what was said', () => {
+    assert.equal(cleanDictation('Э-э.'), 'Э-э.');
+    assert.equal(cleanDictation(''), '');
+});
+
+test('lines are cleaned one by one', () => {
+    assert.equal(cleanDictation('ну, первая строка\nэ-э вторая строка'), 'Первая строка\nВторая строка');
+});
+
+test('a shopping list with a lead-in becomes a checklist', () => {
+    assert.deepEqual(detectDictatedList('Список покупок: молоко, хлеб, яйца.'), {
+        kind: 'todo', heading: 'Список покупок', items: ['молоко', 'хлеб', 'яйца'],
+    });
+    assert.deepEqual(detectDictatedList('Список покупок: молоко, хлеб и яйца'), {
+        kind: 'todo', heading: 'Список покупок', items: ['молоко', 'хлеб', 'яйца'],
+    });
+    assert.deepEqual(detectDictatedList('Shopping list. Milk, bread, eggs.'), {
+        kind: 'todo', heading: 'Shopping list', items: ['Milk', 'bread', 'eggs'],
+    });
+    assert.deepEqual(detectDictatedList('Задачи на завтра: позвонить в банк, записаться к врачу.'), {
+        kind: 'todo', heading: 'Задачи на завтра', items: ['позвонить в банк', 'записаться к врачу'],
+    });
+    assert.deepEqual(detectDictatedList('Купить молоко, хлеб, яйца и сыр.'), {
+        kind: 'todo', heading: null, items: ['молоко', 'хлеб', 'яйца', 'сыр'],
+    });
+});
+
+test('an enumeration without things to do becomes bullets', () => {
+    assert.deepEqual(detectDictatedList('Идеи подарков: книга, шарф, чай.'), {
+        kind: 'list', heading: 'Идеи подарков', items: ['книга', 'шарф', 'чай'],
+    });
+    assert.deepEqual(detectDictatedList('Планеты: Марс, Венера, Юпитер.'), {
+        kind: 'list', heading: 'Планеты', items: ['Марс', 'Венера', 'Юпитер'],
+    });
+    const ordinals = detectDictatedList('Есть три причины. Во-первых, дорого, во-вторых, далеко, в-третьих, нет времени.');
+    assert.deepEqual(ordinals, {
+        kind: 'list', heading: 'Есть три причины', items: ['Дорого', 'Далеко', 'Нет времени'],
+    });
+});
+
+test('prose stays prose', () => {
+    for (const phrase of [
+        'Нужно обсудить крышу, забор и бюджет на встрече.',
+        'Купи маме цветы, она будет рада.',
+        'Я понял одно: нужно меньше работать.',
+        'Купил: хлеб, молоко.',
+        'Сегодня было хорошо. Мы гуляли, ели мороженое и смеялись весь вечер до самой ночи.',
+        'First I went home, second thoughts came later.',
+        'Во-вторых, во-первых.',
+        'Купить молоко.',
+    ]) {
+        assert.equal(detectDictatedList(phrase), null, phrase);
+    }
+});
+
+test('the list is written as note markdown', () => {
+    assert.equal(
+        dictatedListToMarkdown({ kind: 'todo', heading: 'Список покупок', items: ['молоко', 'хлеб'] }),
+        'Список покупок:\n- [ ] молоко\n- [ ] хлеб',
+    );
+    assert.equal(dictatedListToMarkdown({ kind: 'list', heading: null, items: ['книга'] }), '- книга');
+});
