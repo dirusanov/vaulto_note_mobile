@@ -1438,7 +1438,7 @@ export const SettingsScreen = () => {
                                         </View>
                                         <View style={{ flex: 1 }}>
                                             <Text style={styles.openAIConfigTitle}>{t("settings.ui.customAIConfig", "Custom AI Configuration")}</Text>
-                                            <Text style={styles.openAIConfigSubtitle}>{t("settings.ui.customAIConfigDesc", "OpenAI or compatible API")}</Text>
+                                            <Text style={styles.openAIConfigSubtitle}>{t("settings.ui.customAIConfigDesc", "Compatible API (your own server)")}</Text>
                                         </View>
                                     </View>
 
