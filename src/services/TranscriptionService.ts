@@ -1,4 +1,4 @@
-import { authorizeVaultoAIRequest, CloudAIConsentRequired, requireCloudAIConsent } from './cloudAIConsent';
+import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, requireCloudAIConsent } from './cloudAIConsent';
 /**
  * Transcription service for sending audio to OpenAI Whisper API.
  */
@@ -28,6 +28,7 @@ import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWith
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
 import { isDeviceOffline } from '../utils/connectivity';
 import { recordLocalTranscription } from './localSpeechSpeed';
+import { noteHeardSpeech } from './heardLanguages';
 import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
 import { getLocales } from 'expo-localization';
 import { clearAiLimit, isLlmLimitReason, markAiLimitReached } from '../utils/aiLimitState';
@@ -563,7 +564,23 @@ export async function isOnDeviceTranscriptionActive(): Promise<boolean> {
  */
 export const ON_DEVICE_MODEL_REQUIRED = 'on_device_model_required';
 
+/**
+ * Transcribes a recording (cloud or on-device, see transcribeAudioOnce) and
+ * remembers the language it was spoken in, for the next live text.
+ */
 export async function transcribeAudio(
+    audioUri: string,
+    language?: string,
+    options: Parameters<typeof transcribeAudioOnce>[2] = {},
+): Promise<TranscriptionResult> {
+    const result = await transcribeAudioOnce(audioUri, language, options);
+    if (result.success && result.text) {
+        void noteHeardSpeech(result.text, result.language).catch(() => undefined);
+    }
+    return result;
+}
+
+async function transcribeAudioOnce(
     audioUri: string,
     language?: string,
     options: { onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void } = {},
@@ -853,6 +870,11 @@ async function transcribeViaBackend(
     } catch (error) {
         if (error instanceof CloudAIConsentRequired) {
             return { text: '', success: false, error: error.message, errorKind: 'cloudConsent' };
+        }
+        if (error instanceof CloudAIProviderUnavailable) {
+            // Like a lost connection: a downloaded speech model takes over.
+            console.warn('[Transcription] cloud AI provider unavailable');
+            return { text: '', success: false, error: error.message, errorKind: 'network' };
         }
         console.error('[Transcription] Backend call failed', error);
         const message = isAbortError(error)

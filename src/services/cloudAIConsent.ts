@@ -19,6 +19,14 @@ export class CloudAIConsentRequired extends Error {
     }
 }
 
+/** The server could not be asked which AI it uses (offline, timeout, an unknown answer): nothing was sent. */
+export class CloudAIProviderUnavailable extends Error {
+    constructor() {
+        super(i18n.t('cloudAIConsent.unavailable', 'Could not verify the cloud AI provider. Try again later.'));
+        this.name = 'CloudAIProviderUnavailable';
+    }
+}
+
 function askPermission(message: string): Promise<boolean> {
     const title = i18n.t('cloudAIConsent.title', 'Allow cloud AI?');
     if (Platform.OS === 'web') {
@@ -98,12 +106,15 @@ export async function authorizeVaultoAIRequest(allowPrompt = true): Promise<() =
             signal: controller.signal,
         });
         const current = response.ok ? (await response.json()).provider : undefined;
-        if (current !== 'vaulto_local' && (current !== 'openai' || Platform.OS === 'ios')) {
+        // Either is fine on every platform: the person is asked once per provider, and
+        // the OpenAI text names OpenAI as the recipient. The header below ties each
+        // request to the provider they agreed to (the server refuses another).
+        if (current !== 'vaulto_local' && current !== 'openai') {
             throw new Error('Unrecognized cloud AI provider');
         }
         provider = current;
     } catch {
-        throw new Error(i18n.t('cloudAIConsent.unavailable', 'Could not verify the cloud AI provider. Try again later.'));
+        throw new CloudAIProviderUnavailable();
     } finally {
         clearTimeout(timeout);
     }

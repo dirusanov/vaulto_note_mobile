@@ -17,8 +17,6 @@ export const HEARD_HISTORY_SIZE = 5;
 export const TRUSTED_STREAK = 3;
 /** Android's "confident" level (0.8) or above. */
 const CONFIDENT_DETECTION = 0.8;
-/** Share of the words live text and Whisper must agree on to call it the same speech. */
-const SAME_SPEECH = 0.6;
 /** Stands for "Whisper heard something else, language unknown": breaks the streak. */
 export const OTHER_LANGUAGE = '?';
 
@@ -88,45 +86,45 @@ export const canTrustLiveText = ({ setting, liveLanguage, history, detected }: L
     return history.slice(-TRUSTED_STREAK).every((code) => code === live);
 };
 
-const words = (text: string): string[] => text
-    .toLowerCase()
-    .replace(/ё/g, 'е')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-
-/** Share of words two transcripts of the same speech agree on, 0…1. */
-export const speechOverlap = (a: string, b: string): number => {
-    const left = words(a);
-    const right = words(b);
-    if (!left.length || !right.length) return 0;
-    const pool = new Map<string, number>();
-    for (const word of right) pool.set(word, (pool.get(word) ?? 0) + 1);
-    let same = 0;
-    for (const word of left) {
-        const count = pool.get(word) ?? 0;
-        if (count > 0) {
-            same++;
-            pool.set(word, count - 1);
-        }
-    }
-    return same / Math.max(left.length, right.length);
-};
+// Languages by script, most common first: the first one the person has wins.
+const CYRILLIC = ['ru', 'uk', 'be', 'kk', 'bg', 'sr', 'mk'];
+const LATIN = ['en', 'de', 'fr', 'es', 'pt', 'it', 'pl', 'nl', 'tr', 'cs', 'uz', 'tl', 'id', 'no', 'sv', 'fi', 'da', 'ro'];
 
 /**
- * What Whisper's pass says about the language actually spoken. If its words
- * match the live words, the live language was right; else Whisper's own
- * language (when it reports one); else unknown.
+ * The language a transcript is written in, judged by its script and the
+ * person's languages (Whisper does not always say which language it heard).
+ * Empty when the text gives no clue.
  */
-export const confirmedLanguage = (options: {
-    liveText: string;
-    liveLanguage: string;
-    whisperText: string;
-    whisperLanguage?: string | null;
-}): string => {
-    const reported = languageCode(options.whisperLanguage);
-    if (options.liveText && speechOverlap(options.liveText, options.whisperText) >= SAME_SPEECH) {
-        return languageCode(options.liveLanguage) || reported || OTHER_LANGUAGE;
+export const languageFromText = (text: string, candidates: string[]): string => {
+    const counts = { cyrillic: 0, latin: 0, arabic: 0, devanagari: 0, kana: 0, han: 0, hangul: 0 };
+    for (const ch of text) {
+        if (/\p{Script=Cyrillic}/u.test(ch)) counts.cyrillic++;
+        else if (/\p{Script=Latin}/u.test(ch)) counts.latin++;
+        else if (/\p{Script=Arabic}/u.test(ch)) counts.arabic++;
+        else if (/\p{Script=Devanagari}/u.test(ch)) counts.devanagari++;
+        else if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(ch)) counts.kana++;
+        else if (/\p{Script=Han}/u.test(ch)) counts.han++;
+        else if (/\p{Script=Hangul}/u.test(ch)) counts.hangul++;
     }
-    return reported || OTHER_LANGUAGE;
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    if (total < 3) return '';
+    const [script, count] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    // Mixed text ("скинь deadline"): the main script must clearly lead.
+    if (count / total < 0.6) return '';
+    const known = candidates.map(languageCode);
+    const pick = (family: string[], fallback: string) => known.find((code) => family.includes(code)) ?? fallback;
+    switch (script) {
+        case 'cyrillic': return pick(CYRILLIC, 'ru');
+        case 'latin': return pick(LATIN, 'en');
+        case 'arabic': return 'ar';
+        case 'devanagari': return 'hi';
+        case 'kana': return 'ja';
+        case 'han': return known.includes('ja') && !known.includes('zh') ? 'ja' : 'zh';
+        case 'hangul': return 'ko';
+        default: return '';
+    }
 };
+
+/** What a finished transcript says about the spoken language: Whisper's own word first, else the script. */
+export const heardLanguageOf = (text: string, reported: string | null | undefined, candidates: string[]): string =>
+    languageCode(reported) || languageFromText(text, candidates);

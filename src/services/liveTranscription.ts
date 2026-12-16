@@ -281,6 +281,11 @@ export const startLiveSession = async (
         return null;
     }
 
+    if (__DEV__) {
+        let onDevice: boolean | string = 'unknown';
+        try { onDevice = module.supportsOnDeviceRecognition(); } catch { /* not available */ }
+        console.log('[LiveTranscript] start', JSON.stringify({ language, locale, onDevice }));
+    }
     const switching = await switchLocales(module, locale, options.switchLanguages ?? []);
     if (cancelled()) return null;
 

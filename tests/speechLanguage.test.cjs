@@ -6,8 +6,8 @@ const {
     rememberHeard,
     pickLiveLanguage,
     canTrustLiveText,
-    speechOverlap,
-    confirmedLanguage,
+    languageFromText,
+    heardLanguageOf,
     OTHER_LANGUAGE,
     HEARD_HISTORY_SIZE,
 } = require('../.test-build/speechLanguage/speechLanguage');
@@ -68,22 +68,21 @@ test('trust: no live language, no trust', () => {
     assert.equal(canTrustLiveText({ setting: 'auto', liveLanguage: '', history: ['ru', 'ru', 'ru'] }), false);
 });
 
-test('overlap: the same speech agrees, the wrong language does not', () => {
-    assert.ok(speechOverlap('Реши эту задачу, пожалуйста', 'реши эту задачу пожалуйста') > 0.9);
-    assert.ok(speechOverlap('Объясни, что здесь написано', 'объясни что тут написано') >= 0.6);
-    assert.ok(speechOverlap('ready the Zuckerberg', 'реши задачу') < 0.2);
-    assert.equal(speechOverlap('', 'что-то'), 0);
-    assert.ok(speechOverlap('ещё раз', 'еще раз') > 0.9);
+test('language from text: script plus the person’s languages', () => {
+    assert.equal(languageFromText('Завтра позвонить Андрею', ['en-US']), 'ru');
+    assert.equal(languageFromText('Завтра подзвонити Андрію', ['en-US', 'uk-UA']), 'uk');
+    assert.equal(languageFromText('Call Andrew tomorrow', ['ru-RU']), 'en');
+    assert.equal(languageFromText('Morgen Andreas anrufen', ['ru-RU', 'de-DE']), 'de');
+    assert.equal(languageFromText('明日アンドリューに電話する', []), 'ja');
+    assert.equal(languageFromText('明天给安德鲁打电话', ['en-US']), 'zh');
+    assert.equal(languageFromText('123 !!', ['ru-RU']), '');
+    assert.equal(languageFromText('ок', ['ru-RU']), '');
+    // Evenly mixed scripts say nothing.
+    assert.equal(languageFromText('deadline дедлайн', ['ru-RU']), '');
 });
 
-test('confirmed language: agreement confirms the live language', () => {
-    assert.equal(confirmedLanguage({ liveText: 'реши задачу', liveLanguage: 'ru-RU', whisperText: 'Реши задачу.' }), 'ru');
-});
-
-test('confirmed language: disagreement takes Whisper’s language, else unknown', () => {
-    const wrong = { liveText: 'ready the Zuckerberg', liveLanguage: 'en-US', whisperText: 'Реши задачу.' };
-    assert.equal(confirmedLanguage({ ...wrong, whisperLanguage: 'ru' }), 'ru');
-    assert.equal(confirmedLanguage({ ...wrong, whisperLanguage: 'russian' }), 'ru');
-    assert.equal(confirmedLanguage(wrong), OTHER_LANGUAGE);
-    assert.equal(confirmedLanguage({ liveText: '', liveLanguage: 'ru', whisperText: 'Привет', whisperLanguage: 'ru' }), 'ru');
+test('heard language: Whisper’s own report wins over the script', () => {
+    assert.equal(heardLanguageOf('Привет всем', 'uk', ['ru-RU']), 'uk');
+    assert.equal(heardLanguageOf('Привет всем', 'russian', []), 'ru');
+    assert.equal(heardLanguageOf('Привет всем', undefined, ['en-US']), 'ru');
 });

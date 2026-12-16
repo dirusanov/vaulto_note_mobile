@@ -8,6 +8,8 @@ import {
     type LiveTranscriptState,
 } from '../utils/liveTranscript';
 import { nextRestart, type RestartState } from '../utils/liveRestart';
+import { getHeardLanguages, phoneLocaleTags } from '../services/heardLanguages';
+import { pickLiveLanguage } from '../utils/speechLanguage';
 
 export interface LiveTranscriptOptions extends LiveSessionOptions {
     /** Listen in this language instead of the app setting ('auto' follows the phone). */
@@ -51,8 +53,11 @@ export const useLiveTranscript = (active: boolean, resetKey: number, options?: L
         };
 
         const begin = async () => {
+            // The language chosen in settings; with "auto", the one this person was
+            // last heard speaking (a Russian speaker on an English phone gets Russian).
             const wanted = optionsRef.current?.language;
-            const language = wanted || await getTranscriptionLanguage().catch(() => 'auto');
+            const setting = wanted ? '' : await getTranscriptionLanguage().catch(() => 'auto');
+            const language = wanted || pickLiveLanguage(setting, phoneLocaleTags(), await getHeardLanguages());
             if (disposed) return;
             const started = await startLiveSession(language, {
                 onResult: (text, isFinal) => {

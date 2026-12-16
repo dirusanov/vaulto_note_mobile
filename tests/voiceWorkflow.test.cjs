@@ -93,6 +93,7 @@ function transcription(options = {}) {
   const state = { downloaded: false, offline: false, privateMode: false, localEnabled: true, converted: false, limited: false, networkFailure: false, status: 200, provider: 'vaulto_ai', ...options };
   const calls = { cloud: 0, local: 0, limit: 0, keys: [], timings: [], uploads: [] };
   class CloudAIConsentRequired extends Error {}
+  class CloudAIProviderUnavailable extends Error {}
   const imports = {
     axios: { isAxiosError: () => false },
     'expo-file-system/legacy': { getInfoAsync: async (uri) => ({ exists: true, size: uri.endsWith('.wav') ? 44 + 32 * 5000 : 100 }), deleteAsync: async () => {} },
@@ -111,12 +112,15 @@ function transcription(options = {}) {
     '../utils/aiLimitState': { clearAiLimit: () => {}, isLlmLimitReason: () => false, markAiLimitReached: () => {} },
     './cloudAIConsent': {
       CloudAIConsentRequired,
+      CloudAIProviderUnavailable,
       authorizeVaultoAIRequest: async () => {
+        if (state.providerUnavailable) throw new CloudAIProviderUnavailable('Could not verify the cloud AI provider.');
         if (state.denyCloudConsent) throw new CloudAIConsentRequired('Cloud AI permission required.');
         return () => ({ 'X-Vaulto-AI-Provider': 'vaulto_local' });
       },
       requireCloudAIConsent: async () => () => {},
     },
+    './heardLanguages': { noteHeardSpeech: async () => {} },
     './localSpeechSpeed': { recordLocalTranscription: async (elapsedMs, audioMs) => { calls.timings.push({ elapsedMs, audioMs }); } },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => {
@@ -642,6 +646,19 @@ test('custom destinations get their own grants and reset invalidates existing pe
   await assert.rejects(consent.requireCloudAIConsent('https://example.test/api', false), { name: 'CloudAIConsentRequired' });
 });
 
+test('an unreachable provider check falls back to the downloaded speech model', async () => {
+  const none = transcription({ providerUnavailable: true });
+  const failed = await none.service.transcribeAudio('file://recording.m4a');
+  assert.equal(failed.success, false);
+  assert.equal(failed.errorKind, 'network');
+  assert.equal(none.calls.cloud, 0);
+
+  const local = transcription({ providerUnavailable: true, downloaded: true });
+  const transcript = await local.service.transcribeAudio('file://recording.m4a');
+  assert.equal(transcript.text, 'Local transcript');
+  assert.equal(local.calls.cloud, 0);
+});
+
 test('denied consent blocks audio uploads and preserves available local transcription', async () => {
   const denied = transcription({ denyCloudConsent: true });
   const rejected = await denied.service.transcribeAudio('file://recording.m4a');
@@ -654,11 +671,31 @@ test('denied consent blocks audio uploads and preserves available local transcri
   assert.equal(local.calls.cloud, 0);
 });
 
-test('iOS sends content only when discovery confirms the Vaulto server provider', async () => {
+test('iOS asks before sending to OpenAI and ties requests to that answer', async () => {
   const external = cloudConsentHarness('ios', 'openai');
-  await assert.rejects(external.consent.authorizeVaultoAIRequest());
+  const asked = external.consent.authorizeVaultoAIRequest();
+  await flushDialogs();
+  assert.equal(external.dialogs.length, 1);
+  assert.match(external.dialogs[0][1], /OpenAI/);
+  external.dialogs[0][2][1].onPress();
+  assert.equal((await asked)()['X-Vaulto-AI-Provider'], 'openai');
+  // A custom server is still never allowed on iOS.
   await assert.rejects(external.consent.requireCloudAIConsent('https://other.test'));
-  assert.equal(external.dialogs.length, 0);
+
+  const refused = cloudConsentHarness('ios', 'openai');
+  const declined = refused.consent.authorizeVaultoAIRequest();
+  await flushDialogs();
+  refused.dialogs[0][2][0].onPress();
+  await assert.rejects(declined, { name: 'CloudAIConsentRequired' });
+});
+
+test('an unknown provider sends nothing and asks nothing', async () => {
+  const unknown = cloudConsentHarness('ios', 'something_else');
+  await assert.rejects(unknown.consent.authorizeVaultoAIRequest(), { name: 'CloudAIProviderUnavailable' });
+  assert.equal(unknown.dialogs.length, 0);
+});
+
+test('iOS sends content when discovery confirms the Vaulto server provider', async () => {
 
   const own = cloudConsentHarness();
   const request = own.consent.authorizeVaultoAIRequest();

@@ -9,13 +9,11 @@ import { transcribeAudio } from '../services/TranscriptionService';
 import { prepareLiveTranscription } from '../services/liveTranscription';
 import { useLiveTranscript } from '../hooks/useLiveTranscript';
 import { liveTranscriptTail, liveTranscriptText } from '../utils/liveTranscript';
-import { getLocales } from 'expo-localization';
 import { getTranscriptionLanguage } from '../utils/storage';
-import { addHeardLanguage, getHeardLanguages } from '../services/heardLanguages';
+import { getHeardLanguages, phoneLocaleTags } from '../services/heardLanguages';
 import {
     OTHER_LANGUAGE,
     canTrustLiveText,
-    confirmedLanguage,
     languageCode,
     pickLiveLanguage,
     speakerLanguages,
@@ -165,8 +163,7 @@ export const InkAssistantSheet: React.FC<Props> = ({
             getHeardLanguages(),
         ]);
         if (!stillWanted()) return;
-        let phone: string[] = [];
-        try { phone = getLocales().map((locale) => locale.languageTag); } catch { /* none */ }
+        const phone = phoneLocaleTags();
         const language = pickLiveLanguage(setting, phone, history);
         speech.current = { setting, history, language };
         setLiveLanguage(language);
@@ -244,12 +241,19 @@ export const InkAssistantSheet: React.FC<Props> = ({
         const detected = detectedRef.current;
         const sureDetected = detected && detected.confidence >= 0.8 ? detected.language : null;
         const heardIn = sureDetected || speech.current.language;
-        if (heardLive && canTrustLiveText({
+        const trusted = !!heardLive && canTrustLiveText({
             setting: speech.current.setting,
             liveLanguage: heardIn,
             history: speech.current.history,
             detected,
-        })) {
+        });
+        if (__DEV__) {
+            console.log('[InkAI] voice', JSON.stringify({
+                live: heardLive, heardIn, setting: speech.current.setting,
+                history: speech.current.history, detected, send: trusted ? 'live' : 'whisper',
+            }));
+        }
+        if (trusted) {
             micRef.current = 'idle';
             setMic('idle');
             setMicOpen(false);
@@ -271,15 +275,10 @@ export const InkAssistantSheet: React.FC<Props> = ({
             const result = await transcribeAudio(recording.uri);
             setMic('idle');
             const heard = (result.text || '').trim();
+            if (__DEV__) console.log('[InkAI] whisper', JSON.stringify({ heard, language: result.language, ok: result.success }));
             if (result.success && heard) {
+                // transcribeAudio has remembered the language for next time.
                 send(heard);
-                // Teach the next time which language this person speaks.
-                void addHeardLanguage(confirmedLanguage({
-                    liveText: heardLive,
-                    liveLanguage: heardIn,
-                    whisperText: heard,
-                    whisperLanguage: result.language,
-                }));
             } else if (heardLive) {
                 // No Whisper (offline without a model, a refused upload): the phone's words are better than nothing.
                 send(heardLive);
