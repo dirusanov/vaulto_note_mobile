@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getTranscriptionLanguage } from '../utils/storage';
-import { startLiveSession, type LiveSession } from '../services/liveTranscription';
+import { startLiveSession, type LiveSession, type LiveSessionOptions } from '../services/liveTranscription';
 import {
     EMPTY_LIVE_TRANSCRIPT,
     applyLiveResult,
@@ -9,12 +9,22 @@ import {
 } from '../utils/liveTranscript';
 import { nextRestart, type RestartState } from '../utils/liveRestart';
 
+export interface LiveTranscriptOptions extends LiveSessionOptions {
+    /** Listen in this language instead of the app setting ('auto' follows the phone). */
+    language?: string;
+    /** The recognizer switched to or confirmed a language (Android 14+). */
+    onLanguage?: (language: string, confidence: number) => void;
+}
+
 /**
  * Runs the phone's recognizer while `active` (recording, not paused) and
  * collects what it hears. Pausing keeps the text; a new `resetKey` (a new
  * recording) clears it and tries again even if the last one gave up.
+ * Options are read when a session starts.
  */
-export const useLiveTranscript = (active: boolean, resetKey: number) => {
+export const useLiveTranscript = (active: boolean, resetKey: number, options?: LiveTranscriptOptions) => {
+    const optionsRef = useRef(options);
+    optionsRef.current = options;
     const [transcript, setTranscript] = useState<LiveTranscriptState>(EMPTY_LIVE_TRANSCRIPT);
     const unavailableRef = useRef(false);
     const restartRef = useRef<RestartState>({ fastFailures: 0 });
@@ -41,7 +51,8 @@ export const useLiveTranscript = (active: boolean, resetKey: number) => {
         };
 
         const begin = async () => {
-            const language = await getTranscriptionLanguage().catch(() => 'auto');
+            const wanted = optionsRef.current?.language;
+            const language = wanted || await getTranscriptionLanguage().catch(() => 'auto');
             if (disposed) return;
             const started = await startLiveSession(language, {
                 onResult: (text, isFinal) => {
@@ -61,13 +72,16 @@ export const useLiveTranscript = (active: boolean, resetKey: number) => {
                     }
                     restartTimer = setTimeout(() => { void begin(); }, decision.delayMs);
                 },
+                onLanguage: (detected, confidence) => {
+                    if (!disposed) optionsRef.current?.onLanguage?.(detected, confidence);
+                },
                 onUnavailable: (reason) => {
                     if (disposed) return;
                     session = null;
                     setTranscript(endLiveSession);
                     giveUp(reason);
                 },
-            }, () => disposed);
+            }, () => disposed, { switchLanguages: optionsRef.current?.switchLanguages });
             if (disposed) {
                 started?.stop();
                 return;

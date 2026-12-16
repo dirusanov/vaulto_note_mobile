@@ -78,6 +78,17 @@ export interface LiveSessionCallbacks {
     onEnd: (ranMs: number) => void;
     /** Live text is not possible on this phone or for this language. */
     onUnavailable: (reason: string) => void;
+    /** Android 14+ with several languages: the language the recognizer hears (BCP-47), 0…1 sure. */
+    onLanguage?: (language: string, confidence: number) => void;
+}
+
+export interface LiveSessionOptions {
+    /**
+     * The person's languages (codes). On Android 14+, when the phone has offline
+     * models for two or more of them, the recognizer detects which one is spoken
+     * and switches to it by itself.
+     */
+    switchLanguages?: string[];
 }
 
 export interface LiveSession {
@@ -87,6 +98,8 @@ export interface LiveSession {
 /** Asked once per app run; a refusal is re-read (not re-asked) later. */
 let permissionAsked = false;
 const modelDownloadRequested = new Set<string>();
+/** A phone whose recognizer failed with language switching on: one language from then on. */
+let languageSwitchBroken = false;
 
 /**
  * The recognizer is one native object. A session that was just stopped still
@@ -160,6 +173,42 @@ const resolveLocale = async (module: SpeechModule, language: string): Promise<st
 };
 
 /**
+ * Android 14+: the offline locales to switch between, the session's own first.
+ * Fewer than two means no switching. Missing offline models are downloaded in
+ * the background once, so switching works from a later recording on.
+ */
+const switchLocales = async (module: SpeechModule, locale: string, languages: string[]): Promise<string[]> => {
+    if (Platform.OS !== 'android' || Number(Platform.Version) < 34 || languageSwitchBroken) return [];
+    if (languages.length < 2) return [];
+    let installed: string[] = [];
+    let supported: string[] = [];
+    try {
+        const result = await module.getSupportedLocales({});
+        installed = result.installedLocales ?? [];
+        supported = result.locales ?? [];
+    } catch {
+        return [];
+    }
+    // No list means unknown: switching to a language without a model is an error.
+    if (installed.length === 0) return [];
+    const devices = deviceLocales();
+    const out = [locale];
+    for (const language of languages) {
+        const tag = pickRecognizerLocale(language, devices, installed);
+        if (tag) {
+            if (!out.some((have) => have.toLowerCase() === tag.toLowerCase())) out.push(tag);
+            continue;
+        }
+        const offerable = pickRecognizerLocale(language, devices, supported);
+        if (offerable && !modelDownloadRequested.has(offerable)) {
+            modelDownloadRequested.add(offerable);
+            module.androidTriggerOfflineModelDownload({ locale: offerable }).catch(() => undefined);
+        }
+    }
+    return out.length >= 2 ? out : [];
+};
+
+/**
  * The audio session exactly as the recorder set it up. Handing the recognizer
  * anything else would reconfigure the session in the middle of a recording.
  */
@@ -200,6 +249,7 @@ export const startLiveSession = async (
     language: string,
     callbacks: LiveSessionCallbacks,
     cancelled: () => boolean = () => false,
+    options: LiveSessionOptions = {},
 ): Promise<LiveSession | null> => {
     const module = platformSupported() ? speechModule() : null;
     if (!module) {
@@ -230,6 +280,9 @@ export const startLiveSession = async (
         callbacks.onUnavailable('language-not-supported');
         return null;
     }
+
+    const switching = await switchLocales(module, locale, options.switchLanguages ?? []);
+    if (cancelled()) return null;
 
     // Wait again: another session may have been started and stopped meanwhile.
     await waitForPreviousSession();
@@ -282,9 +335,20 @@ export const startLiveSession = async (
             const transcript = event.results?.[0]?.transcript ?? '';
             callbacks.onResult(transcript, event.isFinal);
         }),
+        module.addListener('languagedetection', (event: { detectedLanguage?: string; confidence?: number }) => {
+            if (finished || !begun || !switching.length) return;
+            if (event?.detectedLanguage) callbacks.onLanguage?.(event.detectedLanguage, event.confidence ?? 0);
+        }),
         module.addListener('error', (event: ExpoSpeechRecognitionErrorEvent) => {
             if (finished) return;
             if (__DEV__) console.log('[LiveTranscript] error', event.error, event.message);
+            if (switching.length && FATAL_ERRORS.has(event.error) && event.error !== 'not-allowed') {
+                // Possibly the switching itself (a model it cannot load): this phone
+                // goes on with one language. End like a recoverable error, so the
+                // next session starts without it.
+                languageSwitchBroken = true;
+                return;
+            }
             if (FATAL_ERRORS.has(event.error)) {
                 fatal = true;
                 finished = true;
@@ -314,6 +378,12 @@ export const startLiveSession = async (
             addsPunctuation: true,
             maxAlternatives: 1,
             iosCategory: Platform.OS === 'ios' ? currentIosCategory(module) : undefined,
+            ...(switching.length ? {
+                androidIntentOptions: {
+                    EXTRA_ENABLE_LANGUAGE_SWITCH: 'balanced' as const,
+                    EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES: switching,
+                },
+            } : {}),
         });
     } catch (error) {
         finished = true;

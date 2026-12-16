@@ -9,6 +9,17 @@ import { transcribeAudio } from '../services/TranscriptionService';
 import { prepareLiveTranscription } from '../services/liveTranscription';
 import { useLiveTranscript } from '../hooks/useLiveTranscript';
 import { liveTranscriptTail, liveTranscriptText } from '../utils/liveTranscript';
+import { getLocales } from 'expo-localization';
+import { getTranscriptionLanguage } from '../utils/storage';
+import { addHeardLanguage, getHeardLanguages } from '../services/heardLanguages';
+import {
+    OTHER_LANGUAGE,
+    canTrustLiveText,
+    confirmedLanguage,
+    languageCode,
+    pickLiveLanguage,
+    speakerLanguages,
+} from '../utils/speechLanguage';
 import type { InkTurn } from './useInkAssistant';
 
 type Props = {
@@ -68,11 +79,24 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const micRef = useRef<MicState>('idle');
     micRef.current = mic;
     // The phone's own recognizer shows the words while they are said (iOS 17+,
-    // Android 13+, on the device only) and they are the request; Whisper only
-    // where the phone has no recognizer for the language.
+    // Android 13+, on the device only). It listens in the language the person is
+    // known to speak; once that is certain, its words are the request at once.
+    // Until then (a new user, someone who switches languages) Whisper's text is
+    // sent, and what it heard teaches the next time (utils/speechLanguage).
     const [micOpen, setMicOpen] = useState(false);
     const [liveKey, setLiveKey] = useState(0);
-    const live = useLiveTranscript(mic === 'recording' && micOpen, liveKey);
+    const [liveLanguage, setLiveLanguage] = useState<string | undefined>(undefined);
+    const [switchLanguages, setSwitchLanguages] = useState<string[]>([]);
+    const speech = useRef({ setting: 'auto', history: [] as string[], language: 'auto' });
+    // What the recognizer itself heard (Android 14+ switches to it).
+    const detectedRef = useRef<{ language: string; confidence: number } | null>(null);
+    const live = useLiveTranscript(mic === 'recording' && micOpen, liveKey, {
+        language: liveLanguage,
+        switchLanguages,
+        onLanguage: (language, confidence) => {
+            detectedRef.current = { language, confidence };
+        },
+    });
     const liveText = liveTranscriptText(live).trim();
     const liveTextRef = useRef('');
     liveTextRef.current = liveText;
@@ -129,15 +153,35 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const startMic = async () => {
         if (micBusy || busy || micRef.current !== 'idle') return;
         Keyboard.dismiss();
+        // Listening from the tap on; the steps below only get it ready.
+        micRef.current = 'recording';
+        setMic('recording');
         setLiveKey((key) => key + 1);
+        detectedRef.current = null;
+        const stillWanted = () => micRef.current === 'recording' && mountedRef.current;
+
+        const [setting, history] = await Promise.all([
+            getTranscriptionLanguage().catch(() => 'auto'),
+            getHeardLanguages(),
+        ]);
+        if (!stillWanted()) return;
+        let phone: string[] = [];
+        try { phone = getLocales().map((locale) => locale.languageTag); } catch { /* none */ }
+        const language = pickLiveLanguage(setting, phone, history);
+        speech.current = { setting, history, language };
+        setLiveLanguage(language);
+        // A chosen language needs no detection; otherwise the person's languages.
+        const known = [language, ...speakerLanguages(phone), ...history]
+            .map(languageCode)
+            .filter((code, i, all) => code && code !== 'auto' && code !== OTHER_LANGUAGE && all.indexOf(code) === i);
+        setSwitchLanguages(setting && setting !== 'auto' ? [] : known);
+
         // iOS asks for speech recognition in its own dialog the first time:
         // before the mic opens, so the wait for speech does not run under it.
         if (Platform.OS === 'ios') {
-            micRef.current = 'recording';
-            setMic('recording');
             await prepareLiveTranscription();
             // Closed, or switched to typing, while the dialog was up.
-            if (micRef.current !== 'recording' || !mountedRef.current) return;
+            if (!stillWanted()) return;
         }
         const now = Date.now();
         voice.current = { startedAt: now, spoke: false, lastLoudAt: now, noise: Number.NaN, loudRun: 0 };
@@ -194,10 +238,18 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const stopMic = async () => {
         stopWatching();
         if (micRef.current !== 'recording') return;
-        // The phone already heard the request: send it at once, no upload and no wait
-        // for Whisper. A short command is what this recognizer is good at.
+        // The phone already heard the request in the right language: send it at
+        // once, no upload and no wait for Whisper.
         const heardLive = liveTextRef.current;
-        if (heardLive) {
+        const detected = detectedRef.current;
+        const sureDetected = detected && detected.confidence >= 0.8 ? detected.language : null;
+        const heardIn = sureDetected || speech.current.language;
+        if (heardLive && canTrustLiveText({
+            setting: speech.current.setting,
+            liveLanguage: heardIn,
+            history: speech.current.history,
+            detected,
+        })) {
             micRef.current = 'idle';
             setMic('idle');
             setMicOpen(false);
@@ -219,11 +271,23 @@ export const InkAssistantSheet: React.FC<Props> = ({
             const result = await transcribeAudio(recording.uri);
             setMic('idle');
             const heard = (result.text || '').trim();
-            // No live text on this phone (no on-device recognizer or language): Whisper hears it.
-            if (result.success && heard) send(heard);
+            if (result.success && heard) {
+                send(heard);
+                // Teach the next time which language this person speaks.
+                void addHeardLanguage(confirmedLanguage({
+                    liveText: heardLive,
+                    liveLanguage: heardIn,
+                    whisperText: heard,
+                    whisperLanguage: result.language,
+                }));
+            } else if (heardLive) {
+                // No Whisper (offline without a model, a refused upload): the phone's words are better than nothing.
+                send(heardLive);
+            }
         } catch (error) {
             console.warn('[InkAI] transcription failed', error);
             setMic('idle');
+            if (heardLive) send(heardLive);
         }
     };
 
@@ -343,7 +407,9 @@ export const InkAssistantSheet: React.FC<Props> = ({
                 ) : mic === 'transcribing' ? (
                     <View style={styles.listening}>
                         <ActivityIndicator size="small" color={colors.primary} />
-                        <Text style={[styles.listeningText, { color: colors.textSecondary }]}>{t('drawing.ai.hearing', 'Getting your words…')}</Text>
+                        {liveLine ?? (
+                            <Text style={[styles.listeningText, { color: colors.textSecondary }]}>{t('drawing.ai.hearing', 'Getting your words…')}</Text>
+                        )}
                     </View>
                 ) : (
                     <TextInput

@@ -439,7 +439,7 @@ const withTranscriptionQueue = createMutex();
 export const transcribeWithLocalWhisperTimed = (
     audioUri: string,
     options?: LocalTranscribeOptions
-): Promise<{ text: string; segments: TimedSegment[] }> =>
+): Promise<{ text: string; segments: TimedSegment[]; language?: string }> =>
     withTranscriptionQueue(() => runLocalTranscription(audioUri, options));
 
 type LocalTranscribeOptions = {
@@ -459,7 +459,7 @@ const decodingOptions = () => (Platform.OS === 'ios' ? { beamSize: 5 } : {});
 const runLocalTranscription = async (
     audioUri: string,
     options?: LocalTranscribeOptions
-): Promise<{ text: string; segments: TimedSegment[] }> => {
+): Promise<{ text: string; segments: TimedSegment[]; language?: string }> => {
     if (Platform.OS === 'web') {
         throw new Error('Local Whisper is not supported in the browser');
     }
@@ -495,7 +495,8 @@ const runLocalTranscription = async (
         const segments: TimedSegment[] = (Array.isArray(result?.segments) ? result.segments : [])
             .filter((segment) => typeof segment?.text === 'string' && Number.isFinite(segment.t0) && Number.isFinite(segment.t1))
             .map((segment) => ({ text: segment.text as string, start: (segment.t0 as number) / 100, end: (segment.t1 as number) / 100 }));
-        return { text: stripWhisperHallucinations(text), segments };
+        const language = typeof result?.language === 'string' && result.language ? result.language : undefined;
+        return { text: stripWhisperHallucinations(text), segments, ...(language ? { language } : {}) };
     } finally {
         endJob('transcribe');
     }
