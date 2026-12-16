@@ -19,7 +19,7 @@
   <a href="#local-or-cloud-your-choice">Local &amp; cloud</a> ·
   <a href="#build-and-explore">Build</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
-  <a href="https://github.com/dirusanov/vaulto_note_mobile/issues">Feedback</a> ·
+  <a href="https://github.com/vaulto-labs/vaulto_note_mobile/issues">Feedback</a> ·
   <a href="https://vaultonote.com">Website</a>
 </p>
 
@@ -76,7 +76,7 @@ This repository contains the React Native / Expo **mobile client**, including it
 Use a native development build: Expo Go cannot load the Whisper, llama, and custom native modules in this project.
 
 ```bash
-git clone https://github.com/dirusanov/vaulto_note_mobile.git
+git clone https://github.com/vaulto-labs/vaulto_note_mobile.git
 cd vaulto_note_mobile
 npm ci
 cp .env.example .env
@@ -105,7 +105,7 @@ npm test
 
 ## Feedback and contributions
 
-Report a reproducible bug or suggest a use case through [GitHub Issues](https://github.com/dirusanov/vaulto_note_mobile/issues). Include the device, app version, local/cloud mode, and steps to reproduce. Use sample content instead of private notes. [Contribution guide](CONTRIBUTING.md).
+Report a reproducible bug or suggest a use case through [GitHub Issues](https://github.com/vaulto-labs/vaulto_note_mobile/issues). Include the device, app version, local/cloud mode, and steps to reproduce. Use sample content instead of private notes. [Contribution guide](CONTRIBUTING.md).
 
 For a security issue, use the private reporting route in [SECURITY.md](SECURITY.md).
 
