@@ -7,6 +7,9 @@ import { spacing } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { createStyles } from '../theme/createStyles';
 
+/** Interface languages whose example phrase becomes a checklist (see dictationCleanup). */
+const FIRST_NOTE_EXAMPLE_LANGUAGES = new Set(['en', 'ru']);
+
 interface EmptyStateProps {
     message: string;
     /**
@@ -18,7 +21,7 @@ interface EmptyStateProps {
 }
 
 export const EmptyState = ({ message, variant = 'plain' }: EmptyStateProps) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
 
     if (variant === 'search') {
         return (
@@ -38,6 +41,22 @@ export const EmptyState = ({ message, variant = 'plain' }: EmptyStateProps) => {
                 <Text style={styles.welcomeBody}>
                     {t('welcome.simpleBody', 'Get text, tasks and searchable notes. Start with the microphone below.')}
                 </Text>
+                {/* Most installs never record once, and those who do come back
+                    three times as often (gateway data, 2026-12-17). Something
+                    concrete to say beats a blank prompt; a shopping list shows
+                    the result at once. Only where the dictated-list detector
+                    understands the phrase (English, Russian). */}
+                {FIRST_NOTE_EXAMPLE_LANGUAGES.has((i18n.language || '').slice(0, 2)) && (
+                    <View style={styles.example} accessibilityRole="text">
+                        <Text style={styles.exampleLabel}>{t('welcome.trySaying', 'Try saying')}</Text>
+                        <Text style={styles.exampleQuote}>
+                            {t('welcome.trySayingExample', '“Buy milk, bread and eggs”')}
+                        </Text>
+                        <Text style={styles.exampleResult}>
+                            {t('welcome.trySayingResult', 'and get a shopping checklist')}
+                        </Text>
+                    </View>
+                )}
             </View>
         );
     }
@@ -80,6 +99,33 @@ const styles = createStyles(() => ({
         maxWidth: 320,
         fontSize: 16,
         lineHeight: 24,
+        color: colors.textSecondary,
+    },
+    example: {
+        marginTop: spacing.xl,
+        paddingLeft: spacing.m,
+        borderLeftWidth: 3,
+        borderLeftColor: colors.primary,
+    },
+    exampleLabel: {
+        fontSize: 13,
+        lineHeight: 18,
+        fontWeight: '600',
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
+        color: colors.textTertiary,
+        marginBottom: spacing.xs,
+    },
+    exampleQuote: {
+        fontSize: 18,
+        lineHeight: 26,
+        fontWeight: '600',
+        color: colors.text,
+    },
+    exampleResult: {
+        marginTop: spacing.xs,
+        fontSize: 15,
+        lineHeight: 22,
         color: colors.textSecondary,
     },
 }));
