@@ -101,3 +101,7 @@ test('"ещё не позвонил, надо позвонить" is an open tas
     assert.ok(isNegatedInSource('Отправить письмо', 'Письмо не отправляй.'));
     assert.ok(isNegatedInSource('Звонить Пете', 'Пете не надо звонить.'));
 });
+
+test('"не то чтобы…" is not a negated verb "то"', () => {
+    assert.ok(!isNegatedInSource('Сделать то срочно', 'Не то чтобы срочно, но сделать надо.'));
+});

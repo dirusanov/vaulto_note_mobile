@@ -112,7 +112,7 @@ export const trimInventedTitleParts = (title: string, source: string): string =>
 // "Не забудь…" / "don't forget…" is a reminder to act, not a negation.
 const NEGATION_PATTERNS: RegExp[] = [
     /(?:^|[^а-яё])не\s+(?:надо|нужно|стоит|будем|буду|станем|хочу|хотим|могу|можем)\s+([а-яё]+)/g,
-    /(?:^|[^а-яё])не\s+(?!забу|забы|надо|нужно|стоит|будем|буду|станем|хочу|хотим|могу|можем|только|все|всё|очень|так|то\b)([а-яё]+)/g,
+    /(?:^|[^а-яё])не\s+(?!забу|забы|надо|нужно|стоит|будем|буду|станем|хочу|хотим|могу|можем|только|все|всё|очень|так|то(?![а-яё]))([а-яё]+)/g,
     /\b(?:don'?t|do not|doesn'?t|won'?t|will not|shouldn'?t|should not|never|no need to|not going to)\s+(?:need to\s+|have to\s+|yet\s+)?(?!forget\b)([a-z]+)/g,
 ];
 
@@ -201,13 +201,13 @@ export const parseExtractedTasks = (raw: string, source?: string, now: Date = ne
         // назначай" gives Friday to the estimate, not to the call.
         const dateEvidence = quote ?? source;
         const proposedDate = validDate((item as { date?: unknown })?.date);
-        const date = proposedDate && (dateEvidence === undefined || dateOccursInSource(proposedDate, dateEvidence, now)) ? proposedDate : null;
         const proposedTime = validTime((item as { time?: unknown })?.time);
+        const date = proposedDate && (dateEvidence === undefined || dateOccursInSource(proposedDate, dateEvidence, now, proposedTime)) ? proposedDate : null;
         tasks.push({
             id: `task-${tasks.length}`,
             title: clean,
             date,
-            time: date && proposedTime && (dateEvidence === undefined || timeOccursInSource(proposedTime, dateEvidence)) ? proposedTime : null,
+            time: date && proposedTime && (dateEvidence === undefined || timeOccursInSource(date, proposedTime, dateEvidence, now)) ? proposedTime : null,
             quote,
         });
         if (tasks.length >= MAX_TASKS) break;
@@ -218,8 +218,152 @@ export const parseExtractedTasks = (raw: string, source?: string, now: Date = ne
 // A model can invent a perfectly valid date from the prompt's "today" even for
 // "Buy milk.". Accept only dates supported by recognizable source expressions.
 // This guards scheduling metadata; task ownership/meaning still needs review.
-const normalizedSource = (source: string): string => source.normalize('NFKC').toLowerCase();
-const dateOccursInSource = (date: string, source: string, now: Date): boolean => {
+
+// Placeholders the spoken-number rewrite leaves in the text: a number that was
+// said as a word, and a clock time said in words ("half past five", "пол
+// шестого", "eleven thirty"), which may be morning or evening.
+const SPOKEN = '\u0001';
+const CLOCK = '\u0002';
+
+const toMap = (groups: string[][], start = 0): Map<string, number> => {
+    const map = new Map<string, number>();
+    groups.forEach((words, index) => words.forEach((word) => map.set(word, index + start)));
+    return map;
+};
+const RU_UNITS = toMap([
+    ['один', 'одна', 'одну', 'одного', 'одной', 'одному'], ['два', 'две', 'двух', 'двум'], ['три', 'трех', 'трем'],
+    ['четыре', 'четырех', 'четырем'], ['пять', 'пяти'], ['шесть', 'шести'], ['семь', 'семи'], ['восемь', 'восьми'],
+    ['девять', 'девяти'], ['десять', 'десяти'], ['одиннадцать', 'одиннадцати'], ['двенадцать', 'двенадцати'],
+    ['тринадцать', 'тринадцати'], ['четырнадцать', 'четырнадцати'], ['пятнадцать', 'пятнадцати'],
+    ['шестнадцать', 'шестнадцати'], ['семнадцать', 'семнадцати'], ['восемнадцать', 'восемнадцати'],
+    ['девятнадцать', 'девятнадцати'],
+], 1);
+const RU_TENS = new Map<string, number>([
+    ['двадцать', 20], ['двадцати', 20], ['тридцать', 30], ['тридцати', 30], ['сорок', 40], ['сорока', 40],
+    ['пятьдесят', 50], ['пятидесяти', 50],
+]);
+const RU_ORDINALS = new Map<string, number>();
+[
+    'перв', 'втор', 'трет', 'четверт', 'пят', 'шест', 'седьм', 'восьм', 'девят', 'десят', 'одиннадцат', 'двенадцат',
+    'тринадцат', 'четырнадцат', 'пятнадцат', 'шестнадцат', 'семнадцат', 'восемнадцат', 'девятнадцат',
+].forEach((stem, index) => {
+    const endings = stem === 'трет' ? ['ьего', 'ье', 'ий', 'ья', 'ью', 'ьему'] : ['ого', 'ое', 'ой', 'ый', 'ая', 'ую', 'ому'];
+    endings.forEach((ending) => RU_ORDINALS.set(stem + ending, index + 1));
+});
+['двадцатого', 'двадцатое', 'двадцатый'].forEach((word) => RU_ORDINALS.set(word, 20));
+['тридцатого', 'тридцатое', 'тридцатый'].forEach((word) => RU_ORDINALS.set(word, 30));
+const EN_UNITS = toMap(
+    'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'
+        .split(' ').map((word) => [word]),
+    1,
+);
+const EN_TENS = new Map<string, number>([['twenty', 20], ['thirty', 30], ['forty', 40], ['fifty', 50]]);
+const EN_ORDINALS = toMap(
+    'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth'
+        .split(' ').map((word) => [word]),
+    1,
+);
+EN_ORDINALS.set('twentieth', 20);
+EN_ORDINALS.set('thirtieth', 30);
+
+/** "двадцать пятого" → "␁25-го", "twenty-five" → "␁25"; tens join units below ten. */
+const replaceNumberWords = (
+    text: string, letters: string, words: Map<string, number>, tens: Map<string, number>, format: (n: number) => string,
+): string => {
+    const alternation = (keys: Iterable<string>) => Array.from(keys).sort((a, b) => b.length - a.length).join('|');
+    const pattern = new RegExp(`(^|[^${letters}])(?:(${alternation(tens.keys())})[\\s-]+)?(${alternation(words.keys())})(?![${letters}])`, 'g');
+    return text.replace(pattern, (_all, before: string, tensWord: string | undefined, word: string) => {
+        const value = words.get(word) as number;
+        if (!tensWord) return before + format(value);
+        const tensValue = tens.get(tensWord) as number;
+        return value < 10 ? before + format(tensValue + value) : `${before}${SPOKEN}${tensValue} ${format(value)}`;
+    });
+};
+
+const clockToken = (hour: number, minute: number): string => `${CLOCK}${hour}:${pad(minute)}`;
+const previousHour = (hour: number): number => (hour === 1 ? 12 : hour - 1);
+
+/**
+ * Voice notes spell numbers out: "в пять вечера", "второго января", "at
+ * eleven thirty", "через два часа". Rewrites them to digits so the checks
+ * below see "в 5 вечера", "2-го января", "at ␂11:30", "через 2 часа".
+ */
+const spokenNumbersToDigits = (text: string): string => {
+    const ru = 'а-я';
+    const en = 'a-z';
+    let result = text
+        // "полшестого" → "пол шестого"
+        .replace(/(^|[^а-я])пол(?=(?:перв|втор|трет|четверт|пят|шест|седьм|восьм|девят|десят|одиннадцат|двенадцат)[а-я]+)/g, '$1пол ')
+        // "в час дня" is one o'clock; "через час" stays a duration.
+        .replace(/(^|[^а-я])(в|к|до|около|после|с)\s+час(?![а-я])/g, `$1$2 ${SPOKEN}1`);
+    result = replaceNumberWords(result, ru, RU_ORDINALS, RU_TENS, (n) => `${SPOKEN}${n}-го`);
+    result = replaceNumberWords(result, ru, new Map([...RU_UNITS, ...RU_TENS]), RU_TENS, (n) => `${SPOKEN}${n}`);
+    result = replaceNumberWords(result, en, EN_ORDINALS, EN_TENS, (n) => `${SPOKEN}${n}th`);
+    result = replaceNumberWords(result, en, new Map([...EN_UNITS, ...EN_TENS]), EN_TENS, (n) => `${SPOKEN}${n}`);
+    return result
+        // "eleven thirty", "девять сорок пять"
+        .replace(new RegExp(`${SPOKEN}(\\d{1,2})[\\s-]+${SPOKEN}(\\d{2})(?![\\d-]|th)`, 'g'), (all, h: string, m: string) =>
+            Number(h) >= 1 && Number(h) <= 12 && Number(m) >= 10 && Number(m) <= 59 ? clockToken(Number(h), Number(m)) : all)
+        // "half past five", "quarter to six"
+        .replace(new RegExp(`(^|[^a-z])(?:(half)|(?:a\\s+)?quarter)\\s+(past|after|to|till)\\s+${SPOKEN}?(\\d{1,2})(?![\\d:])`, 'g'),
+            (all, before: string, half: string | undefined, direction: string, h: string) => {
+                const hour = Number(h);
+                if (hour < 1 || hour > 12) return all;
+                if (direction === 'past' || direction === 'after') return before + clockToken(hour, half ? 30 : 15);
+                return half ? all : before + clockToken(previousHour(hour), 45);
+            })
+        // "пол шестого", "в половине шестого"
+        .replace(new RegExp(`(^|[^а-я])(?:пол|половин[аеуы])[\\s-]*${SPOKEN}(\\d{1,2})-го`, 'g'), (all, before: string, h: string) =>
+            Number(h) >= 1 && Number(h) <= 12 ? before + clockToken(previousHour(Number(h)), 30) : all)
+        // "без четверти шесть", "без десяти пять"
+        .replace(new RegExp(`(^|[^а-я])без\\s+(?:(четверти)|${SPOKEN}(\\d{1,2}))\\s+${SPOKEN}?(\\d{1,2})(?![\\d:])`, 'g'),
+            (all, before: string, quarter: string | undefined, m: string | undefined, h: string) => {
+                const minutes = quarter ? 15 : Number(m);
+                const hour = Number(h);
+                return hour >= 1 && hour <= 12 && minutes >= 1 && minutes <= 30 ? before + clockToken(previousHour(hour), 60 - minutes) : all;
+            })
+        .replace(new RegExp(SPOKEN, 'g'), '');
+};
+
+const normalizedSource = (source: string): string =>
+    spokenNumbersToDigits(source.normalize('NFKC').toLowerCase().replace(/ё/g, 'е').replace(/[’]/g, "'"));
+
+const shiftDays = (from: Date, days: number): string =>
+    localDateString(new Date(from.getFullYear(), from.getMonth(), from.getDate() + days));
+
+// "через 2 часа", "через неделю", "in 3 days", "in half an hour".
+const RU_RELATIVE = /через\s+(?:(\d{1,3})\s*)?(полтора|полторы|пол)?\s*(минут[уы]?|мин|час(?:а|ов)?|сут(?:ки|ок)|дн(?:я|ей)|день|недел[юиь]|месяц(?:а|ев)?)(?![а-я])/g;
+const EN_RELATIVE = /\bin\s+(?:(\d{1,3}|an?)\s+|(half)\s+an?\s+)?(minutes?|mins?|hours?|days?|weeks?|months?)\b/g;
+
+interface RelativeOffsets { minutes: number[]; days: number[]; months: number[] }
+
+const relativeOffsets = (text: string): RelativeOffsets => {
+    const offsets: RelativeOffsets = { minutes: [], days: [], months: [] };
+    const add = (count: number, unit: string) => {
+        if (/^(?:мин|min)/.test(unit)) offsets.minutes.push(count);
+        else if (/^(?:час|hour)/.test(unit)) offsets.minutes.push(count * 60);
+        else if (/^(?:сут|дн|день|day)/.test(unit)) offsets.days.push(count);
+        else if (/^(?:недел|week)/.test(unit)) offsets.days.push(count * 7);
+        else if (/^(?:месяц|month)/.test(unit)) offsets.months.push(count);
+    };
+    for (const match of text.matchAll(RU_RELATIVE)) {
+        const fraction = match[2] === 'пол' ? 0.5 : match[2] ? 1.5 : 1;
+        if (fraction !== 1 && !match[3].startsWith('час')) continue;
+        add((match[1] ? Number(match[1]) : 1) * fraction, match[3]);
+    }
+    for (const match of text.matchAll(EN_RELATIVE)) {
+        if (match[2] && !match[3].startsWith('hour')) continue;
+        const count = match[2] ? 0.5 : match[1] && /\d/.test(match[1]) ? Number(match[1]) : match[1] ? 1 : null;
+        // "in days", "in hours" say no amount.
+        if (count !== null) add(count, match[3]);
+    }
+    return offsets;
+};
+
+/** "через 2 часа" means now + 2 h; the model rounds, so ±15 minutes. */
+const RELATIVE_TIME_SLACK_MS = 15 * 60 * 1000;
+
+const dateOccursInSource = (date: string, source: string, now: Date, time: string | null = null): boolean => {
     const text = normalizedSource(source);
     if (text.includes(date)) return true;
     for (const match of text.matchAll(/\b(\d{1,2})([./])(\d{1,2})[./](\d{4})\b/g)) {
@@ -228,11 +372,7 @@ const dateOccursInSource = (date: string, source: string, now: Date): boolean =>
         if (match[2] === '/' && `${match[4]}-${pad(Number(match[1]))}-${pad(Number(match[3]))}` === date) return true;
     }
     if (monthNameDates(text, now).includes(date)) return true;
-    const addDays = (days: number): string => {
-        const result = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        result.setDate(result.getDate() + days);
-        return localDateString(result);
-    };
+    const addDays = (days: number): string => shiftDays(now, days);
     const relative: Array<[number, RegExp]> = [
         [2, /\bday after tomorrow\b|послезавтра|übermorgen|pasado mañana|après-demain|depois de amanhã|بعد غد|明後日|后天/],
         [1, /\btomorrow\b|(?:^|[^а-я])завтра(?:шн[а-я]*)?(?![а-я])|\bmorgen\b|\bmañana\b|\bdemain\b|\bamanhã\b|غدًا|غدا|明日|明天/],
@@ -246,6 +386,22 @@ const dateOccursInSource = (date: string, source: string, now: Date): boolean =>
             remainder = remainder.replace(new RegExp(pattern.source, 'g'), ' ');
         }
     }
+    // "в полночь" / "at midnight" is 00:00 of the next day: a 00:00 deadline is
+    // said either for tomorrow or for the day after a date the note names.
+    if (time === '00:00' && sourceTimes(text).has(0)) {
+        if (date === addDays(1)) return true;
+        const dayBefore = shiftDays(new Date(`${date}T12:00:00`), -1);
+        if (dateOccursInSource(dayBefore, source, now)) return true;
+    }
+    if (rangeDates(text, now).has(date)) return true;
+    const offsets = relativeOffsets(text);
+    if (offsets.days.some((days) => addDays(days) === date)) return true;
+    if (offsets.months.some((months) => localDateString(new Date(now.getFullYear(), now.getMonth() + months, now.getDate())) === date)) return true;
+    if (offsets.minutes.some((minutes) => {
+        const target = now.getTime() + minutes * 60 * 1000;
+        return [target - RELATIVE_TIME_SLACK_MS, target, target + RELATIVE_TIME_SLACK_MS]
+            .some((moment) => localDateString(new Date(moment)) === date);
+    })) return true;
     const weekdays = [
         /\bsunday\b|воскресень[еяю]|\bsonntag\b|\bdomingo\b|\bdimanche\b|الأحد|रविवार|日曜日|(?:周|星期)日|(?:周|星期)天/,
         /\bmonday\b|понедельник|\bmontag\b|\blunes\b|\blundi\b|\bsegunda-feira\b|الاثنين|सोमवार|月曜日|(?:周|星期)一/,
@@ -256,6 +412,30 @@ const dateOccursInSource = (date: string, source: string, now: Date): boolean =>
         /\bsaturday\b|суббот[ауеы]|\bsamstag\b|\bsábado\b|\bsamedi\b|السبت|शनिवार|土曜日|(?:周|星期)六/,
     ];
     return weekdays.some((pattern, day) => pattern.test(text) && addDays((day - now.getDay() + 7) % 7 || 7) === date);
+};
+
+/**
+ * Dates covered by vague periods (weeks run Monday to Sunday):
+ * "next week" / "на следующей неделе" — any day of next week;
+ * "this week" / "до конца недели" / "end of the week" — today to Sunday;
+ * "в течение недели" / "within a week" — the next seven days;
+ * "this weekend" / "в выходные" — the coming Saturday and Sunday (on a Sunday
+ * also the next weekend); "next weekend" — also the weekend after.
+ */
+const rangeDates = (text: string, now: Date): Set<string> => {
+    const dates = new Set<string>();
+    const span = (from: number, to: number) => { for (let day = from; day <= to; day++) dates.add(shiftDays(now, day)); };
+    const toSunday = (7 - now.getDay()) % 7;
+    if (/\bnext week\b|следующ[а-я]*\s+недел/.test(text)) span(toSunday + 1, toSunday + 7);
+    if (/\bthis week\b|\bend of (?:the |this )?week\b|(?:до|к)\s+конц[ау]\s+(?:этой\s+)?недели|на\s+этой\s+неделе|(?:^|[^а-я])на\s+неделе(?![а-я])/.test(text)) span(0, toSunday);
+    if (/\bwithin (?:a|the|one|1) week\b|в\s+течение\s+(?:1\s+)?недели/.test(text)) span(0, 7);
+    const nextWeekend = /\bnext weekend\b|следующ[а-я]*\s+выходн/.test(text);
+    if (nextWeekend || /\bweekend\b|выходн(?:ые|ых|ым)(?![а-я])/.test(text)) {
+        if (toSunday > 0) span(toSunday - 1, toSunday);
+        else span(0, 0);
+        if (toSunday === 0 || nextWeekend) span(toSunday + 6, toSunday + 7);
+    }
+    return dates;
 };
 
 const MONTHS: RegExp[] = [
@@ -285,22 +465,57 @@ const monthNameDates = (text: string, now: Date): string[] => {
     return dates;
 };
 
+// A bare hour counts only right after "at"/"в"/"к"/"до"…: "в 8", "at 9".
+const TIME_PREPOSITION = /(?:^|[^a-zа-я])(?:at|by|around|until|till|before|after|from|в|во|к|ко|до|около|после|с|со)\s+$/;
+// …and only when no counted noun follows it ("в 2 магазина", "к 5 числу").
+const BARE_HOUR_FOLLOW = /^(?:\s*(?:$|[.,;!?)\n])|\s+(?:and|or|then|to|on|tomorrow|today|tonight|sharp|this|next|in|и|или|а|но|потом|затем|завтра|сегодня|утром|вечером|ночью|днем|по)(?![a-zа-я])|\s+[а-я]+(?:ть|ться|ти|тись|чь)(?![а-я]))/;
+const EVENING_CONTEXT = /tonight|evening|afternoon|вечер|ночью|днем/;
+const MORNING_CONTEXT = /morning|(?:^|[^а-я])утр/;
+
 /**
  * Times said in the source, as minutes since midnight: "15:00", "17.30",
- * "3:30 pm", "3 pm", "5 вечера", "10 o'clock", "noon"/"полдень", "midnight"/"полночь".
+ * "3:30 pm", "3 pm", "5 вечера", "в 9 часов", "10 o'clock", "at 9" (9:00 or
+ * 21:00), "tonight at 8" (20:00), "half past five", "noon"/"полдень",
+ * "midnight"/"полночь". Expects normalizedSource text.
  */
-const sourceTimes = (source: string): Set<number> => {
-    const text = normalizedSource(source);
+const sourceTimes = (normalized: string): Set<number> => {
+    // "через 3 дня" / "in 2 hours" are durations, not "3 pm" / "2 o'clock".
+    const text = normalized.replace(RU_RELATIVE, ' ').replace(EN_RELATIVE, ' ');
     const times = new Set<number>();
-    const pattern = /(?:^|[^\d.:])(\d{1,2})(?:[:.]([0-5]\d))?(?![\d:]|\.\d)\s*(a\.?\s?m\b\.?|p\.?\s?m\b\.?|утра|дня|вечера|ночи|o'?clock|час(?:а|ов)?(?![а-я]))?/g;
+    const pattern = new RegExp(`(^|[^\\d.:${CLOCK}])(${CLOCK}?)(\\d{1,2})(?:[:.]([0-5]\\d))?(?![\\d:]|\\.\\d)\\s*(a\\.?\\s?m\\b\\.?|p\\.?\\s?m\\b\\.?|утра|дня|вечера|ночи|o'?clock|час(?:а|ов|ам)?(?![а-я]))?`, 'g');
     for (const match of text.matchAll(pattern)) {
-        const hour = Number(match[1]);
-        const minute = Number(match[2] || 0);
-        const marker = (match[3] || '').replace(/[.\s]/g, '');
-        if (!match[2] && !marker) continue;
+        const hour = Number(match[3]);
+        const minute = Number(match[4] || 0);
+        const marker = (match[5] || '').replace(/[.\s]/g, '');
+        const at = (match.index as number) + match[1].length + match[2].length;
+        const end = at + match[3].length + (match[4] ? 3 : 0);
+        const preposition = TIME_PREPOSITION.test(text.slice(Math.max(0, at - 12), at));
         if (hour > 23) continue;
         const add = (h: number) => times.add(h * 60 + minute);
-        if (!marker) { add(hour); continue; }
+        if (!marker) {
+            const clock = match[2] === CLOCK;
+            if (clock || (preposition && BARE_HOUR_FOLLOW.test(text.slice(end)))) {
+                // "at 9", "в пять тридцать": morning or evening unless the
+                // words around say which.
+                if (hour > 12 || hour === 0) { add(hour); continue; }
+                const around = text.slice(Math.max(0, at - 30), end + 30);
+                const evening = EVENING_CONTEXT.test(around);
+                const morning = MORNING_CONTEXT.test(around);
+                if (hour === 12) {
+                    add(12);
+                    if (evening && !morning) add(0);
+                    continue;
+                }
+                if (!evening || morning) add(hour);
+                if (!morning || evening) add(hour + 12);
+            } else if (match[4]) {
+                add(hour);
+            }
+            continue;
+        }
+        // "2 часа", "3 дня", "3 ночи" are amounts unless a preposition makes
+        // them a time: "в 9 часов", "в 3 дня", "до 3 ночи".
+        if ((marker === 'дня' || marker === 'ночи' || marker.startsWith('час')) && !preposition) continue;
         if (hour > 12 || hour === 0) {
             // "17:30 вечера": already 24-hour.
             add(hour);
@@ -325,9 +540,14 @@ const sourceTimes = (source: string): Set<number> => {
     return times;
 };
 
-const timeOccursInSource = (time: string, source: string): boolean => {
+const timeOccursInSource = (date: string, time: string, source: string, now: Date): boolean => {
     const [hour, minute] = time.split(':').map(Number);
-    return sourceTimes(source).has(hour * 60 + minute);
+    const text = normalizedSource(source);
+    if (sourceTimes(text).has(hour * 60 + minute)) return true;
+    const [year, month, day] = date.split('-').map(Number);
+    const moment = new Date(year, month - 1, day, hour, minute).getTime();
+    return relativeOffsets(text).minutes.some((minutes) =>
+        Math.abs(moment - (now.getTime() + minutes * 60 * 1000)) <= RELATIVE_TIME_SLACK_MS);
 };
 
 /** Checklist items already in the note, normalized for comparison. Both word
