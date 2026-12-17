@@ -1583,5 +1583,10 @@
     "home": "Startbildschirm",
     "tile": "Schnelleinstellungen",
     "later": "Nicht jetzt"
+  },
+  "shareIntake": {
+    "failedTitle": "Datei konnte nicht geöffnet werden",
+    "unreadableFile": "Vaulto kann diese Datei nicht lesen. Speichere sie zuerst auf dem Gerät und teile sie dann erneut.",
+    "emptyFile": "Die Datei ist leer. Prüfe sie in der App, aus der du teilst, und versuche es erneut."
   }
 }

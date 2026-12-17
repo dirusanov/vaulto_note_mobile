@@ -1,13 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { StackActions } from '@react-navigation/native';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import i18n from 'i18next';
+import { appAlert } from '../components/AppAlert';
 import { navigationRef } from '../navigation/deepLinks';
 import { Sound } from './audioPlayback';
 import { haptics } from '../utils/haptics';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
-    | { kind: 'audio'; path: string; mimeType?: string | null; name?: string | null };
+    | { kind: 'audio'; path: string; mimeType?: string | null; name?: string | null }
+    // The shared file could not be copied: no permission on its URI, or it was empty.
+    | { kind: 'error'; reason?: 'unreadable' | 'empty' | string | null };
 
 const native = NativeModules.VaultoShareIntent as
     | { takePendingShare: () => Promise<SharedPayload | null> }
@@ -48,6 +52,16 @@ export const useShareIntake = (
                 // The navigator mounts a moment after the providers.
                 for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
                     await new Promise((resolve) => setTimeout(resolve, 100));
+                }
+                if (payload.kind === 'error') {
+                    haptics.warning();
+                    appAlert(
+                        i18n.t('shareIntake.failedTitle', 'Couldn’t open the shared file'),
+                        payload.reason === 'empty'
+                            ? i18n.t('shareIntake.emptyFile', 'The file is empty. Check it in the app you shared from and try again.')
+                            : i18n.t('shareIntake.unreadableFile', 'Vaulto couldn’t read this file. Save it to your device first, then share it again.'),
+                    );
+                    return;
                 }
                 if (payload.kind === 'text') {
                     const text = payload.text.trim();
