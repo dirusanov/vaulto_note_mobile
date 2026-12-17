@@ -640,6 +640,23 @@ test('parallel cloud operations wait for the same explicit decision and cancella
   assert.equal(dialogs.length, 1, 'a background retry never presents the permission dialog');
 });
 
+test('the "Transcribing…" pill is told while the permission question is on screen', async () => {
+  const { consent, dialogs } = cloudConsentHarness('android');
+  const seen = [];
+  const unsubscribe = consent.subscribeCloudAIConsentPrompt(open => seen.push(open));
+  assert.equal(consent.isCloudAIConsentPromptOpen(), false);
+  const asked = consent.requireCloudAIConsent();
+  await flushDialogs();
+  assert.equal(consent.isCloudAIConsentPromptOpen(), true);
+  dialogs[0][2][1].onPress();
+  await asked;
+  assert.equal(consent.isCloudAIConsentPromptOpen(), false);
+  // A dismissal after the answer changes nothing.
+  dialogs[0][3].onDismiss();
+  assert.deepEqual(seen, [true, false]);
+  unsubscribe();
+});
+
 test('custom destinations get their own grants and reset invalidates existing permission checks', async () => {
   const { consent, dialogs } = cloudConsentHarness('android');
   const host = consent.requireCloudAIConsent();

@@ -27,12 +27,34 @@ export class CloudAIProviderUnavailable extends Error {
     }
 }
 
+// Whether the permission question is on screen: the "Transcribing…" pill
+// waits behind it instead of counting time the person spends reading it.
+let promptOpen = false;
+const promptListeners = new Set<(open: boolean) => void>();
+const setPromptOpen = (open: boolean) => {
+    if (promptOpen === open) return;
+    promptOpen = open;
+    promptListeners.forEach((listener) => listener(open));
+};
+export const isCloudAIConsentPromptOpen = () => promptOpen;
+export function subscribeCloudAIConsentPrompt(listener: (open: boolean) => void): () => void {
+    promptListeners.add(listener);
+    return () => {
+        promptListeners.delete(listener);
+    };
+}
+
 function askPermission(message: string): Promise<boolean> {
     const title = i18n.t('cloudAIConsent.title', 'Allow cloud AI?');
     if (Platform.OS === 'web') {
         return Promise.resolve(typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`));
     }
-    return new Promise(resolve => {
+    setPromptOpen(true);
+    return new Promise<boolean>(answer => {
+        const resolve = (value: boolean) => {
+            setPromptOpen(false);
+            answer(value);
+        };
         appAlert(title, message, [
             { text: i18n.t('cloudAIConsent.cancel', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
             { text: i18n.t('cloudAIConsent.allow', 'Allow cloud AI'), onPress: () => resolve(true) },
