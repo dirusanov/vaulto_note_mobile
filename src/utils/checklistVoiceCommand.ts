@@ -16,7 +16,7 @@ const RICH_DATA_CHECKED_ATTR_REGEX = /data-checked=(["'])(true|false)\1/i;
 const RICH_BOOLEAN_CHECKED_ATTR_REGEX = /\schecked(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?/i;
 
 export const normalizeChecklistCommandText = (value: string): string =>
-    value
+    (value || '')
         .toLocaleLowerCase()
         .replace(/ /g, ' ')
         .replace(/[‘’ʼ]/g, "'")
@@ -185,7 +185,14 @@ const ITEM_STOP_WORDS = new Set([
     'и', 'в', 'во', 'на', 'с', 'со', 'для', 'к', 'по', 'за', 'из', 'у', 'о', 'об', 'а', 'или', 'ещё', 'еще', 'немного',
     'the', 'a', 'an', 'to', 'of', 'for', 'and', 'or', 'some', 'more', 'up',
 ]);
-const ITEM_UNIT_REGEX = /^(?:\d+(?:[.,]\d+)?|кг|г|гр|л|мл|шт|штук[аи]?|литр\w*|пачк\w*|бутылк\w*|упаковк\w*|банк[аи]|kg|g|lbs?|l|ml|pcs|packs?|bottles?|x\d*)$/;
+const ITEM_UNIT_REGEX = /^(?:\d+(?:[.,]\d+)?|кг|г|гр|л|мл|шт|штук[аи]?|кило|килограмм\p{L}*|грамм\p{L}*|литр\p{L}*|пачк\p{L}*|бутылк\p{L}*|упаковк\p{L}*|банк[аи]|kg|g|lbs?|l|ml|pcs|packs?|bottles?|x\d*)$/u;
+/** Amounts said as words: Whisper writes "два кило" as often as "2 кг". */
+const ITEM_NUMBER_WORDS = new Set([
+    'один', 'одна', 'одно', 'одну', 'два', 'две', 'двух', 'три', 'трёх', 'трех', 'четыре', 'четырёх', 'четырех',
+    'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять', 'десяток', 'дюжину', 'пол', 'полкило', 'полтора', 'полторы',
+    'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'dozen', 'half',
+]);
+const isQuantityWord = (word: string): boolean => ITEM_UNIT_REGEX.test(word) || ITEM_NUMBER_WORDS.has(word);
 /** An item that opens with what to do with the thing ("Купить помидоры", "Buy milk"). */
 const ITEM_LEAD_VERBS_EN = new Set([
     'buy', 'get', 'call', 'pay', 'send', 'pick', 'do', 'make', 'finish', 'order', 'book', 'take', 'grab',
@@ -199,7 +206,7 @@ const itemKeyWords = (itemText: string): string[] => {
     const rest = words.length > 1 && (isRussianInfinitive(words[0]) || ITEM_LEAD_VERBS_EN.has(words[0]))
         ? words.slice(1)
         : words;
-    const keys = rest.filter((word) => !ITEM_STOP_WORDS.has(word) && !ITEM_UNIT_REGEX.test(word));
+    const keys = rest.filter((word) => !ITEM_STOP_WORDS.has(word) && !isQuantityWord(word));
     return keys.length > 0 ? keys : words;
 };
 
@@ -241,14 +248,25 @@ type ChecklistMentions = {
 export const findMentionedChecklistItems = (content: string, transcript: string): ChecklistMentions => {
     const normalizedTranscript = normalizeChecklistCommandText(transcript);
     const transcriptWords = wordsOf(normalizedTranscript);
+    const exactForm = (word: string): string => word.replace(/ё/g, 'е');
+    const candidates = parseChecklistItemsForCommandFallback(content)
+        .filter((item) => !item.checked && item.text.length >= 2)
+        .map((item, order) => {
+            const keys = itemKeyWords(item.text);
+            const exact = keys.filter((key) => transcriptWords.some((word) => exactForm(word) === exactForm(key))).length;
+            return { item, keys, exact, order };
+        })
+        // One spoken word names one item: the fuller name ("молоко миндальное"
+        // over "молоко") and the exact form ("сырки" over "сыр") claim it first.
+        .sort((a, b) => b.keys.length - a.keys.length || b.exact - a.exact || a.order - b.order);
     const consumed = new Set<number>();
     const items: ParsedChecklistItem[] = [];
-    for (const item of parseChecklistItemsForCommandFallback(content)) {
-        if (item.checked || item.text.length < 2) continue;
-        const keys = itemKeyWords(item.text);
+    for (const { item, keys } of candidates) {
         const used: number[] = [];
+        const free = (i: number): boolean => !used.includes(i) && !consumed.has(i);
         for (const key of keys) {
-            const index = transcriptWords.findIndex((word, i) => !used.includes(i) && sameWordStem(word, key));
+            let index = transcriptWords.findIndex((word, i) => free(i) && exactForm(word) === exactForm(key));
+            if (index < 0) index = transcriptWords.findIndex((word, i) => free(i) && sameWordStem(word, key));
             if (index >= 0) used.push(index);
         }
         const required = keys.length <= 2 ? keys.length : keys.length - Math.floor(keys.length / 3);
@@ -296,9 +314,11 @@ export const resolveDirectChecklistCheckFallback = (content: string, transcript:
 /** Words a plain "I bought the tomatoes" may have besides the items and the done word. */
 const PURE_TICK_WORDS = new Set([
     'я', 'мы', 'уже', 'всё', 'все', 'вот', 'только', 'тоже', 'и', 'а', 'ну', 'сегодня', 'сейчас', 'наконец',
-    'это', 'их', 'его', 'её', 'ее', 'пункт', 'пункты',
+    'это', 'их', 'его', 'её', 'ее', 'пункт', 'пункты', 'как', 'что',
     'i', 'ive', 'we', 'weve', 'have', 'has', 'already', 'just', 'and', 'also', 'today', 'now', 'finally',
     'the', 'a', 'some', 'it', 'them', 'as', 'item', 'items', 'off',
+    // Hesitations Whisper keeps ("Э-э, купил молоко", "Uh, got the milk").
+    'э', 'ээ', 'эээ', 'эм', 'м', 'мм', 'хм', 'uh', 'um', 'umm', 'uhm', 'er', 'erm', 'hmm', 'mm',
 ]);
 const MAX_PURE_TICK_WORDS = 15;
 
@@ -314,8 +334,9 @@ export const resolvePureChecklistTick = (content: string, transcript: string): s
     const { items, residualWords } = findMentionedChecklistItems(content, normalizedTranscript);
     if (items.length === 0 || residualWords.length === 0) return null;
     if (!isChecklistCheckIntent(normalizedTranscript, residualWords.join(' '))) return null;
+    // An amount said with the item ("купил 2 кг помидоров") is part of naming it.
     const onlyDoneWords = residualWords.every((word) =>
-        PURE_TICK_WORDS.has(word) || RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word));
+        PURE_TICK_WORDS.has(word) || isQuantityWord(word) || RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word));
     return onlyDoneWords ? tickItems(content, items) : null;
 };
 

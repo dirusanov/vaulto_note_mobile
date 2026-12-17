@@ -278,6 +278,16 @@ const COMMANDS = [
   ['Добавь сыр и кофе', LIST_NOTE],
   ['Добавь в список сыр и кофе', PLAIN_NOTE],
   ['Можно добавить в список сыр и кофе', PLAIN_NOTE],
+  // As Whisper writes them: hesitations, "-ка", "чек лист" in two words, "пожалуйста" after the modal
+  ['Э-э, сделай из этого список покупок', PLAIN_NOTE],
+  ['Ну, эм, сделай чек-лист', PLAIN_NOTE],
+  ['Uh, make this a shopping list', PLAIN_NOTE],
+  ['Um, so, make a checklist', PLAIN_NOTE],
+  ['Сделай-ка список покупок', PLAIN_NOTE],
+  ['Ну-ка, сделай список', PLAIN_NOTE],
+  ['Сделай из этого чек лист', PLAIN_NOTE],
+  ['Можешь, пожалуйста, сделать список?', PLAIN_NOTE],
+  ['Ты можешь сделать из этого список?', PLAIN_NOTE],
 ];
 
 const LONG_DICTATION = Array.from({ length: 45 }, (_, i) => (i === 0 ? 'Сделай' : 'список')).join(' ');
@@ -316,6 +326,11 @@ const DICTATION = [
   ['Не надо переименовывать заметку', 'negated'],
   ['Никогда не добавляй сахар в список', 'negated'],
   ['Пожалуйста, не создавай чек-лист', 'negated'],
+  ['Э-э, не делай список', 'negated'],
+  ["Um, don't make a list", 'negated'],
+  ['Э-э, мне нужно составить список вещей', 'no_request'],
+  ['Uh, I need to make a list', 'no_request'],
+  ['Возьми чек и положи в папку', 'no_request'],
   // Length bounds
   ['Список', 'length'],
   [LONG_DICTATION, 'length'],

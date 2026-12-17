@@ -73,6 +73,12 @@ test('short phrases opening with an instruction read as requests', () => {
   assert.equal(looksLikeVoiceCommand('Please make a checklist'), true);
   assert.equal(looksLikeVoiceCommand('rename the note to Budget'), true);
   assert.equal(looksLikeVoiceCommand('Назови заметку Отпуск'), true);
+  // Whisper keeps hesitations and splits "-ка" off.
+  assert.equal(looksLikeVoiceCommand('Э-э, сделай из этого список покупок'), true);
+  assert.equal(looksLikeVoiceCommand('Ну, эм, сделай чек лист'), true);
+  assert.equal(looksLikeVoiceCommand('Uh, make this a shopping list'), true);
+  assert.equal(looksLikeVoiceCommand('Ну-ка, сделай список'), true);
+  assert.equal(voiceRequestKind('Сделай из этого чек лист'), 'checklist');
 });
 
 test('dictation is not mistaken for a request', () => {
