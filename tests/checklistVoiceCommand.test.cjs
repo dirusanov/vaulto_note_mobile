@@ -238,3 +238,21 @@ test('empty or missing input never throws', () => {
         }
     }
 });
+
+test('"пол" is an amount only before a unit: a stray "пол" does not tick, the floor item is still named (review 2026-12-17, 2.2)', () => {
+    const note = '- [ ] Купить молоко\n- [ ] Помыть пол\n- [ ] Купить пол кило сыра';
+    const ticked = (content) => (content || '').split('\n').filter((line) => line.includes('[x]')).map((line) => line.slice(6));
+    const shopping = '- [ ] Купить молоко\n- [ ] хлеб';
+    assert.equal(resolvePureChecklistTick(shopping, 'купил молоко пол'), null);
+    assert.equal(resolvePureChecklistTick(shopping, 'Пол купил молоко'), null);
+    assert.equal(resolveDirectChecklistCheckFallback(shopping, 'Пол купил молоко'), null);
+    // The floor item is named by "пол" like any other thing ("Помыть окна").
+    assert.equal(transcriptMentionsChecklistItem(note, 'Помыл пол'), true);
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Отметь пол')), ['Помыть пол']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Сделал пол')), ['Помыть пол']);
+    assert.equal(transcriptMentionsChecklistItem('- [ ] Купить молоко', 'Пол купил молоко'), true, 'names the milk, yet does not tick it');
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Купил молоко')), ['Купить молоко']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Купил пол кило сыра')), ['Купить пол кило сыра']);
+    assert.deepEqual(ticked(resolvePureChecklistTick('- [ ] сыр', 'Купил полкило сыра')), ['сыр']);
+    assert.deepEqual(ticked(resolvePureChecklistTick('- [ ] сыр', 'Купил пол кило сыра')), ['сыр']);
+});

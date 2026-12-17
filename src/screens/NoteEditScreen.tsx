@@ -1069,7 +1069,8 @@ export const NoteEditScreen = () => {
         setAgentNotice(notice);
         // It never blocks the note. The limit and AI hints go away on their own; a
         // request that was not carried out stays until the person inserts it,
-        // retries or closes it, so nothing they said disappears by itself.
+        // retries or closes it (leaving the note inserts it), so nothing they
+        // said disappears by itself.
         if (notice.kind !== 'command') {
             agentNoticeTimerRef.current = setTimeout(() => {
                 agentNoticeTimerRef.current = null;
@@ -3144,6 +3145,22 @@ export const NoteEditScreen = () => {
         );
     }, [buildInsertedTextForVariant, setVariantContentWithOptions]);
 
+    // A voice request the agent could not run waits in its notice for Insert as
+    // text or Retry. It may be dictation the guess took for a request ("So, put
+    // the chicken in the oven…"), so leaving the note must not drop it: it goes
+    // in as text first, as when a newer notice replaces it.
+    const insertPendingCommandBeforeExit = useCallback(async (): Promise<void> => {
+        const pending = agentNoticeRef.current;
+        if (pending?.kind !== 'command' || !pending.text) return;
+        agentNoticeRef.current = null;
+        dismissAgentNotice();
+        try {
+            await applyPlainTextToVariant(pending.variantId || activeVariantIdRef.current, pending.text);
+        } catch (error) {
+            console.warn('Failed to insert a request that was not run before leaving:', error);
+        }
+    }, [applyPlainTextToVariant, dismissAgentNotice]);
+
     const finalizePendingInsertionAsDictation = useCallback(async (
         variantId: string,
         recordingId?: string,
@@ -4760,6 +4777,7 @@ export const NoteEditScreen = () => {
                 };
 
                 await settleInlineEditorAudioForExit();
+                await insertPendingCommandBeforeExit();
 
                 try {
                     await prepareEditorSnapshotForExit();
@@ -4804,7 +4822,7 @@ export const NoteEditScreen = () => {
         });
 
         return unsubscribe;
-    }, [clearAgentSessionState, navigation, prepareEditorSnapshotForExit, resolveImprovementVariantTitle, saveNote, settleInlineEditorAudioForExit, showSaveFailedAlert]);
+    }, [clearAgentSessionState, insertPendingCommandBeforeExit, navigation, prepareEditorSnapshotForExit, resolveImprovementVariantTitle, saveNote, settleInlineEditorAudioForExit, showSaveFailedAlert]);
 
     useFocusEffect(
         useCallback(() => {
@@ -4886,6 +4904,7 @@ export const NoteEditScreen = () => {
 
     const handleBack = async () => {
         await settleInlineEditorAudioForExit();
+        await insertPendingCommandBeforeExit();
 
         try {
             await prepareEditorSnapshotForExit();

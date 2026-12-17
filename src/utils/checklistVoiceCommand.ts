@@ -245,10 +245,18 @@ const ITEM_UNIT_REGEX = /^(?:\d+(?:[.,]\d+)?|кг|г|гр|л|мл|шт|штук[
 /** Amounts said as words: Whisper writes "два кило" as often as "2 кг". */
 const ITEM_NUMBER_WORDS = new Set([
     'один', 'одна', 'одно', 'одну', 'два', 'две', 'двух', 'три', 'трёх', 'трех', 'четыре', 'четырёх', 'четырех',
-    'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять', 'десяток', 'дюжину', 'пол', 'полкило', 'полтора', 'полторы',
+    'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять', 'десяток', 'дюжину', 'полкило', 'полтора', 'полторы',
     'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'dozen', 'half',
 ]);
 const isQuantityWord = (word: string): boolean => ITEM_UNIT_REGEX.test(word) || ITEM_NUMBER_WORDS.has(word);
+/**
+ * "Пол" is half only before a unit ("пол кило сыра"); on its own it is the
+ * floor ("помыл пол") or a word Whisper misheard, and must not pass for an amount.
+ */
+const HALF_WORD = 'пол';
+const quantityFlags = (words: string[]): boolean[] =>
+    words.map((word, i) => isQuantityWord(word)
+        || (word === HALF_WORD && i + 1 < words.length && ITEM_UNIT_REGEX.test(words[i + 1])));
 /** An item that opens with what to do with the thing ("Купить помидоры", "Buy milk"). */
 const ITEM_LEAD_VERBS_EN = new Set([
     'buy', 'get', 'call', 'pay', 'send', 'pick', 'do', 'make', 'finish', 'order', 'book', 'take', 'grab',
@@ -262,7 +270,8 @@ const itemKeyWords = (itemText: string): string[] => {
     const rest = words.length > 1 && (isRussianInfinitive(words[0]) || ITEM_LEAD_VERBS_EN.has(words[0]))
         ? words.slice(1)
         : words;
-    const keys = rest.filter((word) => !ITEM_STOP_WORDS.has(word) && !isQuantityWord(word));
+    const quantity = quantityFlags(rest);
+    const keys = rest.filter((word, i) => !ITEM_STOP_WORDS.has(word) && !quantity[i]);
     return keys.length > 0 ? keys : words;
 };
 
@@ -304,6 +313,7 @@ type ChecklistMentions = {
 export const findMentionedChecklistItems = (content: string, transcript: string): ChecklistMentions => {
     const normalizedTranscript = normalizeChecklistCommandText(transcript);
     const transcriptWords = wordsOf(normalizedTranscript);
+    const transcriptQuantity = quantityFlags(transcriptWords);
     const exactForm = (word: string): string => word.replace(/ё/g, 'е');
     const candidates = parseChecklistItemsForCommandFallback(content)
         .filter((item) => !item.checked && item.text.length >= 2)
@@ -321,8 +331,10 @@ export const findMentionedChecklistItems = (content: string, transcript: string)
         const used: number[] = [];
         const free = (i: number): boolean => !used.includes(i) && !consumed.has(i);
         for (const key of keys) {
-            let index = transcriptWords.findIndex((word, i) => free(i) && exactForm(word) === exactForm(key));
-            if (index < 0) index = transcriptWords.findIndex((word, i) => free(i) && sameWordStem(word, key));
+            // An amount ("пол кило") does not name a thing ("Помыть пол").
+            const fits = (i: number): boolean => free(i) && (!transcriptQuantity[i] || isQuantityWord(key));
+            let index = transcriptWords.findIndex((word, i) => fits(i) && exactForm(word) === exactForm(key));
+            if (index < 0) index = transcriptWords.findIndex((word, i) => fits(i) && sameWordStem(word, key));
             if (index >= 0) used.push(index);
         }
         const required = keys.length <= 2 ? keys.length : keys.length - Math.floor(keys.length / 3);
@@ -374,8 +386,9 @@ export const resolvePureChecklistTick = (content: string, transcript: string): s
     if (items.length === 0 || residualWords.length === 0) return null;
     if (!isChecklistCheckIntent(normalizedTranscript, residualWords.join(' '))) return null;
     // An amount said with the item ("купил 2 кг помидоров") is part of naming it.
-    const onlyDoneWords = residualWords.every((word) =>
-        PURE_TICK_WORDS.has(word) || isQuantityWord(word) || isDoneWordForm(word));
+    const quantity = quantityFlags(residualWords);
+    const onlyDoneWords = residualWords.every((word, i) =>
+        PURE_TICK_WORDS.has(word) || quantity[i] || isDoneWordForm(word));
     if (!onlyDoneWords) return null;
     // Every named item must be one the done words can report, else the phrase
     // is about something else ("Мама купила хлеб" and "Позвонить маме").

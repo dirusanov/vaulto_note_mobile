@@ -52,12 +52,45 @@ const normalizeRequestText = (text: string): string =>
 const words = (text: string): string[] =>
     normalizeRequestText(text).match(/[\p{L}\p{N}']+/gu) ?? [];
 
+/**
+ * Openings that speak to the app ("please…", "Vaulto, …"): the request after
+ * them is read as on its own. Any other filler is a hesitation or a linking
+ * word ("So, put the chicken in…", "Э-э, добавь соль по вкусу…", "Так, добавь
+ * соль"), which dictated instructions start with as often as requests do.
+ */
+const ADDRESS_OPENINGS = new Set([
+    'please', 'hey', 'vaulto', 'пожалуйста', 'bitte', 'por', 'favor', 's\'il', 'te', 'plaît',
+]);
+
+/** Words that name the note itself as what the request is about. */
+const NOTE_STEMS = ['note', 'заметк', 'notiz', 'nota'];
+
+/**
+ * Whether the request names what in the note it changes: a list, an item, the
+ * title, the note ("add milk to the list", "добавь пункт…", "переименуй
+ * заметку…"). "Add salt to taste" and "turn left" name nothing of the kind.
+ */
+const addressesNote = (transcript: string, verb: string, rest: string[]): boolean => {
+    if (RENAME_VERBS.has(verb)) return true;
+    if (NAMING_VERBS.has(verb) && NOTE_OBJECTS.has(rest[0] ?? '')) return true;
+    const tokens = normalizeRequestText(transcript).match(/[\p{L}\p{N}'’-]+/gu) ?? [];
+    return hasStem(tokens, TARGET_STEMS) || hasStem(tokens, NOTE_STEMS);
+};
+
 export const looksLikeVoiceCommand = (transcript: string): boolean => {
     const all = words(transcript || '');
     if (all.length < 2 || all.length > MAX_COMMAND_WORDS) return false;
     let index = 0;
-    while (index < all.length && index < 3 && LEADING_FILLER.has(all[index])) index += 1;
-    return COMMAND_VERBS.has(all[index] ?? '');
+    let hesitant = false;
+    while (index < all.length && index < 3 && LEADING_FILLER.has(all[index])) {
+        if (!ADDRESS_OPENINGS.has(all[index])) hesitant = true;
+        index += 1;
+    }
+    const verb = all[index] ?? '';
+    if (!COMMAND_VERBS.has(verb)) return false;
+    // After a hesitation only a request about the note or its list counts: a
+    // dictated instruction must not be taken for one and kept out of the note.
+    return !hesitant || addressesNote(transcript, verb, all.slice(index + 1));
 };
 
 // ─── On-device request gate ──────────────────────────────────────────────────
