@@ -116,6 +116,8 @@ const NEGATION_PATTERNS: RegExp[] = [
     /\b(?:don'?t|do not|doesn'?t|won'?t|will not|shouldn'?t|should not|never|no need to|not going to)\s+(?:need to\s+|have to\s+|yet\s+)?(?!forget\b)([a-z]+)/g,
 ];
 
+const RUSSIAN_PAST_TENSE = /[аеиоуыя]л(?:а|и|о|ся|ась|ись|ось)?$/;
+
 /** Clauses with a negated verb, as [verb stem, clause words]. */
 const negatedClauses = (source: string): Array<{ verb: string; words: Set<string> }> => {
     const result: Array<{ verb: string; words: Set<string> }> = [];
@@ -124,6 +126,9 @@ const negatedClauses = (source: string): Array<{ verb: string; words: Set<string
         for (const pattern of NEGATION_PATTERNS) {
             pattern.lastIndex = 0;
             for (const match of clause.matchAll(pattern)) {
+                // "ещё не позвонил / не отправили" says it is not done yet: the
+                // task is still open, unlike "не звони" or "не надо звонить".
+                if (RUSSIAN_PAST_TENSE.test(match[1])) continue;
                 result.push({ verb: stem(match[1]), words: new Set(wordsOf(clause).map(stem)) });
             }
         }
@@ -217,9 +222,12 @@ const normalizedSource = (source: string): string => source.normalize('NFKC').to
 const dateOccursInSource = (date: string, source: string, now: Date): boolean => {
     const text = normalizedSource(source);
     if (text.includes(date)) return true;
-    for (const match of text.matchAll(/\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b/g)) {
-        if (`${match[3]}-${pad(Number(match[2]))}-${pad(Number(match[1]))}` === date) return true;
+    for (const match of text.matchAll(/\b(\d{1,2})([./])(\d{1,2})[./](\d{4})\b/g)) {
+        if (`${match[4]}-${pad(Number(match[3]))}-${pad(Number(match[1]))}` === date) return true;
+        // "1/2/2027" is January 2 in US notes.
+        if (match[2] === '/' && `${match[4]}-${pad(Number(match[1]))}-${pad(Number(match[3]))}` === date) return true;
     }
+    if (monthNameDates(text, now).includes(date)) return true;
     const addDays = (days: number): string => {
         const result = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         result.setDate(result.getDate() + days);
@@ -227,8 +235,8 @@ const dateOccursInSource = (date: string, source: string, now: Date): boolean =>
     };
     const relative: Array<[number, RegExp]> = [
         [2, /\bday after tomorrow\b|послезавтра|übermorgen|pasado mañana|après-demain|depois de amanhã|بعد غد|明後日|后天/],
-        [1, /\btomorrow\b|(?:^|[^а-я])завтра(?![а-я])|\bmorgen\b|\bmañana\b|\bdemain\b|\bamanhã\b|غدًا|غدا|明日|明天/],
-        [0, /\btoday\b|сегодня|\bheute\b|\bhoy\b|\baujourd'hui\b|\bhoje\b|اليوم|今日|今天/],
+        [1, /\btomorrow\b|(?:^|[^а-я])завтра(?:шн[а-я]*)?(?![а-я])|\bmorgen\b|\bmañana\b|\bdemain\b|\bamanhã\b|غدًا|غدا|明日|明天/],
+        [0, /\btoday\b|\btonight\b|\bthis (?:morning|afternoon|evening)\b|сегодня|\bheute\b|\bhoy\b|\baujourd'hui\b|\bhoje\b|اليوم|今日|今天/],
     ];
     // Remove the longer phrase before looking for its shorter "tomorrow" part.
     let remainder = text;
@@ -250,10 +258,76 @@ const dateOccursInSource = (date: string, source: string, now: Date): boolean =>
     return weekdays.some((pattern, day) => pattern.test(text) && addDays((day - now.getDay() + 7) % 7 || 7) === date);
 };
 
+const MONTHS: RegExp[] = [
+    /^(?:jan(?:uary)?|январ[яь])$/, /^(?:feb(?:ruary)?|феврал[яь])$/, /^(?:mar(?:ch)?|марта?)$/,
+    /^(?:apr(?:il)?|апрел[яь])$/, /^(?:may|ма[яй])$/, /^(?:june?|июн[яь])$/, /^(?:july?|июл[яь])$/,
+    /^(?:aug(?:ust)?|августа?)$/, /^(?:sep(?:t|tember)?|сентябр[яь])$/, /^(?:oct(?:ober)?|октябр[яь])$/,
+    /^(?:nov(?:ember)?|ноябр[яь])$/, /^(?:dec(?:ember)?|декабр[яь])$/,
+];
+const MONTH_WORD = '([a-z]+|[а-я]+)';
+const DAY = '(\\d{1,2})(?:st|nd|rd|th|-?(?:го|е|ое))?';
+const YEAR = '(?:,?\\s+(\\d{4}))?';
+
+/** "December 31", "31 декабря", "31st of December 2027": a year-less date is the next one from today. */
+const monthNameDates = (text: string, now: Date): string[] => {
+    const today = localDateString(now);
+    const dates: string[] = [];
+    const add = (dayText: string, monthText: string, yearText?: string) => {
+        const month = MONTHS.findIndex((pattern) => pattern.test(monthText));
+        const day = Number(dayText);
+        if (month < 0 || day < 1 || day > 31) return;
+        const at = (year: number) => `${year}-${pad(month + 1)}-${pad(day)}`;
+        if (yearText) dates.push(at(Number(yearText)));
+        else dates.push(at(now.getFullYear()) >= today ? at(now.getFullYear()) : at(now.getFullYear() + 1));
+    };
+    for (const match of text.matchAll(new RegExp(`(?:^|[^\\d])${DAY}\\s+(?:of\\s+)?${MONTH_WORD}\\.?${YEAR}`, 'g'))) add(match[1], match[2], match[3]);
+    for (const match of text.matchAll(new RegExp(`(?:^|[^a-z])([a-z]+)\\.?\\s+(?:the\\s+)?${DAY}(?!\\d|:)${YEAR}`, 'g'))) add(match[2], match[1], match[3]);
+    return dates;
+};
+
+/**
+ * Times said in the source, as minutes since midnight: "15:00", "17.30",
+ * "3:30 pm", "3 pm", "5 вечера", "10 o'clock", "noon"/"полдень", "midnight"/"полночь".
+ */
+const sourceTimes = (source: string): Set<number> => {
+    const text = normalizedSource(source);
+    const times = new Set<number>();
+    const pattern = /(?:^|[^\d.:])(\d{1,2})(?:[:.]([0-5]\d))?(?![\d:]|\.\d)\s*(a\.?\s?m\b\.?|p\.?\s?m\b\.?|утра|дня|вечера|ночи|o'?clock|час(?:а|ов)?(?![а-я]))?/g;
+    for (const match of text.matchAll(pattern)) {
+        const hour = Number(match[1]);
+        const minute = Number(match[2] || 0);
+        const marker = (match[3] || '').replace(/[.\s]/g, '');
+        if (!match[2] && !marker) continue;
+        if (hour > 23) continue;
+        const add = (h: number) => times.add(h * 60 + minute);
+        if (!marker) { add(hour); continue; }
+        if (hour > 12 || hour === 0) {
+            // "17:30 вечера": already 24-hour.
+            add(hour);
+        } else if (marker === 'am') {
+            add(hour % 12);
+        } else if (marker === 'pm' || marker === 'вечера') {
+            add(hour % 12 + 12);
+        } else if (marker === 'дня') {
+            add(hour === 12 || hour >= 7 ? hour : hour + 12);
+        } else if (marker === 'ночи') {
+            add(hour === 12 ? 0 : hour >= 6 ? hour + 12 : hour);
+        } else if (marker === 'утра') {
+            add(hour === 12 ? 0 : hour);
+        } else {
+            // "в 9 часов", "10 o'clock": morning or evening.
+            add(hour % 12);
+            add(hour % 12 + 12);
+        }
+    }
+    if (/\bnoon\b|\bmidday\b|полд[ен]/.test(text)) times.add(12 * 60);
+    if (/\bmidnight\b|полноч/.test(text)) times.add(0);
+    return times;
+};
+
 const timeOccursInSource = (time: string, source: string): boolean => {
     const [hour, minute] = time.split(':').map(Number);
-    return Array.from(normalizedSource(source).matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g))
-        .some((match) => Number(match[1]) === hour && Number(match[2]) === minute);
+    return sourceTimes(source).has(hour * 60 + minute);
 };
 
 /** Checklist items already in the note, normalized for comparison. Both word

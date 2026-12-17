@@ -97,3 +97,45 @@ test('google calendar fallback url', () => {
     assert.equal(googleCalendarUrl(taskToCalendarEvent(timed)), 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=Ship%20v2%20%26%20QA&dates=20261001T140000/20261001T150000');
     assert.ok(googleCalendarUrl(taskToCalendarEvent(allDay), 'From note').endsWith('dates=20261003/20261004&details=From%20note'));
 });
+
+// Voice notes (Whisper) say times and dates the way people speak them; a
+// correct model answer must not be thrown away by the source check.
+const resolve = (source, date, time, now = new Date(2026, 11, 17, 10, 0) /* Thursday */) => {
+    const [task] = parseExtractedTasks(JSON.stringify({ tasks: [{ title: source.split(' ').slice(0, 2).join(' '), date, time }] }), source, now);
+    return [task.date, task.time];
+};
+
+test('12-hour and spoken times keep the time the note said', () => {
+    assert.deepEqual(resolve('Call Anna on Tuesday at 3:30 PM.', '2026-12-22', '15:30'), ['2026-12-22', '15:30']);
+    assert.deepEqual(resolve('Call Anna on Tuesday at 3:30 p.m.', '2026-12-22', '15:30'), ['2026-12-22', '15:30']);
+    assert.deepEqual(resolve('Call Anna next Tuesday at 3 pm.', '2026-12-22', '15:00'), ['2026-12-22', '15:00']);
+    assert.deepEqual(resolve('Call Anna tomorrow at 9:00am.', '2026-12-18', '09:00'), ['2026-12-18', '09:00']);
+    assert.deepEqual(resolve('Call Anna tomorrow at 12:15 a.m.', '2026-12-18', '00:15'), ['2026-12-18', '00:15']);
+    assert.deepEqual(resolve('Call Anna tomorrow at noon.', '2026-12-18', '12:00'), ['2026-12-18', '12:00']);
+    assert.deepEqual(resolve("Call Anna tomorrow at 10 o'clock.", '2026-12-18', '10:00'), ['2026-12-18', '10:00']);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 5 вечера.', '2026-12-18', '17:00'), ['2026-12-18', '17:00']);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 9 утра.', '2026-12-18', '09:00'), ['2026-12-18', '09:00']);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 11 ночи.', '2026-12-18', '23:00'), ['2026-12-18', '23:00']);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 9 часов.', '2026-12-18', '09:00'), ['2026-12-18', '09:00']);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 17.30.', '2026-12-18', '17:30'), ['2026-12-18', '17:30']);
+    // The 24-hour reading of "3:30 pm" and numbers that are not times stay rejected.
+    assert.deepEqual(resolve('Call Anna on Tuesday at 3:30 PM.', '2026-12-22', '03:30'), ['2026-12-22', null]);
+    assert.deepEqual(resolve('Купить завтра 2 литра молока.', '2026-12-18', '02:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Купить молоко завтра к 23.10.2026.', '2026-12-18', '23:10'), ['2026-12-18', null]);
+});
+
+test('"tonight", "завтрашний", month names and US dates keep the date the note said', () => {
+    assert.deepEqual(resolve('Call Anna tonight.', '2026-12-17', null), ['2026-12-17', null]);
+    assert.deepEqual(resolve('Call Anna this evening at 8 pm.', '2026-12-17', '20:00'), ['2026-12-17', '20:00']);
+    assert.deepEqual(resolve('Завтрашний созвон перенести.', '2026-12-18', null), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Pay rent on December 31.', '2026-12-31', null), ['2026-12-31', null]);
+    assert.deepEqual(resolve('Pay rent on January 2nd.', '2027-01-02', null), ['2027-01-02', null]);
+    assert.deepEqual(resolve('Pay rent on the 2nd of January 2027.', '2027-01-02', null), ['2027-01-02', null]);
+    assert.deepEqual(resolve('Оплатить аренду 31 декабря.', '2026-12-31', null), ['2026-12-31', null]);
+    assert.deepEqual(resolve('Оплатить аренду 5 мая 2027 года.', '2027-05-05', null), ['2027-05-05', null]);
+    assert.deepEqual(resolve('Pay rent on 1/2/2027.', '2027-01-02', null), ['2027-01-02', null]);
+    // A year-less date that already passed means next year, not the past.
+    assert.deepEqual(resolve('Оплатить аренду 3 декабря.', '2026-12-03', null), [null, null]);
+    assert.deepEqual(resolve('Оплатить аренду 3 декабря.', '2027-12-03', null), ['2027-12-03', null]);
+    assert.deepEqual(resolve('Pay rent on December 31.', '2026-12-30', null), [null, null]);
+});

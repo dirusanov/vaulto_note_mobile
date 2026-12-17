@@ -92,3 +92,12 @@ test('without a source (no note text) parsing behaves as before', () => {
     assert.equal(tasks[0].title, 'Buy milk, milk, dairy');
     assert.equal(tasks[0].quote, null);
 });
+
+test('"ещё не позвонил, надо позвонить" is an open task, not a negated one', () => {
+    assert.ok(!isNegatedInSource('Позвонить сантехнику', 'Я ещё не позвонил сантехнику, надо позвонить завтра.'));
+    assert.ok(!isNegatedInSource('Отправить отчёт Маше', 'Отчёт Маше я так и не отправил, нужно отправить сегодня.'));
+    assert.ok(!isNegatedInSource('Оплатить счёт', 'Счёт ещё не оплатили, оплатить до пятницы.'));
+    // Imperative negations are still dropped.
+    assert.ok(isNegatedInSource('Отправить письмо', 'Письмо не отправляй.'));
+    assert.ok(isNegatedInSource('Звонить Пете', 'Пете не надо звонить.'));
+});
