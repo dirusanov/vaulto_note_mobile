@@ -46,6 +46,12 @@ function audioStore() {
     '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => {} },
     '../utils/audioFormat': format,
     '../utils/recordingClock': load('src/utils/recordingClock.ts'),
+    '../utils/recordingRecovery': load('src/utils/recordingRecovery.ts'),
+    './recordingJournal': {
+      loadRecoveryState: async () => ({ sessions: [], handled: {} }),
+      noteRecordingHandled: async () => {},
+      noteRecordingPart: async () => {},
+    },
     '../crypto/encryption': {
       encrypt: async value => `sealed:${value}`,
       decrypt: async value => { assert.ok(value.startsWith('sealed:')); return value.slice(7); },
