@@ -123,3 +123,86 @@ test('searchSnippet shows the line a word was found on when the card does not', 
     // Russian with ё.
     assert.ok(searchSnippet('Список\nЕщё позвонить Алёне', listSearchTerms('алене'), 'Список').includes('Алёне'));
 });
+
+const top = (list, question) => rankNotesForQuestion(list, question)[0];
+const matchedIds = (list, question) => rankNotesForQuestion(list, question).filter((r) => r.score > 0).map((r) => r.id);
+
+test('short words match their other forms', () => {
+    const list = [
+        { id: 'masha', title: '', text: 'Купить подарок Маше на выходных', updatedAt: '2026-09-01' },
+        { id: 'bank', title: 'Дела', text: 'Заблокировали карту в банке, позвонить', updatedAt: '2026-09-02' },
+        { id: 'georgia', title: 'Отпуск', text: 'Летим в Грузии в октябре, Тбилиси и Батуми', updatedAt: '2026-09-03' },
+        { id: 'plans', title: 'Weekend plans', text: 'Hike on Saturday, cinema on Sunday', updatedAt: '2026-09-04' },
+        { id: 'other', title: 'Misc', text: 'nothing relevant here at all', updatedAt: '2026-09-10' },
+    ];
+    assert.equal(top(list, 'Что подарить Маша?').id, 'masha');
+    assert.equal(top(list, 'Что с банком?').id, 'bank');
+    assert.equal(top(list, 'Что за банк?').id, 'bank');
+    assert.equal(top(list, 'Когда летим в Грузия?').id, 'georgia');
+    assert.equal(top(list, 'What is my weekend plan?').id, 'plans');
+    assert.equal(top(list, 'my plans').id, 'plans');
+    assert.ok(top(list, 'Что подарить Маша?').score > 0);
+});
+
+test('cutting endings does not join different words', () => {
+    const list = [
+        { id: 'car', title: '', text: 'Отвезти машину в сервис', updatedAt: '2026-09-01' },
+        { id: 'not', title: '', text: 'I do not remember the code', updatedAt: '2026-09-02' },
+        { id: 'tim', title: '', text: 'Call Tim tomorrow', updatedAt: '2026-09-03' },
+        { id: 'who', title: '', text: 'Кто придёт завтра', updatedAt: '2026-09-04' },
+    ];
+    assert.deepEqual(matchedIds(list, 'Маша'), []);
+    assert.deepEqual(matchedIds(list, 'notes'), []);
+    assert.deepEqual(matchedIds(list, 'times'), []);
+    assert.deepEqual(matchedIds(list, 'кот'), []);
+});
+
+test('short abbreviations are kept and matched as whole words', () => {
+    assert.deepEqual(queryTerms('Что я писал про ИИ?'), ['писал', 'ии']);
+    assert.deepEqual(queryTerms('PR and UI review'), ['pr', 'ui', 'review']);
+    assert.deepEqual(queryTerms('Когда у Оли ДР?'), ['оли', 'др']);
+    const list = [
+        { id: 'pr', title: '', text: 'Review the PR before Friday', updatedAt: '2026-09-01' },
+        { id: 'project', title: '', text: 'Project kickoff, print the slides', updatedAt: '2026-09-05' },
+        { id: 'ai', title: '', text: 'Идеи про ИИ-агентов для заметок', updatedAt: '2026-09-02' },
+        { id: 'bday', title: 'ДР Оли', text: 'Купить торт', updatedAt: '2026-09-03' },
+    ];
+    assert.deepEqual(matchedIds(list, 'PR'), ['pr']);
+    assert.deepEqual(matchedIds(list, 'ИИ'), ['ai']);
+    assert.equal(top(list, 'Когда ДР у Оли?').id, 'bday');
+});
+
+test('numbers match whole numbers only', () => {
+    const list = [
+        { id: 'three', title: '', text: 'Room 3, second floor', updatedAt: '2026-09-01' },
+        { id: 'thirty', title: '', text: 'Pay 30 dollars, then 300 more', updatedAt: '2026-09-05' },
+    ];
+    assert.deepEqual(matchedIds(list, 'room 3'), ['three']);
+    assert.deepEqual(matchedIds(list, '3'), ['three']);
+    assert.deepEqual(matchedIds(list, '30'), ['thirty']);
+});
+
+test('a long note repeating one word does not beat a short note answering the question', () => {
+    const list = [
+        { id: 'long', title: 'Budget log', text: 'budget review. '.repeat(60), updatedAt: '2026-09-10' },
+        { id: 'short', title: '', text: 'Lisbon trip budget: 1200 euros for hotel and flights', updatedAt: '2026-09-01' },
+    ];
+    assert.equal(top(list, 'What is the budget for the Lisbon trip?').id, 'short');
+});
+
+test('long notes contribute the passage covering most of the question', () => {
+    const text = `${'Budget item discussed. '.repeat(80)}Decision: Lisbon trip budget approved at 1200. ${'Other notes. '.repeat(80)}`;
+    const excerpt = excerptForQuestion(text, 'budget for the Lisbon trip', 400);
+    assert.ok(excerpt.includes('Lisbon trip budget approved'), excerpt);
+});
+
+test('duplicate notes are sent once, title-only notes are kept', () => {
+    const list = [
+        { id: 'a', title: 'Call the bank', text: '', updatedAt: '2026-09-03' },
+        { id: 'b', title: 'Hotel', text: 'Lisbon hotel booked', updatedAt: '2026-09-02' },
+        { id: 'c', title: 'Hotel', text: 'Lisbon hotel booked', updatedAt: '2026-09-01' },
+    ];
+    const ids = buildNoteSources(list, 'lisbon hotel bank').map((s) => s.id);
+    assert.ok(ids.includes('a'));
+    assert.equal(ids.filter((id) => id === 'b' || id === 'c').length, 1);
+});
