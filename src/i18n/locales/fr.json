@@ -1615,5 +1615,22 @@
     "save": "Enregistrer comme note",
     "delete": "Supprimer",
     "later": "Plus tard"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Transcription…",
+      "waitingNetwork": "En attente de réseau · audio enregistré",
+      "failed": "Échec de la transcription · audio enregistré",
+      "needsModel": "Audio enregistré · modèle vocal requis",
+      "queued": "Audio enregistré · ouvrez pour le texte"
+    },
+    "note": {
+      "waitingNetwork": "En attente de réseau. L’enregistrement est sauvegardé sur ce téléphone ; le texte apparaîtra dès que vous serez en ligne.",
+      "failed": "Échec de la transcription. L’enregistrement est sauvegardé sur ce téléphone ; rien n’est perdu.",
+      "needsModel": "L’enregistrement est sauvegardé. Cette note n’est transcrite que sur ce téléphone : téléchargez le modèle vocal pour obtenir le texte.",
+      "queued": "L’enregistrement est sauvegardé. Le texte n’est pas encore prêt."
+    },
+    "retry": "Réessayer",
+    "onDevice": "Transcrire sur ce téléphone"
   }
 }

@@ -1608,5 +1608,22 @@
     "save": "Als Notiz speichern",
     "delete": "Löschen",
     "later": "Später"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Wird transkribiert…",
+      "waitingNetwork": "Wartet auf Netz · Audio gespeichert",
+      "failed": "Transkription fehlgeschlagen · Audio gespeichert",
+      "needsModel": "Audio gespeichert · Sprachmodell nötig",
+      "queued": "Audio gespeichert · öffnen für Text"
+    },
+    "note": {
+      "waitingNetwork": "Wartet auf Netz. Die Aufnahme ist auf diesem Telefon gespeichert; der Text erscheint, sobald du online bist.",
+      "failed": "Transkription fehlgeschlagen. Die Aufnahme ist auf diesem Telefon gespeichert; nichts ist verloren.",
+      "needsModel": "Die Aufnahme ist gespeichert. Diese Notiz wird nur auf diesem Telefon transkribiert: Lade das Sprachmodell, um den Text zu erhalten.",
+      "queued": "Die Aufnahme ist gespeichert. Der Text ist noch nicht fertig."
+    },
+    "retry": "Erneut versuchen",
+    "onDevice": "Auf diesem Telefon transkribieren"
   }
 }

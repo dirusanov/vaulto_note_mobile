@@ -84,7 +84,10 @@ import { notesPendingDelete } from '../utils/notesPendingDelete';
 import { AudioService, AudioRecording } from '../services/AudioService';
 import { forgetSilentRecording, markRecordingSilent, silentRecordingPaths } from '../services/silentRecordings';
 import { currentLocalOwner } from '../utils/localOwner';
-import { enqueuePendingTranscription, getPendingTranscriptions, removePendingTranscription } from '../services/pendingTranscriptions';
+import { beginTranscription, enqueuePendingTranscription, getPendingTranscriptions, markPendingTranscriptionFailed, removePendingTranscription } from '../services/pendingTranscriptions';
+import { usePendingTranscriptions } from '../hooks/useRecordingStatus';
+import { noteRecordingStatuses, recordingFailureFor } from '../utils/recordingStatus';
+import { useSettledVisibility } from '../components/statusPill';
 import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionResult } from '../services/meetingTranscription';
 import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, ON_DEVICE_MODEL_REQUIRED } from '../services/TranscriptionService';
 import { getCryptoMode } from '../crypto/encryption';
@@ -219,7 +222,7 @@ import { getOfflineStatus } from '../services/offlineMode';
 import { isDeviceOffline } from '../utils/connectivity';
 import { contentDateOf } from '../utils/contentDate';
 import { takeSlowTranscriptionHint } from '../services/localSpeechSpeed';
-import NetInfo from '@react-native-community/netinfo';
+import NetInfo, { useNetInfo } from '@react-native-community/netinfo';
 import { cancelTaskReminder, getNoteReminderTitles, scheduleTaskReminder } from '../services/notifications';
 import { appAlert } from '../components/AppAlert';
 import { showMicPermissionDenied } from '../utils/micPermission';
@@ -6317,6 +6320,7 @@ export const NoteEditScreen = () => {
 
             // 1. TRY TO TRANSCRIBE (But don't fail if it doesn't work)
             earlyTranscribingShown = false;
+            let endActiveTranscription: (() => void) | null = null;
             try {
                 if (!shouldTranscribe) {
                     const skipReason = skippedOffline
@@ -6327,6 +6331,8 @@ export const NoteEditScreen = () => {
                     transcription = { success: false, text: '', error: 'Transcription disabled' };
                 } else {
                     setTrackedIsTranscribing(true);
+                    // The notes list shows "Transcribing…" on this note meanwhile.
+                    endActiveTranscription = beginTranscription(voiceId);
                     transcription = recording.meeting && meetingParts && meetingParts.length > 1
                         ? await transcribeMeetingSegments(meetingParts, protectedNote, voiceId, meetingPartsEncrypted)
                         : await transcribeAudio(recording.uri, undefined, { onDeviceOnly: protectedNote, idempotencyKey: voiceId, onMode: (mode) => setTranscribingOnDevice(mode === 'device') });
@@ -6339,6 +6345,7 @@ export const NoteEditScreen = () => {
                 transcription = { success: false, text: '', error: 'Unexpected transcription error' };
             } finally {
                 setTrackedIsTranscribing(false);
+                endActiveTranscription?.();
             }
 
             // The note may have moved from a provisional id to the guest while the
@@ -6438,6 +6445,15 @@ export const NoteEditScreen = () => {
                     transcription.error === ON_DEVICE_MODEL_REQUIRED;
 
                 const deviceOffline = skippedOffline || (isNetworkError(transcription.error) && await isDeviceOffline());
+                // Kept with the queued recording, so the list and the note can say where its text is.
+                if (ownerId) {
+                    void markPendingTranscriptionFailed(ownerId, currentNoteId, voiceId, recordingFailureFor({
+                        offline: deviceOffline,
+                        networkError: isNetworkError(transcription.error),
+                        limitOrAuth: isAuthOrQuotaError,
+                        modelRequired: transcription.error === ON_DEVICE_MODEL_REQUIRED,
+                    })).catch(() => undefined);
+                }
                 if (deviceOffline) {
                     // Not an error from the user's point of view: the audio is kept,
                     // and transcribed when the network is back.
@@ -7561,12 +7577,13 @@ export const NoteEditScreen = () => {
 
     // Returns whether recognition finished (including a successful empty answer). `silent` (the automatic retry
     // once the network is back) shows no error: the recording simply stays queued.
-    const handleRetryTranscription = async (recording?: VoiceRecording, options: { silent?: boolean; variantId?: string; micMode?: MicInputMode; segments?: string[]; segmentsEncrypted?: boolean } = {}): Promise<boolean> => {
+    const handleRetryTranscription = async (recording?: VoiceRecording, options: { silent?: boolean; variantId?: string; micMode?: MicInputMode; segments?: string[]; segmentsEncrypted?: boolean; onDevice?: boolean } = {}): Promise<boolean> => {
         const targetRecording = recording
             || voiceRecordings.find((rec) => rec.id === playingRecordingId)
             || voiceRecordings[0];
         if (!targetRecording) return false;
-        const onDeviceOnly = isProtectedRef.current || await getOnDeviceTranscription();
+        // `onDevice`: "Transcribe on this phone" for this one recording.
+        const onDeviceOnly = !!options.onDevice || isProtectedRef.current || await getOnDeviceTranscription();
         setTranscribingOnDevice(onDeviceOnly || await isOnDeviceTranscriptionActive());
         // Local speech does not need permission to send text to a cloud AI.
         if (!onDeviceOnly && !(await isOnDeviceTranscriptionActive()) && !(await requestPrivateAIConsent(!options.silent))) return false;
@@ -7575,6 +7592,18 @@ export const NoteEditScreen = () => {
         setTrackedIsTranscribing(true);
         setTranscribingRecordingId(targetRecording.id);
         setRecordingOutcomeStatus(targetRecording.id, 'Transcribing...');
+        const endActiveTranscription = beginTranscription(targetRecording.id);
+        const failureOwner = userId ? currentLocalOwner(userId) : null;
+        const rememberFailure = async (error?: string) => {
+            if (!failureOwner) return;
+            const networkError = isNetworkError(error);
+            await markPendingTranscriptionFailed(failureOwner, targetRecording.note_id, targetRecording.id, recordingFailureFor({
+                offline: networkError && await isDeviceOffline(),
+                networkError,
+                limitOrAuth: /quota|limit|trial|credit|403|sign in|auth/i.test(error || ''),
+                modelRequired: error === ON_DEVICE_MODEL_REQUIRED,
+            })).catch(() => undefined);
+        };
         let sourceUri: string | undefined;
         try {
             sourceUri = options.segments?.length ? undefined : await AudioService.readAudioFile(targetRecording.file_path, `transcription_${targetRecording.id}`);
@@ -7584,6 +7613,7 @@ export const NoteEditScreen = () => {
 
             if (!transcription.success) {
                 setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
+                await rememberFailure(transcription.error);
                 if (!options.silent) {
                     if (transcription.error === ON_DEVICE_MODEL_REQUIRED) {
                         promptOnDeviceModelRequired();
@@ -7682,11 +7712,13 @@ export const NoteEditScreen = () => {
             return true;
         } catch (error: any) {
             setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
+            await rememberFailure(String(error?.message ?? error ?? ''));
             if (!options.silent) {
                 showPrettyQuotaNotification(error, 'Failed to retry transcription');
             }
             return false;
         } finally {
+            endActiveTranscription();
             if (sourceUri) await FileSystem.deleteAsync(sourceUri, { idempotent: true }).catch(() => undefined);
             setTrackedIsTranscribing(false);
             setTranscribingRecordingId(null);
@@ -8033,6 +8065,76 @@ export const NoteEditScreen = () => {
         },
     };
 
+    // A recording in this note still without text: say where it is and that the
+    // audio is safe, with what can be done about it (utils/recordingStatus).
+    const pendingForUser = usePendingTranscriptions(userId);
+    const pendingHere = useMemo(() => pendingForUser.filter((job) => job.noteId === localNoteId
+        && voiceRecordings.some((rec) => rec.id === job.recordingId && !rec.transcription?.trim())),
+    [pendingForUser, localNoteId, voiceRecordings]);
+    const editorNetInfo = useNetInfo();
+    const editorOffline = editorNetInfo.isConnected === false;
+    const [speechModel, setSpeechModel] = useState({ ready: false, activeNow: false });
+    const hasPendingHere = pendingHere.length > 0;
+    useEffect(() => {
+        if (!hasPendingHere || !LOCAL_WHISPER_ENABLED) return undefined;
+        let active = true;
+        void Promise.all([
+            getLocalWhisperModelStatus().then((status) => !!status.isDownloaded).catch(() => false),
+            isOnDeviceTranscriptionActive().catch(() => false),
+        ]).then(([ready, activeNow]) => { if (active) setSpeechModel({ ready, activeNow }); });
+        return () => { active = false; };
+    }, [hasPendingHere, editorOffline, showLocalWhisperModal]);
+    const pendingStatus = localNoteId ? noteRecordingStatuses({
+        pending: pendingHere,
+        activeRecordingIds: transcribingRecordingId ? new Set([transcribingRecordingId]) : new Set<string>(),
+        offline: editorOffline,
+        canTranscribeOnDevice: speechModel.activeNow,
+    }).get(localNoteId) ?? null : null;
+    // Opening the note retries on its own: give that a moment before showing anything.
+    const pendingBannerShown = useSettledVisibility(
+        !!pendingStatus && pendingStatus !== 'transcribing' && !isTranscribing && !transcribingRecordingId,
+        3000,
+        0,
+    );
+    const pendingBannerStatus = pendingBannerShown && pendingStatus !== 'transcribing' ? pendingStatus : null;
+    const onDeviceOnlyHere = isProtectedRef.current;
+    const pendingActionsRef = useRef<{ retry: (onDevice?: boolean) => void; downloadModel: () => void }>({
+        retry: () => undefined,
+        downloadModel: () => undefined,
+    });
+    pendingActionsRef.current = {
+        retry: (onDevice) => {
+            const job = pendingHere[0];
+            const recording = job && voiceRecordings.find((rec) => rec.id === job.recordingId);
+            if (!job || !recording) return;
+            void handleRetryTranscription(recording, {
+                variantId: job.variantId,
+                micMode: job.micMode,
+                segments: job.segments,
+                segmentsEncrypted: job.segmentsEncrypted,
+                onDevice,
+            });
+        },
+        downloadModel: () => {
+            // After the download the saved recordings are transcribed (purpose 'protected').
+            setWhisperModalPurpose('protected');
+            setShowLocalWhisperModal(true);
+        },
+    };
+    const pendingBanner = pendingBannerStatus ? {
+        icon: ({ waitingNetwork: 'cloud-off', failed: 'error-outline', needsModel: 'smartphone', queued: 'schedule' } as const)[pendingBannerStatus],
+        text: {
+            waitingNetwork: t('recordingStatus.note.waitingNetwork', 'Waiting for network. The recording is saved on this phone; its text will appear once you’re online.'),
+            failed: t('recordingStatus.note.failed', 'Couldn’t transcribe. The recording is saved on this phone; nothing is lost.'),
+            needsModel: t('recordingStatus.note.needsModel', 'The recording is saved. This note is transcribed only on this phone: download the speech model to get its text.'),
+            queued: t('recordingStatus.note.queued', 'The recording is saved. Its text isn’t ready yet.'),
+        }[pendingBannerStatus],
+        retry: pendingBannerStatus === 'failed' || pendingBannerStatus === 'queued',
+        // The cloud failed, the phone can do it: offered unless it already tried there.
+        onDevice: LOCAL_WHISPER_ENABLED && pendingBannerStatus === 'failed' && speechModel.ready && !speechModel.activeNow && !onDeviceOnlyHere,
+        download: LOCAL_WHISPER_ENABLED && pendingBannerStatus === 'needsModel' && !editorOffline,
+    } : null;
+
     const editorHeader = useMemo(() => (
         <View>
             <HeaderTitle
@@ -8110,6 +8212,48 @@ export const NoteEditScreen = () => {
                     </View>
                 </View>
             )}
+            {pendingBanner && (
+                <View style={styles.noSpeech} accessibilityLiveRegion="polite">
+                    <View style={styles.noSpeechLine}>
+                        <MaterialIcons name={pendingBanner.icon} size={18} color={colors.textSecondary} />
+                        <Text style={[styles.noSpeechText, styles.pendingText]}>{pendingBanner.text}</Text>
+                    </View>
+                    {(pendingBanner.retry || pendingBanner.onDevice || pendingBanner.download) && (
+                        <View style={styles.noSpeechActions}>
+                            {pendingBanner.retry && (
+                                <TouchableOpacity
+                                    onPress={() => pendingActionsRef.current.retry()}
+                                    style={styles.noSpeechButton}
+                                    accessibilityRole="button"
+                                >
+                                    <MaterialIcons name="refresh" size={20} color={colors.primary} />
+                                    <Text style={styles.noSpeechButtonText}>{t('recordingStatus.retry', 'Retry')}</Text>
+                                </TouchableOpacity>
+                            )}
+                            {pendingBanner.onDevice && (
+                                <TouchableOpacity
+                                    onPress={() => pendingActionsRef.current.retry(true)}
+                                    style={styles.noSpeechButton}
+                                    accessibilityRole="button"
+                                >
+                                    <MaterialIcons name="smartphone" size={20} color={colors.primary} />
+                                    <Text style={styles.noSpeechButtonText}>{t('recordingStatus.onDevice', 'Transcribe on this phone')}</Text>
+                                </TouchableOpacity>
+                            )}
+                            {pendingBanner.download && (
+                                <TouchableOpacity
+                                    onPress={() => pendingActionsRef.current.downloadModel()}
+                                    style={styles.noSpeechButton}
+                                    accessibilityRole="button"
+                                >
+                                    <MaterialIcons name="download" size={20} color={colors.primary} />
+                                    <Text style={styles.noSpeechButtonText}>{t('edit.protected.modelDownload', 'Download model')}</Text>
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                    )}
+                </View>
+            )}
             {topPlayer && (
                 <View style={styles.topPlayer}>
                     <AudioPlayer
@@ -8152,6 +8296,10 @@ export const NoteEditScreen = () => {
         toggleTopPlayer,
         closeTopPlayer,
         noSpeechPath,
+        pendingBannerStatus,
+        speechModel.ready,
+        speechModel.activeNow,
+        editorOffline,
     ]);
 
     return (
@@ -9829,6 +9977,9 @@ const styles = createStyles(() => ({
         minHeight: 44,
         paddingHorizontal: spacing.s,
         gap: 4,
+    },
+    pendingText: {
+        fontWeight: '400',
     },
     noSpeechButtonText: {
         fontSize: 15,
