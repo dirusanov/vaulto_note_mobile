@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { AUTH_API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
+import { createFreshTokenGetter } from '../utils/tokenExpiry';
 
 /**
  * The one place that rotates the refresh token. Refresh tokens are single-use, so
@@ -59,3 +60,22 @@ export const refreshSession = (): Promise<RefreshResult> => {
     }
     return inFlight;
 };
+
+/** Renew this long before expiry when the app comes back to the front. */
+export const RESUME_REFRESH_MARGIN_MS = 2 * 60_000;
+/** Renew this long before expiry right before a request goes out. */
+export const REQUEST_REFRESH_MARGIN_MS = 60_000;
+
+/**
+ * The access token to send, renewed first through the shared refresh when it is
+ * about to expire. Guests (no refresh token) and failures get the current token:
+ * the 401 path stays in charge of everything else.
+ */
+export const freshAccessToken = createFreshTokenGetter({
+    getToken: () => storage.getToken(),
+    getRefreshToken: () => storage.getRefreshToken(),
+    refresh: async () => {
+        const result = await refreshSession();
+        return result.kind === 'success' ? { kind: 'success', accessToken: result.accessToken } : result;
+    },
+});

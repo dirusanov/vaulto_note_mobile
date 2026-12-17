@@ -9,6 +9,7 @@ import { generateUUID } from '../utils/uuid';
 import { noteLocalOwnerAdopted } from '../utils/localOwner';
 import { getDeviceId, getPlatformName } from '../utils/deviceIdentity';
 import { onUnauthorized } from '../utils/authEvents';
+import { freshAccessToken, RESUME_REFRESH_MARGIN_MS } from '../api/tokenRefresh';
 import { noteAccountPlan, noteAiTokensRemaining } from '../utils/aiLimitState';
 
 interface AuthContextType {
@@ -161,7 +162,13 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
             wasConnected = connected;
         });
         const appStateSub = AppState.addEventListener('change', (next) => {
-            if (next === 'active') retry();
+            if (next !== 'active') return;
+            retry();
+            // Back after a while (access tokens live 30 minutes): renew an expiring
+            // token now, before sync, usage and encryption checks all go out with
+            // it and fail with 401. Shares the single in-flight refresh; a guest
+            // (no refresh token) or a failure leaves the usual 401 path in charge.
+            void freshAccessToken(RESUME_REFRESH_MARGIN_MS).catch(() => undefined);
         });
         return () => {
             unsubscribeNet();

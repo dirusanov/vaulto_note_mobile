@@ -13,6 +13,7 @@ const build = '../.test-build/errorPaths';
 const { getErrorMessage, describeServerStatus } = require(`${build}/errorMessage.js`);
 const { createSessionFetch } = require(`${build}/sessionRetry.js`);
 const { SessionExpiredError, isSessionExpiredError, isServerUnreachableError, isAccountRequiredError, isAccountRequiredAnswer, isAccountRequiredResponse } = require(`${build}/sessionErrors.js`);
+const { accessTokenExpiresAt, expiresWithin, createFreshTokenGetter } = require(`${build}/tokenExpiry.js`);
 const limit = require(`${build}/aiLimitState.js`);
 const { formatAppDate } = require(`${build}/dateFormat.js`);
 const { isUnreadableNote, summarizeUnlock } = require(`${build}/unreadableNote.js`);
@@ -175,6 +176,93 @@ test('an account whose token expired is still renewed silently, and a limit 403 
     const limited = accountHarness([jsonResponse(403, { detail: { meta: { reason: 'llm_tokens_exhausted' } } })]);
     assert.equal((await limited.call()).status, 403);
     assert.equal(limited.seen.account, 0);
+});
+
+// --- renewing the access token before it expires --------------------------------------
+
+const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const jwtExpiring = (expMs, name = 'a') => `${b64url({ alg: 'HS256' })}.${b64url({ sub: name, exp: Math.floor(expMs / 1000) })}.sig`;
+
+test('the expiry is read from the token itself', () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    assert.equal(accessTokenExpiresAt(jwtExpiring(now + 60_000)), now + 60_000);
+    assert.equal(accessTokenExpiresAt('not-a-jwt'), null);
+    assert.equal(accessTokenExpiresAt(`a.${b64url({ sub: 'x' })}.c`), null);
+    assert.equal(expiresWithin(jwtExpiring(now + 90_000), 120_000, now), true);
+    assert.equal(expiresWithin(jwtExpiring(now + 10 * 60_000), 120_000, now), false);
+    assert.equal(expiresWithin(jwtExpiring(now - 1000), 0, now), true);
+    assert.equal(expiresWithin('opaque', 120_000, now), false, 'unknown expiry: leave it to the 401 path');
+});
+
+const freshHarness = ({ token, refreshToken = 'r1', results, now = Date.parse('2026-12-17T10:00:00Z') }) => {
+    const state = { token, refreshToken, refreshes: 0, now };
+    const getFresh = createFreshTokenGetter({
+        getToken: async () => state.token,
+        getRefreshToken: async () => state.refreshToken,
+        refresh: async () => {
+            state.refreshes += 1;
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            const result = results.shift() ?? { kind: 'transient_failure' };
+            if (result.kind === 'success') state.token = result.accessToken;
+            return result;
+        },
+        now: () => state.now,
+    });
+    return { getFresh, state };
+};
+
+test('coming back after 30 minutes: one refresh for the whole batch, before it goes out', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const renewed = jwtExpiring(now + 30 * 60_000, 'new');
+    const h = freshHarness({ token: jwtExpiring(now - 5 * 60_000), results: [{ kind: 'success', accessToken: renewed }], now });
+    const tokens = await Promise.all([h.getFresh(120_000), h.getFresh(60_000), h.getFresh(60_000)]);
+    assert.deepEqual(tokens, [renewed, renewed, renewed]);
+    assert.equal(h.state.refreshes, 1);
+    assert.equal(await h.getFresh(120_000), renewed);
+    assert.equal(h.state.refreshes, 1, 'the renewed token has time left');
+});
+
+test('a token with time left, a guest without a refresh token and an opaque token are left alone', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    for (const [token, refreshToken] of [[jwtExpiring(now + 20 * 60_000), 'r1'], [jwtExpiring(now - 1000), null], ['opaque', 'r1']]) {
+        const h = freshHarness({ token, refreshToken, results: [], now });
+        assert.equal(await h.getFresh(120_000), token);
+        assert.equal(h.state.refreshes, 0);
+    }
+});
+
+test('a failed renewal sends the current token and does not retry on every request', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const old = jwtExpiring(now + 30_000);
+    const h = freshHarness({ token: old, results: [{ kind: 'transient_failure' }], now });
+    assert.equal(await h.getFresh(120_000), old);
+    assert.equal(await h.getFresh(120_000), old);
+    assert.equal(h.state.refreshes, 1);
+});
+
+test('a device clock far ahead does not turn into a refresh per request', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    // The clock is 40 minutes ahead: even a token minted just now looks expired.
+    const h = freshHarness({ token: jwtExpiring(now - 40 * 60_000), results: [{ kind: 'success', accessToken: jwtExpiring(now - 10 * 60_000, 'new') }], now });
+    await h.getFresh(60_000);
+    await h.getFresh(60_000);
+    await h.getFresh(60_000);
+    assert.equal(h.state.refreshes, 1);
+});
+
+test('a request with a short timeout does not wait longer than its own budget for the renewal', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const old = jwtExpiring(now + 1000);
+    let finish;
+    const slow = createFreshTokenGetter({
+        getToken: async () => old,
+        getRefreshToken: async () => 'r1',
+        // A stalled network: the renewal answers only when the test lets it.
+        refresh: () => new Promise((resolve) => { finish = resolve; }),
+        now: () => now,
+    });
+    assert.equal(await slow(60_000, 20), old, 'sent with the current token after 20 ms');
+    finish({ kind: 'success', accessToken: 'late' });
 });
 
 // --- the AI limit known up front --------------------------------------------------------

@@ -77,6 +77,7 @@ function app() {
         [path.join(root, 'src/utils/authEvents.ts')]: { onUnauthorized: { subscribe: () => () => {} } },
         [path.join(root, 'src/api/auth.ts')]: { authApi: { anonymousAuth: async () => ({ user_id: 'guest', access_token: 'test' }) } },
         [path.join(root, 'src/api/e2ee.ts')]: { e2eeApi: {} },
+        [path.join(root, 'src/api/tokenRefresh.ts')]: { freshAccessToken: async () => null, RESUME_REFRESH_MARGIN_MS: 120000, REQUEST_REFRESH_MARGIN_MS: 60000 },
         [path.join(root, 'src/api/notes.ts')]: { notesApi: {} },
     };
     function load(file) {

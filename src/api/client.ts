@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { refreshSession } from './tokenRefresh';
+import { freshAccessToken, refreshSession, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
 import { API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
@@ -68,7 +68,9 @@ client.interceptors.request.use(
                 delete (config.headers as Record<string, unknown>)['Content-Type'];
             }
         }
-        const token = await storage.getToken();
+        // A token about to expire is renewed first (coming back to the app after
+        // 30 minutes), instead of every request of the batch failing with 401.
+        const token = await freshAccessToken(REQUEST_REFRESH_MARGIN_MS, config.timeout);
         if (token) {
             // A fresh token exists (e.g. after manual sign-in), allow future unauthorized handling again.
             unauthorizedEmitted = false;

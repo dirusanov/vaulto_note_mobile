@@ -150,6 +150,16 @@ test('the key bundle is fetched the same way after an expired token', async () =
     assert.equal(a.refreshes, 1);
 });
 
+test('a token known to be expiring is renewed before the launch checks go out, once for all of them', async () => {
+    const a = app({ token: jwt('old', Date.now() + 20_000) });
+    const e2ee = a.e2ee();
+    const [state, bundle] = await quiet(() => Promise.all([e2ee.fetchState(null, 5000), e2ee.fetchKeyBundle(5000)]));
+    assert.equal(state?.enc_mode, 'e2ee');
+    assert.deepEqual(bundle, BUNDLE);
+    assert.equal(a.refreshes, 1, 'one shared refresh');
+    assert.deepEqual(a.calls.sort(), ['GET /e2ee/master-key fresh', 'GET /e2ee/state fresh']);
+});
+
 test('a token with time left is sent as it is', async () => {
     const a = app({ token: jwt('old', Date.now() + 20 * 60_000) });
     await quiet(() => a.e2ee().fetchState());

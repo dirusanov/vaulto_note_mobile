@@ -22,7 +22,7 @@ import { buildOpenAICompatibleUrl, DEFAULT_OPENAI_BASE_URL } from '../utils/open
 import { isRichHtmlContent, richContentToAgentMarkdown } from '../utils/richContent';
 import { generateUUID } from '../utils/uuid';
 import { onUnauthorized } from '../utils/authEvents';
-import { refreshSession } from '../api/tokenRefresh';
+import { freshAccessToken, refreshSession, REQUEST_REFRESH_MARGIN_MS } from '../api/tokenRefresh';
 import { isAccountRequiredResponse } from '../utils/sessionErrors';
 import { getDeviceId, getPlatformName } from '../utils/deviceIdentity';
 import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWithLocalWhisperTimed } from './LocalWhisperService';
@@ -207,7 +207,8 @@ const GUEST_SESSION_WAIT_MS = 30000;
 const waitForAccessToken = async (): Promise<string | null> => {
     const startedAt = Date.now();
     for (;;) {
-        const token = await storage.getToken();
+        // Renewed first when about to expire, so the upload does not go out only to come back 401.
+        const token = await freshAccessToken(REQUEST_REFRESH_MARGIN_MS, 10000);
         if (token) return token;
         // A guest session is (re)created on its own: first launch, or an expired
         // guest token replaced after a 401 elsewhere. A signed-in account whose

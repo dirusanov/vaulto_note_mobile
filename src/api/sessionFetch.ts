@@ -1,4 +1,4 @@
-import { refreshSession } from './tokenRefresh';
+import { freshAccessToken, refreshSession, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
 import { createSessionFetch } from '../utils/sessionRetry';
@@ -59,7 +59,7 @@ const isGuestSession = async (): Promise<boolean> => {
  * sent once more; a session that cannot be renewed throws SessionExpiredError.
  */
 export const fetchWithSession = createSessionFetch<Response>({
-    getToken: () => storage.getToken(),
+    getToken: () => freshAccessToken(REQUEST_REFRESH_MARGIN_MS),
     refresh: async () => {
         const result = await refreshSession();
         return result.kind === 'success'

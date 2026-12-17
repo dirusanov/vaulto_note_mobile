@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { refreshSession } from './tokenRefresh';
+import { freshAccessToken, refreshSession, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
 import { AUTH_API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
@@ -53,7 +53,11 @@ const emitUnauthorizedOnce = async () => {
 
 authClient.interceptors.request.use(
     async (config) => {
-        const token = await storage.getToken();
+        // Sign-in calls carry no session; everything else gets a token renewed
+        // first when it is about to expire.
+        const token = isPublicAuthEndpoint(config.url ?? '')
+            ? await storage.getToken()
+            : await freshAccessToken(REQUEST_REFRESH_MARGIN_MS, config.timeout);
         if (token) {
             unauthorizedEmitted = false;
             config.headers.Authorization = `Bearer ${token}`;
