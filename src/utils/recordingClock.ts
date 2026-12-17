@@ -89,3 +89,33 @@ export const recorderBackAction = (state: {
     if (state.isRecording && state.durationSeconds >= DISCARD_CONFIRM_AFTER_SECONDS) return 'ask';
     return 'close';
 };
+
+/** The recorder warns this long before its length limit stops the recording. */
+export const RECORDING_LIMIT_WARNING_SECONDS = 30;
+
+export interface RecordingLimitState {
+    /** Whole seconds left before the limit (never below 0). */
+    remainingSeconds: number;
+    /** Close to the limit: the timer turns amber and says how much is left. */
+    warning: boolean;
+    /** The limit is reached: the recording is stopped and saved. */
+    reached: boolean;
+}
+
+/**
+ * How close a recording is to its length limit (5 min for a note, 60 for a
+ * meeting). A recording used to stop at the limit with no notice at all.
+ */
+export const recordingLimitState = (
+    elapsedSeconds: number,
+    limitSeconds: number,
+    warnBeforeSeconds: number = RECORDING_LIMIT_WARNING_SECONDS,
+): RecordingLimitState => {
+    const limit = Number.isFinite(limitSeconds) && limitSeconds > 0 ? Math.floor(limitSeconds) : 0;
+    if (!limit) return { remainingSeconds: Infinity, warning: false, reached: false };
+    const elapsed = Number.isFinite(elapsedSeconds) && elapsedSeconds > 0 ? Math.floor(elapsedSeconds) : 0;
+    const remainingSeconds = Math.max(0, limit - elapsed);
+    const reached = remainingSeconds === 0;
+    const warnBefore = Number.isFinite(warnBeforeSeconds) && warnBeforeSeconds > 0 ? warnBeforeSeconds : 0;
+    return { remainingSeconds, warning: !reached && remainingSeconds <= warnBefore, reached };
+};

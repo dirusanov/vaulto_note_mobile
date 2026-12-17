@@ -11,6 +11,7 @@ import {
     ScrollView,
     useWindowDimensions,
     type LayoutChangeEvent,
+    AccessibilityInfo,
 } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { colors } from '../theme/colors';
@@ -38,6 +39,7 @@ import {
     DISCARD_CONFIRM_AFTER_SECONDS,
     DISCARD_CONFIRM_WINDOW_MS,
     recorderBackAction,
+    recordingLimitState,
     shownRecordingSeconds,
 } from '../utils/recordingClock';
 import NetInfo from '@react-native-community/netinfo';
@@ -159,6 +161,10 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     const meteringSamples = useRef(0);
     const voiceSamples = useRef(0);
     const maxDurationHandledRef = useRef(false);
+    // The limit warning buzzes once per limit (a note's, then a meeting's).
+    const limitWarnedForRef = useRef<number | null>(null);
+    // "Continue as a meeting" is for this recording only, not a new default.
+    const meetingFromLimitRef = useRef(false);
     const interruptionHandledRef = useRef(false);
     const recordingStartAtRef = useRef<number | null>(null);
     // The bin works while the microphone is still starting: the start that
@@ -221,8 +227,13 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             meteringSamples.current = 0;
             voiceSamples.current = 0;
             maxDurationHandledRef.current = false;
+            limitWarnedForRef.current = null;
             interruptionHandledRef.current = false;
             recordingStartAtRef.current = null;
+            if (meetingFromLimitRef.current) {
+                meetingFromLimitRef.current = false;
+                setMeetingMode(false);
+            }
         }
     }, [visible, autoStart]);
 
@@ -496,6 +507,39 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         void handleStopRecording();
     }, [visible, duration, isRecording, isPaused, isStopping, meetingMode]);
 
+    // Half a minute before the limit: the timer turns amber, says what is left
+    // and the phone buzzes once, so the stop is not a surprise.
+    const limitSeconds = meetingMode ? MAX_MEETING_DURATION_SECONDS : MAX_RECORDING_DURATION_SECONDS;
+    const limit = recordingLimitState(duration, limitSeconds);
+    const limitWarningShown = visible && isRecording && !isStopping && frozenSeconds === null && limit.warning;
+    useEffect(() => {
+        if (!limitWarningShown || limitWarnedForRef.current === limitSeconds) return;
+        limitWarnedForRef.current = limitSeconds;
+        haptics.warning();
+        AccessibilityInfo.announceForAccessibility(
+            t('voice.limitWarningAnnounce', {
+                time: formatDuration(limit.remainingSeconds),
+                defaultValue: '{{time}} left. Then the recording stops and is saved',
+            })
+        );
+    }, [limitWarningShown, limitSeconds]);
+
+    // A note near its 5 minutes can go on as a meeting: the same recorder
+    // continues in parts (see the effect below), up to an hour. Android only,
+    // like the Meeting switch (the parts are joined natively). Not offered
+    // for audio-only notes: a meeting is always transcribed and summarised.
+    const canContinueAsMeeting = !meetingMode
+        && !meetingLocked
+        && !isInstruction
+        && micMode !== 'force_text'
+        && Platform.OS === 'android'
+        && transcribe;
+    const continueAsMeeting = () => {
+        haptics.selection();
+        if (!meetingModeChosen) meetingFromLimitRef.current = true;
+        setMeetingMode(true);
+    };
+
     // Meeting mode: start a new segment every few minutes so each part can be
     // transcribed on its own (server and on-device limits), then joined.
     useEffect(() => {
@@ -524,11 +568,11 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         })();
     }, [meetingMode, visible, isRecording, isPaused, isStopping, duration]);
 
-    const formatDuration = (seconds: number): string => {
+    function formatDuration(seconds: number): string {
         const mins = Math.floor(seconds / 60);
         const secs = seconds % 60;
         return `${mins}:${secs.toString().padStart(2, '0')}`;
-    };
+    }
 
     const handleStartRecording = async () => {
         if (isStartPending || isStopping || isRecording) {
@@ -544,6 +588,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             meteringSamples.current = 0;
             voiceSamples.current = 0;
             maxDurationHandledRef.current = false;
+            limitWarnedForRef.current = null;
             interruptionHandledRef.current = false;
             meetingSegmentsRef.current = [];
             segmentStartRef.current = 0;
@@ -908,7 +953,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         // still gets the box: there is something to do about it.
         || (routeInfo?.tone === 'warning' && route?.transcription !== 'later')
     );
-    const recorderDetailsShown = panelOpen || confirmDiscard || showModelMissingWarning || explanationShown || liveShown;
+    const recorderDetailsShown = panelOpen || confirmDiscard || showModelMissingWarning || explanationShown || liveShown || limitWarningShown;
     // What Done does, unless the To text row already carries the generic line.
     // Audio-only and waiting routes need their outcome here too, rather than
     // repeating a shorter version of it in the switch description.
@@ -947,6 +992,33 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         </Animated.View>
     ) : null;
 
+    const limitWarning = limitWarningShown ? (
+        <View style={styles.inlineWarningContainer}>
+            <MaterialIcons name="timer" size={18} color={colors.warning} />
+            <View style={styles.limitWarningBody}>
+                <Text style={styles.inlineWarningText}>
+                    {t('voice.limitWarning', {
+                        time: formatDuration(limit.remainingSeconds),
+                        defaultValue: '{{time}} left · then the recording is saved',
+                    })}
+                </Text>
+                {canContinueAsMeeting && (
+                    <TouchableOpacity
+                        onPress={continueAsMeeting}
+                        style={styles.limitWarningAction}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityHint={t('voice.meetingHint', 'Up to 60 min · summary with tasks')}
+                    >
+                        <Text style={styles.limitWarningActionText}>
+                            {t('voice.continueAsMeeting', 'Continue as a meeting')}
+                        </Text>
+                    </TouchableOpacity>
+                )}
+            </View>
+        </View>
+    ) : null;
+
     const iconSize = isMainScreen ? 32 : 26;
 
     return (
@@ -980,6 +1052,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                     contentContainerStyle={styles.panelContent}
                                     bounces={false}
                                 >
+                                    {limitWarning}
                                     {modelMissingWarning}
 
                                     {/* One processing statement and, only when it adds
@@ -1030,8 +1103,9 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                     )}
                                 </ScrollView>
                             </View>
-                        ) : (confirmDiscard || explanationShown || showModelMissingWarning) ? (
+                        ) : (confirmDiscard || explanationShown || showModelMissingWarning || limitWarningShown) ? (
                             <View style={styles.noticeContent}>
+                                {limitWarning}
                                 {(confirmDiscard || explanationShown) && (
                                     <MicRouteNote
                                         route={route}
@@ -1138,8 +1212,22 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                             {t('voice.starting', 'Starting…')}
                                         </Text>
                                     ) : (
-                                        <Text style={[styles.timerCompact, isMainScreen && styles.timerCompactLarge, isPaused && { color: colors.error }]}>
+                                        <Text
+                                            style={[
+                                                styles.timerCompact,
+                                                isMainScreen && styles.timerCompactLarge,
+                                                limitWarningShown && styles.timerWarning,
+                                                isPaused && { color: colors.error },
+                                            ]}
+                                            numberOfLines={1}
+                                        >
                                             {formatDuration(frozenSeconds ?? duration)}
+                                            {/* The limit, quietly: "4:12 / 5:00". */}
+                                            {frozenSeconds === null && (
+                                                <Text style={[styles.timerLimit, isMainScreen && styles.timerLimitLarge]}>
+                                                    {` / ${formatDuration(limitSeconds)}`}
+                                                </Text>
+                                            )}
                                         </Text>
                                     )}
                                     <View
@@ -1385,6 +1473,30 @@ const styles = createStyles(() => ({
     },
     timerCompactLarge: {
         fontSize: 28,
+    },
+    timerWarning: {
+        color: colors.warning,
+    },
+    timerLimit: {
+        ...typography.caption,
+        color: colors.textTertiary,
+        fontWeight: '400',
+    },
+    timerLimitLarge: {
+        fontSize: 16,
+    },
+    limitWarningBody: {
+        flex: 1,
+        alignItems: 'flex-start',
+        gap: spacing.xs,
+    },
+    limitWarningAction: {
+        paddingVertical: 2,
+    },
+    limitWarningActionText: {
+        ...typography.captionBold,
+        color: colors.primary,
+        fontSize: 13,
     },
     startingText: {
         ...typography.bodyBold,
