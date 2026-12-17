@@ -65,6 +65,7 @@ const LOCAL_ONLY_WARNING_DISMISSED_KEY = 'vaulto_local_only_warning_dismissed_v1
 const PRIVATE_AI_ALLOWED_KEY = 'vaulto_private_ai_allowed_v1';
 const LOCAL_WHISPER_MODEL_KEY = 'vaulto_local_whisper_model_v1';
 const TRANSCRIPTION_LANGUAGE_KEY = 'vaulto_transcription_language_v1';
+const SPEECH_VOCABULARY_KEY = 'vaulto_speech_vocabulary_v1';
 const LOCAL_LLM_MODEL_KEY = 'vaulto_local_llm_model_v1';
 const VERSION_SWIPE_HINT_SEEN_KEY = 'vaulto_version_swipe_hint_seen_v1';
 const LISTEN_TIP_SEEN_KEY = 'vaulto_listen_tip_seen_v1';
@@ -1080,6 +1081,25 @@ export const setTranscriptionLanguage = async (language: TranscriptionLanguage):
         await AsyncStorage.setItem(TRANSCRIPTION_LANGUAGE_KEY, language);
     } catch (e) {
         console.error('Failed to set transcription language setting', e);
+    }
+};
+
+/** "Words to recognize": names and terms passed to Whisper as a hint, stored as "Vaulto, Анна Ковальчук". */
+export const getSpeechVocabulary = async (): Promise<string> => {
+    try {
+        return (await AsyncStorage.getItem(SPEECH_VOCABULARY_KEY)) || '';
+    } catch (e) {
+        console.error('Failed to get speech vocabulary', e);
+        return '';
+    }
+};
+
+export const setSpeechVocabulary = async (value: string): Promise<void> => {
+    try {
+        if (value.trim()) await AsyncStorage.setItem(SPEECH_VOCABULARY_KEY, value);
+        else await AsyncStorage.removeItem(SPEECH_VOCABULARY_KEY);
+    } catch (e) {
+        console.error('Failed to save speech vocabulary', e);
     }
 };
 

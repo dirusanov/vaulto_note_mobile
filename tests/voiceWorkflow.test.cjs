@@ -100,9 +100,14 @@ function transcription(options = {}) {
     'expo-file-system': { File: class File { constructor(uri) { this.name = uri.split('/').pop(); } } },
     'react-native': { Platform: { OS: 'android' } },
     '../utils/env': { API_URL: 'https://qa.invalid' },
-    '../utils/storage': { storage: { getToken: async () => 'synthetic-token' }, getAIProvider: async () => state.provider, getOnDeviceTranscription: async () => state.privateMode, getLocalModelsEnabled: async () => state.localEnabled, getTranscriptionLanguage: async () => 'auto', getOpenAIApiKey: async () => 'synthetic-key', getOpenAIBaseUrl: async () => 'https://qa.invalid' },
+    '../utils/storage': { storage: { getToken: async () => 'synthetic-token' }, getAIProvider: async () => state.provider, getOnDeviceTranscription: async () => state.privateMode, getLocalModelsEnabled: async () => state.localEnabled, getTranscriptionLanguage: async () => 'auto', getSpeechVocabulary: async () => state.vocabulary ?? '', getOpenAIApiKey: async () => 'synthetic-key', getOpenAIBaseUrl: async () => 'https://qa.invalid' },
     '../utils/featureFlags': { LOCAL_WHISPER_ENABLED: true },
-    '../utils/whisperText': { stripWhisperHallucinations: (text) => text, toWhisperLanguages: () => [] },
+    '../utils/whisperText': {
+      stripWhisperHallucinations: (text) => text, toWhisperLanguages: () => [],
+      normalizeVocabulary: (raw) => (raw || '').split(',').map((term) => term.trim()).filter(Boolean),
+      vocabularyPrompt: (terms) => (terms.length ? `${terms.join(', ')}.` : ''),
+      stripPromptEcho: (text, terms) => (terms.length && text === `${terms.join(', ')}.` ? '' : text),
+    },
     'expo-localization': { getLocales: () => [] },
     '../utils/openaiCompat': { buildOpenAICompatibleUrl: (base, route) => base + route }, '../utils/richContent': {},
     '../utils/uuid': { generateUUID: async () => 'qa-request' },
@@ -129,12 +134,12 @@ function transcription(options = {}) {
         return { isDownloaded: state.downloaded };
       },
       prepareAudioForLocalWhisper: async (uri) => (state.converted ? 'file://converted.wav' : uri),
-      transcribeWithLocalWhisperTimed: async () => { calls.local++; return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] }; },
+      transcribeWithLocalWhisperTimed: async (_uri, options) => { calls.local++; calls.localOptions = options; return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] }; },
     },
   };
   const service = load('src/services/TranscriptionService.ts', imports, {
     Error, TypeError,
-    FormData: class { append(field, value, filename) { if (field === 'file') calls.uploads.push(filename); if (field === 'language') calls.formLanguage = value; } },
+    FormData: class { append(field, value, filename) { if (field === 'file') calls.uploads.push(filename); if (field === 'language') calls.formLanguage = value; if (field === 'prompt') calls.prompts = [...(calls.prompts || []), value]; } },
     fetch: async (_url, init) => {
       calls.cloud++; calls.keys.push(init.headers['Idempotency-Key']);
       if (state.networkFailure === 'timeout') { const error = new Error('Aborted'); error.name = 'AbortError'; throw error; }
@@ -142,7 +147,7 @@ function transcription(options = {}) {
       const status = state.limited ? 403 : state.status;
       calls.languages = [...(calls.languages || []), calls.formLanguage];
       const misheardFirst = state.misheard && calls.cloud === 1;
-      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(state.serverSegments || {}) }) };
+      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : (state.cloudText ?? 'Cloud transcript'), detail: state.detail ?? 'Rejected request', ...(state.serverSegments || {}) }) };
     },
   });
   return { service, calls, state };
@@ -161,6 +166,29 @@ test('phrase timestamps: requested opt-in, read when the server sends them, abse
   const localResult = await local.service.transcribeAudio('file:///cache/a.m4a');
   assert.equal(localResult.segmentsSource, 'device');
   assert.equal(localResult.durationSeconds, 5);
+});
+test('my words go to the recognizer as its prompt, and the prompt read back on silence is no transcript', async () => {
+  const none = transcription();
+  await none.service.transcribeAudio('file:///cache/a.m4a');
+  assert.equal(none.calls.prompts, undefined, 'no words, no prompt field');
+
+  const cloud = transcription({ vocabulary: 'Vaulto, Анна Ковальчук' });
+  const said = await cloud.service.transcribeAudio('file:///cache/a.m4a');
+  assert.deepEqual(cloud.calls.prompts, ['Vaulto, Анна Ковальчук.']);
+  assert.equal(said.text, 'Cloud transcript');
+
+  const echo = transcription({ vocabulary: 'Vaulto, Анна Ковальчук', cloudText: 'Vaulto, Анна Ковальчук.', serverSegments: { segments: [{ start: 0, end: 2, text: 'Vaulto, Анна Ковальчук.' }] } });
+  const silent = await echo.service.transcribeAudio('file:///cache/a.m4a');
+  assert.equal(silent.text, '');
+  assert.equal(silent.segments, undefined, 'the read-back hint has no phrases to tap');
+
+  const custom = transcription({ provider: 'openai', vocabulary: 'Vaulto' });
+  await custom.service.transcribeAudio('file:///cache/a.m4a');
+  assert.deepEqual(custom.calls.prompts, ['Vaulto.']);
+
+  const local = transcription({ downloaded: true, privateMode: true, vocabulary: 'Vaulto, Кубернетес' });
+  await local.service.transcribeAudio('file:///cache/a.m4a');
+  assert.deepEqual(plain(local.calls.localOptions.vocabulary), ['Vaulto', 'Кубернетес']);
 });
 test('a misheard language is asked for once more in the person’s language', async () => {
   const { service, calls } = transcription({ misheard: true });

@@ -13,6 +13,7 @@ import {
     getOpenAIApiKey,
     getOpenAIBaseUrl,
     getTranscriptionLanguage,
+    getSpeechVocabulary,
     getOnDeviceTranscription,
     getLocalModelsEnabled,
     getDictationCleanupEnabledCached,
@@ -30,7 +31,7 @@ import { isDeviceOffline } from '../utils/connectivity';
 import { recordLocalTranscription } from './localSpeechSpeed';
 import { getHeardLanguages, noteHeardSpeech, phoneLocaleTags } from './heardLanguages';
 import { knownLanguages, misheardLanguage, retryLanguage } from '../utils/speechLanguage';
-import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
+import { normalizeVocabulary, stripPromptEcho, stripWhisperHallucinations, toWhisperLanguages, vocabularyPrompt } from '../utils/whisperText';
 import { getLocales } from 'expo-localization';
 import { clearAiLimit, isLlmLimitReason, markAiLimitReached } from '../utils/aiLimitState';
 
@@ -282,11 +283,15 @@ const appendAudioFilePart = (formData: FormData, audioUri: string) => {
     formData.append('file', file as unknown as Blob, file.name);
 };
 
-const buildBackendTranscriptionFormData = (audioUri: string, language?: string): FormData => {
+const buildBackendTranscriptionFormData = (audioUri: string, language?: string, prompt?: string): FormData => {
     const formData = new FormData();
     appendAudioFilePart(formData, audioUri);
     if (language) {
         formData.append('language', language);
+    }
+    // "Words to recognize" as Whisper's initial prompt; servers that do not pass it on ignore it.
+    if (prompt) {
+        formData.append('prompt', prompt);
     }
     // Opt-in: servers that know it add phrase timestamps; older ones ignore it.
     formData.append('timestamps', 'segment');
@@ -299,6 +304,7 @@ async function performBackendTranscriptionRequest(
     idempotencyKey: string,
     accessToken: string,
     language?: string,
+    prompt?: string,
 ): Promise<Response> {
     // Use fetch for native multipart audio uploads to avoid Axios adapter issues and the shared 30s client timeout.
     return fetchWithTimeout(
@@ -310,7 +316,7 @@ async function performBackendTranscriptionRequest(
                 Authorization: `Bearer ${accessToken}`,
                 'Idempotency-Key': idempotencyKey,
             },
-            body: buildBackendTranscriptionFormData(audioUri, language),
+            body: buildBackendTranscriptionFormData(audioUri, language, prompt),
         },
         BACKEND_TRANSCRIBE_TIMEOUT_MS,
     );
@@ -321,6 +327,7 @@ async function fetchBackendTranscriptionWithAuth(
     idempotencyKey: string,
     language?: string,
     allowConsentPrompt?: boolean,
+    prompt?: string,
 ): Promise<Response> {
     const accessToken = await waitForAccessToken();
     if (!accessToken) {
@@ -336,6 +343,7 @@ async function fetchBackendTranscriptionWithAuth(
         idempotencyKey,
         accessToken,
         language,
+        prompt,
     );
 
     if (initialResponse.status !== 401) {
@@ -353,6 +361,7 @@ async function fetchBackendTranscriptionWithAuth(
         idempotencyKey,
         refreshedAccessToken,
         language,
+        prompt,
     );
 }
 
@@ -611,9 +620,10 @@ async function transcribeAudioOnce(
     options: { onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
+    const vocabulary = await loadSpeechVocabulary();
     const local = () => {
         options.onMode?.('device');
-        return transcribeViaLocalWhisper(audioUri, selectedLanguage);
+        return transcribeViaLocalWhisper(audioUri, selectedLanguage, vocabulary);
     };
     if (options.onDeviceOnly || await getOnDeviceTranscription()) {
         // Privacy is a routing restriction, independent of model availability.
@@ -634,7 +644,7 @@ async function transcribeAudioOnce(
         // A downloaded model handles exhausted minutes or a lost connection.
         // Keep the cloud preference for the next request after reconnection.
         const localReady = await isLocalSpeechReady();
-        const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey });
+        const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey, vocabulary });
         if (localReady && (cloud.error === USAGE_LIMIT_REACHED || cloud.errorKind === 'network' || cloud.errorKind === 'cloudConsent')) {
             return local();
         }
@@ -689,6 +699,10 @@ async function transcribeAudioOnce(
             if (selectedLanguage) {
                 formData.append('language', selectedLanguage);
             }
+            const prompt = vocabularyPrompt(vocabulary);
+            if (prompt) {
+                formData.append('prompt', prompt);
+            }
 
             const baseUrl = await getOpenAIBaseUrl();
             const whisperUrl = buildOpenAICompatibleUrl(baseUrl || DEFAULT_OPENAI_BASE_URL, '/audio/transcriptions');
@@ -711,7 +725,7 @@ async function transcribeAudioOnce(
 
             const result = await response.json();
             return {
-                text: stripWhisperHallucinations(result.text || ''),
+                text: stripPromptEcho(stripWhisperHallucinations(result.text || ''), vocabulary),
                 success: true,
             };
         } catch (error) {
@@ -753,6 +767,11 @@ function deviceSpeechLanguages(): string[] {
     }
 }
 
+/** The user's "Words to recognize", cleaned; empty when none are set. */
+async function loadSpeechVocabulary(): Promise<string[]> {
+    return normalizeVocabulary(await getSpeechVocabulary().catch(() => ''));
+}
+
 async function resolvePreferredTranscriptionLanguage(): Promise<string | undefined> {
     const language = await getTranscriptionLanguage();
     return language === 'auto' ? undefined : language;
@@ -770,7 +789,7 @@ async function resolvePreferredLocalWhisperLanguage(language?: string): Promise<
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_MS = 32;
 
-async function transcribeViaLocalWhisper(audioUri: string, language?: string): Promise<TranscriptionResult> {
+async function transcribeViaLocalWhisper(audioUri: string, language?: string, vocabulary: string[] = []): Promise<TranscriptionResult> {
     let preparedAudioUri: string | null = null;
     try {
         if (Platform.OS === 'web') {
@@ -796,6 +815,7 @@ async function transcribeViaLocalWhisper(audioUri: string, language?: string): P
         const { text, segments, language: heardLanguage } = await transcribeWithLocalWhisperTimed(preparedAudioUri, {
             language: resolvedLanguage,
             userLanguages: deviceSpeechLanguages(),
+            vocabulary,
         });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {
@@ -831,8 +851,9 @@ const USAGE_LIMIT_REACHED = 'Usage limit reached';
 async function transcribeViaBackend(
     audioUri: string,
     language?: string,
-    options: { announceLimit?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string } = {},
+    options: { announceLimit?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; vocabulary?: string[] } = {},
 ): Promise<TranscriptionResult> {
+    const vocabulary = options.vocabulary ?? [];
     const idempotencyKey = options.idempotencyKey || await generateUUID();
 
     try {
@@ -847,7 +868,7 @@ async function transcribeViaBackend(
             }
         }
 
-        const response = await fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
+        const response = await fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt, vocabularyPrompt(vocabulary));
 
         if (response.status === 403) {
             if (options.announceLimit !== false) {
@@ -880,13 +901,15 @@ async function transcribeViaBackend(
         }
 
         const result = await response.json();
-        const segments = parseServerSegments(result?.segments);
+        // Cloud models loop and invent subtitle credits too, only less often.
+        const text = stripPromptEcho(stripWhisperHallucinations(result.text || ''), vocabulary);
+        // Nothing left once the read-back hint is gone: its timestamps are of silence.
+        const segments = text ? parseServerSegments(result?.segments) : [];
         const duration = typeof result?.duration === 'number' && Number.isFinite(result.duration) && result.duration > 0
             ? result.duration
             : undefined;
         return {
-            // Cloud models loop and invent subtitle credits too, only less often.
-            text: stripWhisperHallucinations(result.text || ''),
+            text,
             success: true,
             ...(segments.length ? { segments, segmentsSource: result?.segments_source === 'aligned' ? 'aligned' as const : 'cloud' as const } : {}),
             ...(duration ? { durationSeconds: duration } : {}),

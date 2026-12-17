@@ -24,6 +24,8 @@ import {
     setOpenAIApiKey,
     setOpenAIBaseUrl,
     getTranscriptionLanguage,
+    getSpeechVocabulary,
+    setSpeechVocabulary,
     setTranscriptionLanguage,
     getOnDeviceTranscription,
     setOnDeviceTranscription,
@@ -38,6 +40,7 @@ import { resolveVoiceAgentRoute } from '../services/voiceAgent';
 import { formatModelSize } from '../components/OnDeviceModelSection';
 import { attachOfflineDownload, cancelOfflineDownload, downloadOfflineModels, getModelChoices, getOfflineDownloadProgress, getOfflineStatus, ModelTier, OfflinePlan, OfflineStatus, planModelSwitch, planOfflineModels, removeOfflineModels } from '../services/offlineMode';
 import { offersSpeechOnly } from '../utils/offlineChoice';
+import { formatVocabulary, normalizeVocabulary, VOCABULARY_MAX_CHARS } from '../utils/whisperText';
 import { ModelPickerSheet } from '../components/ModelPickerSheet';
 import { resetCloudAIConsent } from '../services/cloudAIConsent';
 import { testOpenAIConnection } from '../services/TranscriptionService';
@@ -591,6 +594,9 @@ export const SettingsScreen = () => {
     };
     // Clean up dictation works everywhere (no AI needed), so it is always a switch.
     const [dictationCleanup, setDictationCleanup] = useState(true);
+    // "Words to recognize": the saved list, and the draft while the editor is open.
+    const [speechVocabulary, setSpeechVocabularyState] = useState('');
+    const [vocabularyDraft, setVocabularyDraft] = useState<string | null>(null);
     useEffect(() => {
         void getDictationCleanupEnabled().then(setDictationCleanup).catch(() => undefined);
     }, []);
@@ -800,14 +806,16 @@ export const SettingsScreen = () => {
 
     const loadPreferences = async () => {
         try {
-            const [storedOpenAIKey, storedBaseUrl, provider, legacySelfHostedApiKey, whisperStatus, savedLanguage] = await Promise.all([
+            const [storedOpenAIKey, storedBaseUrl, provider, legacySelfHostedApiKey, whisperStatus, savedLanguage, savedVocabulary] = await Promise.all([
                 getOpenAIApiKey(),
                 getOpenAIBaseUrl(),
                 getAIProvider(),
                 getLegacySelfHostedApiKey(),
                 getLocalWhisperModelStatus(),
                 getTranscriptionLanguage(),
+                getSpeechVocabulary(),
             ]);
+            setSpeechVocabularyState(savedVocabulary);
 
             if (storedBaseUrl) {
                 setOpenAIBaseUrlState(normalizeOpenAIBaseUrl(storedBaseUrl));
@@ -862,6 +870,15 @@ export const SettingsScreen = () => {
         setTranscriptionLanguageState(language);
         await setTranscriptionLanguage(language);
     }, []);
+
+    /** Saves the draft as a clean list ("Vaulto, Анна Ковальчук") and closes the editor. */
+    const commitVocabularyDraft = useCallback(() => {
+        if (vocabularyDraft === null) return;
+        const cleaned = formatVocabulary(normalizeVocabulary(vocabularyDraft));
+        setVocabularyDraft(null);
+        setSpeechVocabularyState(cleaned);
+        void setSpeechVocabulary(cleaned);
+    }, [vocabularyDraft]);
 
     useEffect(() => {
         if (!preferencesReady) return;
@@ -1367,6 +1384,40 @@ export const SettingsScreen = () => {
                             <Row title={t('localModels.language', 'Speech language')} value={label} onPress={open} />
                         )}
                     />
+                    <Divider />
+                    <Row
+                        title={t('settings.voice.vocabulary', 'Words to recognize')}
+                        detail={speechVocabulary || t('settings.voice.vocabularyDesc', 'Names and terms to spell right')}
+                        onPress={vocabularyDraft === null ? () => setVocabularyDraft(speechVocabulary) : commitVocabularyDraft}
+                    />
+                    {vocabularyDraft !== null && (
+                        <View style={styles.vocabularyEditor}>
+                            <TextInput
+                                value={vocabularyDraft}
+                                onChangeText={setVocabularyDraft}
+                                onBlur={commitVocabularyDraft}
+                                placeholder={t('settings.voice.vocabularyPlaceholder', 'Vaulto, Kubernetes, Anna Kowalski')}
+                                placeholderTextColor={colors.textSecondary}
+                                accessibilityLabel={t('settings.voice.vocabulary', 'Words to recognize')}
+                                multiline
+                                autoFocus
+                                autoCorrect={false}
+                                maxLength={VOCABULARY_MAX_CHARS + 100}
+                                style={[styles.openAIInput, styles.vocabularyInput]}
+                            />
+                            <View style={styles.vocabularyFooter}>
+                                <Text style={styles.vocabularyHint}>
+                                    {t('settings.voice.vocabularyHint', 'Separate with commas. Speech recognition will expect these spellings.')}
+                                </Text>
+                                <Text style={styles.vocabularyHint}>
+                                    {`${formatVocabulary(normalizeVocabulary(vocabularyDraft)).length}/${VOCABULARY_MAX_CHARS}`}
+                                </Text>
+                            </View>
+                            <TouchableOpacity onPress={commitVocabularyDraft} hitSlop={12} accessibilityRole="button" style={styles.vocabularyDone}>
+                                <Text style={styles.voiceProgressCancel}>{t('common.done', 'Done')}</Text>
+                            </TouchableOpacity>
+                        </View>
+                    )}
                     {LOCAL_WHISPER_ENABLED && (
                         <>
                             <Divider />
@@ -2458,6 +2509,30 @@ const styles = createStyles(() => ({
         fontSize: 13,
         fontWeight: '500',
         color: colors.primary,
+    },
+    vocabularyEditor: {
+        paddingHorizontal: spacing.m,
+        paddingBottom: 14,
+        gap: spacing.xs,
+    },
+    vocabularyInput: {
+        minHeight: 72,
+        textAlignVertical: 'top',
+    },
+    vocabularyFooter: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        gap: spacing.m,
+    },
+    vocabularyHint: {
+        ...typography.caption,
+        fontSize: 12,
+        color: colors.textSecondary,
+        flexShrink: 1,
+    },
+    vocabularyDone: {
+        alignSelf: 'flex-end',
+        paddingVertical: spacing.xs,
     },
     about: {
         alignItems: 'center',

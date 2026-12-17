@@ -388,7 +388,11 @@
       "commandsUnavailable": "現在のAI設定では使えません",
       "commandsNeedAI": "端末上のAIが必要です",
       "cleanup": "音声入力を整える",
-      "cleanupDesc": "「えーと」などの言いよどみや言い直しを除き、読み上げたリストをチェックリストにします"
+      "cleanupDesc": "「えーと」などの言いよどみや言い直しを除き、読み上げたリストをチェックリストにします",
+      "vocabulary": "認識させたい単語",
+      "vocabularyDesc": "正しく表記したい名前や用語",
+      "vocabularyPlaceholder": "Vaulto, Kubernetes, 佐藤花子",
+      "vocabularyHint": "カンマで区切ってください。音声認識がこの表記を優先します。"
     },
     "models": {
       "row": "モデル",

@@ -1,7 +1,7 @@
 import { AppState, NativeModules, Platform } from 'react-native';
-import { pickRetryLanguage, stripWhisperHallucinations } from '../utils/whisperText';
+import { normalizeVocabulary, pickRetryLanguage, stripPromptEcho, stripWhisperHallucinations, vocabularyPrompt } from '../utils/whisperText';
 import * as FileSystem from 'expo-file-system/legacy';
-import { getLocalWhisperModelKey, setLocalWhisperModelKey } from '../utils/storage';
+import { getLocalWhisperModelKey, getSpeechVocabulary, setLocalWhisperModelKey } from '../utils/storage';
 import { canDeviceRunModel, describeDeviceMemory } from './DeviceCapabilities';
 import { releaseLocalLLMContext } from './LocalLLMService';
 import {
@@ -447,6 +447,8 @@ type LocalTranscribeOptions = {
     language?: string;
     /** The user's languages (device locales as Whisper codes): a detected language outside them is retried. */
     userLanguages?: string[];
+    /** "Words to recognize": passed as Whisper's initial prompt; its echo on silence is dropped. */
+    vocabulary?: string[];
 };
 
 /**
@@ -473,10 +475,13 @@ const runLocalTranscription = async (
     beginJob('transcribe');
     try {
         const context = await getReadyContext(status.fileUri);
+        const vocabulary = options?.vocabulary ?? [];
+        const prompt = vocabularyPrompt(vocabulary);
         const run = async (language?: string): Promise<WhisperTranscriptPayload> => {
             const response = context.transcribe(audioUri, {
                 language,
                 translate: false,
+                ...(prompt ? { prompt } : {}),
                 ...decodingOptions(),
             });
             return hasAsyncTranscript(response)
@@ -491,12 +496,14 @@ const runLocalTranscription = async (
             result = await run(retryLanguage);
         }
 
-        const text = result?.result || result?.text || '';
+        const text = stripPromptEcho(stripWhisperHallucinations(result?.result || result?.text || ''), vocabulary);
         const segments: TimedSegment[] = (Array.isArray(result?.segments) ? result.segments : [])
             .filter((segment) => typeof segment?.text === 'string' && Number.isFinite(segment.t0) && Number.isFinite(segment.t1))
+            // A segment that is only the prompt read back has no speech behind it.
+            .filter((segment) => !vocabulary.length || (!!text && !!stripPromptEcho(segment.text as string, vocabulary).trim()))
             .map((segment) => ({ text: segment.text as string, start: (segment.t0 as number) / 100, end: (segment.t1 as number) / 100 }));
         const language = typeof result?.language === 'string' && result.language ? result.language : undefined;
-        return { text: stripWhisperHallucinations(text), segments, ...(language ? { language } : {}) };
+        return { text, segments, ...(language ? { language } : {}) };
     } finally {
         endJob('transcribe');
     }
@@ -555,8 +562,11 @@ export const startRealtimeDictation = async (
 
     try {
         const context = await getReadyContext(status.fileUri);
+        const vocabulary = normalizeVocabulary(await getSpeechVocabulary());
+        const prompt = vocabularyPrompt(vocabulary);
         const realtimeJob = await context.transcribeRealtime({
             language: options.language,
+            ...(prompt ? { prompt } : {}),
             realtimeAudioSec: REALTIME_MAX_SEC,
             realtimeAudioSliceSec: REALTIME_SLICE_SEC,
             realtimeAudioMinSec: 1,
@@ -579,7 +589,7 @@ export const startRealtimeDictation = async (
 
             const text = event.data?.result ?? event.data?.text;
             if (typeof text === 'string') {
-                options.onTranscript?.(stripWhisperHallucinations(text));
+                options.onTranscript?.(stripPromptEcho(stripWhisperHallucinations(text), vocabulary));
             }
 
             if (event.isCapturing === false) {
