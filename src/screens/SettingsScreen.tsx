@@ -74,7 +74,8 @@ import { haptics } from '../utils/haptics';
 import { rtlFlip } from '../i18n/direction';
 import { useNotesContext } from '../contexts/NotesContext';
 import { isWeeklyDigestEnabled, setWeeklyDigestEnabled } from '../services/notifications';
-import { exportNotesAsZip, pickNotesToImport, planNotesExport } from '../services/notesTransfer';
+import { exportNotesAsZip, pickNotesToImport, planNotesAudio, planNotesExport } from '../services/notesTransfer';
+import { formatApproxSize } from '../utils/noteTransferFormat';
 import { appAlert } from '../components/AppAlert';
 
 const formatSubscriptionDate = (isoDate: string | null) => {
@@ -347,11 +348,11 @@ export const SettingsScreen = () => {
         }
     };
 
-    const runExport = async () => {
+    const runExport = async (includeAudio = false) => {
         setTransferBusy('export');
         try {
-            const result = await exportNotesAsZip(getAllNotes());
-            if (result.exported === 0) {
+            const result = await exportNotesAsZip(getAllNotes(), { includeAudio, userId: userId ?? user?.id ?? null });
+            if (result.exported === 0 && !result.audioFiles) {
                 appAlert(t('data.exportTitle', 'Export notes'), t('data.exportNothing', 'There are no notes to export.'));
             }
         } catch (error) {
@@ -363,8 +364,13 @@ export const SettingsScreen = () => {
 
     // Before anything is shared: how many notes go into the ZIP, which are
     // skipped and why, and that it holds text only (not a full backup).
-    const handleExport = () => {
-        const plan = planNotesExport(getAllNotes());
+    const handleExport = async () => {
+        const notes = getAllNotes();
+        const plan = planNotesExport(notes);
+        // Recordings are opt-in: they make the ZIP much larger.
+        setTransferBusy('export');
+        const audio = await planNotesAudio(notes, userId ?? user?.id ?? null).catch(() => ({ files: 0, bytes: 0 }));
+        setTransferBusy(null);
         const skipped: string[] = [];
         if (plan.skippedProtected > 0) {
             skipped.push(t('data.exportSkippedProtectedCount', 'Protected notes skipped: {{count}}. They never leave the device unencrypted.', { count: plan.skippedProtected }));
@@ -372,7 +378,7 @@ export const SettingsScreen = () => {
         if (plan.skippedLocked > 0) {
             skipped.push(t('data.exportSkippedLockedCount', 'Notes not unlocked on this device skipped: {{count}}.', { count: plan.skippedLocked }));
         }
-        if (plan.exportable === 0) {
+        if (plan.exportable === 0 && audio.files === 0) {
             appAlert(
                 t('data.exportTitle', 'Export notes'),
                 skipped.length > 0
@@ -381,16 +387,24 @@ export const SettingsScreen = () => {
             );
             return;
         }
+        const audioSize = formatApproxSize(audio.bytes);
         appAlert(
             t('data.exportTitle', 'Export notes'),
             [
                 t('data.exportSummaryCount', 'Notes in the ZIP: {{count}}, as Markdown text of the version shown in the app.', { count: plan.exportable }),
-                t('data.exportSummaryExcluded', 'Not included: recordings, drawings and other versions of notes. They stay in the app.'),
+                audio.files > 0
+                    ? t('data.exportAudioOption', 'Recordings on this device: {{count}}, about {{size}}. They are added only with “With recordings”. Drawings and other versions of notes stay in the app.', { count: audio.files, size: audioSize })
+                    : t('data.exportSummaryExcluded', 'Not included: recordings, drawings and other versions of notes. They stay in the app.'),
                 ...skipped,
             ].join('\n\n'),
             [
                 { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-                { text: t('data.export', 'Export'), onPress: () => { void runExport(); } },
+                ...(audio.files > 0
+                    ? [{ text: t('data.exportWithAudio', 'With recordings ({{size}})', { size: audioSize }), onPress: () => { void runExport(true); } }]
+                    : []),
+                ...(plan.exportable > 0
+                    ? [{ text: t('data.export', 'Export'), onPress: () => { void runExport(false); } }]
+                    : []),
             ],
         );
     };

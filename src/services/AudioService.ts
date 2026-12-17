@@ -620,6 +620,8 @@ class AudioServiceClass {
         const cache = FileSystem.cacheDirectory;
         await sweep(`${cache}Audio/`, (name) => /\.(m4a|aac|mp4|3gp|wav)$/i.test(name));
         await sweep(`${cache}shared/`, () => true);
+        // Decrypted copies handed to the share sheet (notesTransfer.shareNoteAudio).
+        await sweep(`${cache}audio-share/`, () => true);
         await sweep(cache, (name) => /^(meeting_|diag_|preview_|embed_).*\.(m4a|wav|mp3|aac|ogg|flac|webm|amr)$/i.test(name));
         return removed;
     }

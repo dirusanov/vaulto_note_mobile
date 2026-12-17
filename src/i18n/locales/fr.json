@@ -868,7 +868,10 @@
       "copyMarkdown": "Copier en Markdown",
       "sendText": "Envoyer le texte…",
       "markdownFile": "Envoyer en fichier Markdown…",
-      "image": "Envoyer en image…"
+      "image": "Envoyer en image…",
+      "audio": "Envoyer l’enregistrement…",
+      "audioMissing": "L’enregistrement n’est pas encore sur cet appareil. Ouvrez-le une fois pour le télécharger, puis réessayez.",
+      "audioFailed": "Impossible de préparer l’enregistrement."
     }
   },
   "voice": {
@@ -1352,7 +1355,9 @@
     "exportSummaryExcluded": "Non inclus : enregistrements, dessins et autres versions des notes. Ils restent dans l'app.",
     "exportSkippedProtectedCount": "Notes protégées ignorées : {{count}}. Elles ne quittent jamais l'appareil sans chiffrement.",
     "exportSkippedLockedCount": "Notes non déverrouillées sur cet appareil ignorées : {{count}}.",
-    "exportNothingReadable": "Rien ne peut être exporté : toutes les notes sont protégées ou non déverrouillées sur cet appareil."
+    "exportNothingReadable": "Rien ne peut être exporté : toutes les notes sont protégées ou non déverrouillées sur cet appareil.",
+    "exportAudioOption": "Enregistrements sur cet appareil : {{count}}, environ {{size}}. Ils ne sont ajoutés qu’avec « Avec enregistrements ». Les dessins et autres versions des notes restent dans l’app.",
+    "exportWithAudio": "Avec enregistrements ({{size}})"
   },
   "notify": {
     "remindersChannel": "Rappels de tâches",

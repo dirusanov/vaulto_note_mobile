@@ -864,7 +864,10 @@
       "copyMarkdown": "Markdownでコピー",
       "sendText": "テキストを送信…",
       "markdownFile": "Markdownファイルで送信…",
-      "image": "画像で送信…"
+      "image": "画像で送信…",
+      "audio": "録音を送信…",
+      "audioMissing": "この録音はまだこの端末にありません。一度開いてダウンロードしてから、もう一度お試しください。",
+      "audioFailed": "録音を準備できませんでした。"
     }
   },
   "voice": {
@@ -1344,7 +1347,9 @@
     "exportSummaryExcluded": "含まれないもの：録音、手書き、ノートの他のバージョン。これらはアプリ内に残ります。",
     "exportSkippedProtectedCount": "スキップした保護ノート：{{count}} 件。保護ノートは暗号化なしで端末の外に出ることはありません。",
     "exportSkippedLockedCount": "この端末でロック解除されていないためスキップしたノート：{{count}} 件。",
-    "exportNothingReadable": "書き出せるノートがありません。すべてのノートが保護されているか、この端末でロック解除されていません。"
+    "exportNothingReadable": "書き出せるノートがありません。すべてのノートが保護されているか、この端末でロック解除されていません。",
+    "exportAudioOption": "この端末の録音：{{count}} 件、約 {{size}}。「録音を含める」を選んだときだけ追加されます。描画やメモの他のバージョンはアプリに残ります。",
+    "exportWithAudio": "録音を含める（{{size}}）"
   },
   "notify": {
     "remindersChannel": "タスクのリマインダー",
