@@ -103,3 +103,77 @@ export const pickRetryLanguage = (detected: string | null | undefined, userLangu
     if (expected.has(detected)) return null;
     return userLanguages.find((code) => code !== 'en') ?? null;
 };
+
+/**
+ * "My words": names and terms the user wants spelled right ("Vaulto, Кубернетес,
+ * Анна Ковальчук"). They go to Whisper as its initial prompt, which biases the
+ * decoder towards those spellings. Whisper reads at most ~224 prompt tokens and
+ * keeps the end, so the list is capped well below that.
+ */
+export const VOCABULARY_MAX_CHARS = 400;
+const VOCABULARY_MAX_TERM_CHARS = 60;
+
+const termKey = (term: string) => term.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+
+/** Terms from what the user typed: split on commas, semicolons and new lines, trimmed, without duplicates or empties, capped in length. */
+export const normalizeVocabulary = (raw: string | null | undefined): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    let total = 0;
+    for (const part of (raw || '').split(/[,;\n\r，、；]+/)) {
+        const term = part
+            .replace(/\s+/g, ' ')
+            .trim()
+            // "Анна Ковальчук." or "- Vaulto": list punctuation is not part of the word.
+            .replace(/^[\s\-–—•*.]+|[\s.!?:]+$/g, '')
+            .slice(0, VOCABULARY_MAX_TERM_CHARS)
+            .trim();
+        const key = termKey(term);
+        if (!key || seen.has(key)) continue;
+        // Joined with ", ": each term after the first costs two more characters.
+        const cost = term.length + (out.length ? 2 : 0);
+        if (total + cost > VOCABULARY_MAX_CHARS) break;
+        seen.add(key);
+        out.push(term);
+        total += cost;
+    }
+    return out;
+};
+
+/** The text stored and shown in Settings. */
+export const formatVocabulary = (terms: string[]): string => terms.join(', ');
+
+/** The initial prompt for Whisper ("Vaulto, Кубернетес, Анна Ковальчук."), or '' when there are no words. */
+export const vocabularyPrompt = (terms: string[]): string => (terms.length ? `${terms.join(', ')}.` : '');
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const termPattern = (term: string) => term
+    .split(' ')
+    .map((word) => escapeRegExp(word).replace(/[её]/gi, '[её]'))
+    .join('\\s+');
+const SEPARATOR = '[\\s,;.:!?\\-–—]*';
+
+/**
+ * On silence or noise, Whisper given a prompt tends to read the prompt back:
+ * the note comes out as "Vaulto, Кубернетес, Анна Ковальчук." with nothing said.
+ * A transcript equal to the prompt is empty; the whole list read back in order
+ * is dropped wherever it appears; a transcript that is nothing but two or more
+ * of the words is empty too. One word on its own stays when the list is longer:
+ * "Анна Ковальчук" can be a real note.
+ */
+export const stripPromptEcho = (text: string, terms: string[]): string => {
+    const source = text || '';
+    if (!terms.length || !source.trim()) return source;
+    const bare = (value: string) => termKey(value.replace(/[^\p{L}\p{N}]+/gu, ' '));
+    if (bare(source) === bare(terms.join(' '))) return '';
+    if (terms.length < 2) return source;
+    const edge = (body: string) => `(?<![\\p{L}\\p{N}])(?:${body})(?![\\p{L}\\p{N}])`;
+    const whole = new RegExp(`${edge(terms.map(termPattern).join(SEPARATOR))}[.!?]?`, 'giu');
+    const result = source.replace(whole, ' ');
+    // Longest first, so "Анна Ковальчук" is not taken as "Анна" alone.
+    const any = new RegExp(edge([...terms].sort((a, b) => b.length - a.length).map(termPattern).join('|')), 'giu');
+    const hits = result.match(any)?.length ?? 0;
+    if (hits >= 2 && !/[\p{L}\p{N}]/u.test(result.replace(any, ' '))) return '';
+    if (result === source) return source;
+    return result.replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').replace(/^[\s.,;:!?]+/, '').trim();
+};

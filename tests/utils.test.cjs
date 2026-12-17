@@ -233,3 +233,34 @@ test('provider recovery message works for both saved notes and temporary voice i
     const { getErrorMessage } = require('../.test-build/utils/errorMessage');
     assert.equal(getErrorMessage('transcription_provider_error'), 'Could not transcribe the audio. Please try again.');
 });
+
+// --- my words (Whisper prompt) ------------------------------------------------
+
+test('my words: split on commas and lines, trimmed, deduplicated, capped', () => {
+    const { normalizeVocabulary, vocabularyPrompt, formatVocabulary, VOCABULARY_MAX_CHARS } = require('../.test-build/utils/whisperText');
+    assert.deepEqual(normalizeVocabulary('Vaulto, Кубернетес,  Анна   Ковальчук.'), ['Vaulto', 'Кубернетес', 'Анна Ковальчук']);
+    assert.deepEqual(normalizeVocabulary('Vaulto\n\n- Кубернетес;vaulto, ,Ёлка, елка'), ['Vaulto', 'Кубернетес', 'Ёлка']);
+    assert.deepEqual(normalizeVocabulary('   '), []);
+    assert.deepEqual(normalizeVocabulary(null), []);
+    const many = normalizeVocabulary(Array.from({ length: 200 }, (_, i) => `term${i}`).join(', '));
+    assert.ok(formatVocabulary(many).length <= VOCABULARY_MAX_CHARS);
+    assert.ok(many.length > 10);
+    assert.equal(vocabularyPrompt(['Vaulto', 'Анна Ковальчук']), 'Vaulto, Анна Ковальчук.');
+    assert.equal(vocabularyPrompt([]), '');
+});
+
+test('my words: the prompt read back on silence is dropped, real speech with the words kept', () => {
+    const { stripPromptEcho } = require('../.test-build/utils/whisperText');
+    const terms = ['Vaulto', 'Кубернетес', 'Анна Ковальчук'];
+    assert.equal(stripPromptEcho('Vaulto, Кубернетес, Анна Ковальчук.', terms), '');
+    assert.equal(stripPromptEcho(' vaulto кубернетес анна ковальчук ', terms), '');
+    assert.equal(stripPromptEcho('Кубернетес, Vaulto.', terms), '');
+    assert.equal(stripPromptEcho('Позвонить Анне. Vaulto, Кубернетес, Анна Ковальчук.', terms), 'Позвонить Анне.');
+    assert.equal(stripPromptEcho('Анна Ковальчук', terms), 'Анна Ковальчук');
+    assert.equal(stripPromptEcho('Обновить Vaulto в Кубернетес завтра', terms), 'Обновить Vaulto в Кубернетес завтра');
+    assert.equal(stripPromptEcho('Позвонить Анне Ковальчук', terms), 'Позвонить Анне Ковальчук');
+    assert.equal(stripPromptEcho('Vaulto.', ['Vaulto']), '');
+    assert.equal(stripPromptEcho('Vaulto is great', ['Vaulto']), 'Vaulto is great');
+    assert.equal(stripPromptEcho('Hello', []), 'Hello');
+    assert.equal(stripPromptEcho('Встреча с C++ командой', ['C++', 'Go']), 'Встреча с C++ командой');
+});
