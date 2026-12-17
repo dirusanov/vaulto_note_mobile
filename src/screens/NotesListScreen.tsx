@@ -34,6 +34,9 @@ import { haptics } from '../utils/haptics';
 import { compareByContentDateDesc } from '../utils/contentDate';
 import { rtlFlip } from '../i18n/direction';
 import { useNetInfo } from '@react-native-community/netinfo';
+import { useActiveTranscriptions, usePendingTranscriptions } from '../hooks/useRecordingStatus';
+import { isOnDeviceTranscriptionActive } from '../services/TranscriptionService';
+import { noteRecordingStatuses } from '../utils/recordingStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../context/SubscriptionContext';
 import { appAlert } from '../components/AppAlert';
@@ -66,6 +69,25 @@ export const NotesListScreen = () => {
     const netInfo = useNetInfo();
     // `null` means not known yet; only a definite "no" shows the offline note.
     const isOffline = netInfo.isConnected === false;
+    // Recordings saved without text yet: each card says where its text is.
+    const pendingTranscriptions = usePendingTranscriptions(userId);
+    const activeTranscriptions = useActiveTranscriptions();
+    const [canTranscribeOnDevice, setCanTranscribeOnDevice] = useState(false);
+    const hasPendingTranscriptions = pendingTranscriptions.length > 0;
+    useEffect(() => {
+        if (!hasPendingTranscriptions) return undefined;
+        let active = true;
+        void isOnDeviceTranscriptionActive()
+            .then((ready) => { if (active) setCanTranscribeOnDevice(ready); })
+            .catch(() => undefined);
+        return () => { active = false; };
+    }, [hasPendingTranscriptions, isOffline, isFocused]);
+    const recordingStatuses = useMemo(() => noteRecordingStatuses({
+        pending: pendingTranscriptions,
+        activeRecordingIds: activeTranscriptions,
+        offline: isOffline,
+        canTranscribeOnDevice,
+    }), [pendingTranscriptions, activeTranscriptions, isOffline, canTranscribeOnDevice]);
     const avatarInitial = signedIn
         ? ((user?.full_name || user?.email || '').trim().charAt(0).toUpperCase() || null)
         : null;
@@ -968,6 +990,7 @@ export const NotesListScreen = () => {
                                                 isSelectionMode={isSelectionMode}
                                                 isSelected={selectedNoteIds.has(note.id)}
                                                 highlightTerms={searchQuery.trim() ? searchHighlightTerms : undefined}
+                                                recordingStatus={recordingStatuses.get(note.id) ?? null}
                                             />
                                         ))}
                                     </View>

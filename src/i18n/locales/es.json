@@ -1590,5 +1590,22 @@
     "home": "Pantalla de inicio",
     "tile": "Ajustes rápidos",
     "later": "Ahora no"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Transcribiendo…",
+      "waitingNetwork": "Esperando conexión · audio guardado",
+      "failed": "No se pudo transcribir · audio guardado",
+      "needsModel": "Audio guardado · falta el modelo de voz",
+      "queued": "Audio guardado · ábrela para ver el texto"
+    },
+    "note": {
+      "waitingNetwork": "Esperando conexión. La grabación está guardada en este teléfono; el texto aparecerá cuando tengas internet.",
+      "failed": "No se pudo transcribir. La grabación está guardada en este teléfono; no se ha perdido nada.",
+      "needsModel": "La grabación está guardada. Esta nota solo se transcribe en este teléfono: descarga el modelo de voz para obtener el texto.",
+      "queued": "La grabación está guardada. El texto aún no está listo."
+    },
+    "retry": "Reintentar",
+    "onDevice": "Transcribir en este teléfono"
   }
 }

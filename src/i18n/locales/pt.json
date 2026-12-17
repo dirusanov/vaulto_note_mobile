@@ -1590,5 +1590,22 @@
     "home": "Tela inicial",
     "tile": "Configurações rápidas",
     "later": "Agora não"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Transcrevendo…",
+      "waitingNetwork": "Aguardando rede · áudio salvo",
+      "failed": "Não foi possível transcrever · áudio salvo",
+      "needsModel": "Áudio salvo · falta o modelo de voz",
+      "queued": "Áudio salvo · abra para ver o texto"
+    },
+    "note": {
+      "waitingNetwork": "Aguardando rede. A gravação está salva neste telefone; o texto aparecerá quando você estiver online.",
+      "failed": "Não foi possível transcrever. A gravação está salva neste telefone; nada foi perdido.",
+      "needsModel": "A gravação está salva. Esta nota só é transcrita neste telefone: baixe o modelo de voz para obter o texto.",
+      "queued": "A gravação está salva. O texto ainda não está pronto."
+    },
+    "retry": "Tentar novamente",
+    "onDevice": "Transcrever neste telefone"
   }
 }
