@@ -6,6 +6,7 @@ import {
     Platform,
     Pressable,
     ScrollView,
+    StatusBar,
     StyleSheet,
     Text,
     TextInput,
@@ -45,6 +46,7 @@ import { getErrorMessage } from '../utils/errorMessage';
 import { UsageLimitError } from '../utils/aiLimitState';
 import { InkAssistantSheet } from './InkAssistantSheet';
 import { useInkAssistant } from './useInkAssistant';
+import { drawingHeaderLayout } from './drawingHeaderLayout';
 
 type Props = {
     visible: boolean;
@@ -255,9 +257,6 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const { width, height, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const headerWidth = width - insets.left - insets.right;
-    // Keep the save action visible as tools appear or the user enlarges text.
-    const compactDone = headerWidth < 440 || fontScale > 1.4;
-    const settingsInToolRow = headerWidth < 360;
     const isTablet = Math.min(width, height) >= 600;
     /**
      * Wide enough for the tools to sit in the header row itself, next to the
@@ -266,6 +265,17 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
      * bar does not jump between layouts after the first recording).
      */
     const inlineTools = headerWidth >= 1250 + (onRecordingFinish ? 2 : 0) * HEADER_BUTTON_WIDTH;
+    // Close and Done always stay in the header: the other actions move to the row
+    // under it when the buttons do not fit (counted, not a fixed width threshold).
+    const headerLayout = drawingHeaderLayout({
+        width: headerWidth,
+        fontScale,
+        doneLabel: t('drawing.done', 'Done'),
+        inlineTools,
+        recording: !!onRecordingFinish,
+    });
+    const compactDone = !headerLayout.labelDone;
+    const settingsInToolRow = !headerLayout.actionsInHeader;
     const dark = isDarkScheme();
 
     // A drawing parked by a theme remount (see parkedDrawing) reopens here with
@@ -1083,6 +1093,10 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     closeRef.current = handleClose;
     const handleShow = useCallback(() => {
         windowShown.current = true;
+        // The modal is its own window on Android and its status bar icons do not
+        // follow the app's theme: set them now that the window exists (StatusBar
+        // styles every open window). The app's <StatusBar> skips unchanged values.
+        StatusBar.setBarStyle(isDarkScheme() ? 'light-content' : 'dark-content');
         if (askOnShow.current) {
             askOnShow.current = false;
             closeRef.current();
@@ -1612,16 +1626,17 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             <TouchableOpacity onPress={handleDone} style={[compactDone ? styles.headerButton : styles.doneButton, { backgroundColor: colors.primary }]} accessibilityRole="button" accessibilityLabel={t('a11y.done', 'Done')}>
                                 {compactDone
                                     ? <MaterialIcons name="check" size={24} color={colors.onPrimary} />
-                                    : <Text style={[styles.doneText, { color: colors.onPrimary }]}>{t('drawing.done', 'Done')}</Text>}
+                                    : <Text numberOfLines={1} style={[styles.doneText, { color: colors.onPrimary }]}>{t('drawing.done', 'Done')}</Text>}
                             </TouchableOpacity>
                         </View>
 
-                        {!inlineTools && !toolsHidden && (
-                            // Docked above the canvas, never over it.
+                        {!inlineTools && (!toolsHidden || settingsInToolRow) && (
+                            // Docked above the canvas, never over it. With the tools hidden it
+                            // still carries the actions the header has no room for.
                             <View style={[styles.toolRow, { borderBottomColor: colors.border }]}>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRowContent} keyboardShouldPersistTaps="handled">
                                     {settingsInToolRow && inputAndPaperButtons}
-                                    {toolBarContent}
+                                    {!toolsHidden && toolBarContent}
                                 </ScrollView>
                             </View>
                         )}
