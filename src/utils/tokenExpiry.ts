@@ -65,7 +65,8 @@ export type FreshTokenDeps = {
  * Never signs anyone out: a refused or failed renewal hands back the current
  * token and the usual 401 path decides. A device clock far ahead of the server
  * would make every fresh token look expired: after one such renewal the check
- * stays off, so it cannot turn into a refresh per request.
+ * stays off (until a token with time left on it shows up), so it cannot turn
+ * into a refresh per request.
  */
 export const createFreshTokenGetter = (deps: FreshTokenDeps) => {
     const now = deps.now ?? (() => Date.now());
@@ -106,7 +107,12 @@ export const createFreshTokenGetter = (deps: FreshTokenDeps) => {
     return async (marginMs: number, maxWaitMs?: number): Promise<string | null> => {
         if (pending) return bounded(pending, await deps.getToken(), maxWaitMs);
         const token = await deps.getToken();
-        if (!token || clockUntrusted || !expiresWithin(token, marginMs, now())) return token;
+        if (!token) return token;
+        const expiring = expiresWithin(token, marginMs, now());
+        // A token with time left on it (renewed by the 401 path, or the clock
+        // was put right) means the clock can be trusted again.
+        if (clockUntrusted && !expiring) clockUntrusted = false;
+        if (clockUntrusted || !expiring) return token;
         if (now() - lastFailedAt < RETRY_AFTER_MS) return token;
         if (!(await deps.getRefreshToken())) return token;
         if (!pending) pending = renew(token, marginMs).finally(() => { pending = null; });

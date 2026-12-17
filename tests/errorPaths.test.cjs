@@ -250,6 +250,23 @@ test('a device clock far ahead does not turn into a refresh per request', async 
     assert.equal(h.state.refreshes, 1);
 });
 
+test('once the clock is right again, renewing ahead of expiry comes back', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const h = freshHarness({
+        token: jwtExpiring(now - 40 * 60_000),
+        results: [{ kind: 'success', accessToken: jwtExpiring(now - 10 * 60_000, 'skewed') }, { kind: 'success', accessToken: jwtExpiring(now + 30 * 60_000, 'later') }],
+        now,
+    });
+    await h.getFresh(60_000);
+    assert.equal(h.state.refreshes, 1, 'the clock is taken for wrong');
+    // The 401 path renewed the token and it has time left: the clock is fine.
+    h.state.token = jwtExpiring(now + 30 * 60_000, 'via-401');
+    await h.getFresh(60_000);
+    h.state.now = now + 30 * 60_000;
+    assert.equal(await h.getFresh(60_000), jwtExpiring(now + 30 * 60_000, 'later'));
+    assert.equal(h.state.refreshes, 2, 'an expiring token is renewed ahead again');
+});
+
 test('a request with a short timeout does not wait longer than its own budget for the renewal', async () => {
     const now = Date.parse('2026-12-17T10:00:00Z');
     const old = jwtExpiring(now + 1000);

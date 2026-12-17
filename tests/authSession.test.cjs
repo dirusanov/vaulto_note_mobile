@@ -52,7 +52,7 @@ function app({ token, refreshToken = 'refresh-1', guest = false, refreshAnswer }
             return { status: 200, data: { access_token: fresh, refresh_token: `refresh-${refreshes + 1}` } };
         }
         const auth = String(config.headers?.Authorization ?? '').replace(/^Bearer /, '');
-        calls.push(`${config.method.toUpperCase()} ${url} ${auth === fresh ? 'fresh' : auth === token ? 'old' : 'none'}`);
+        calls.push(`${config.method.toUpperCase()} ${url} ${auth === fresh ? 'fresh' : auth === token ? 'old' : auth ? auth.split('.').pop() : 'none'}`);
         if (!valid.has(auth) || (auth === token && config.expired)) {
             return { status: 401, data: { detail: 'Invalid credentials' } };
         }
@@ -63,7 +63,7 @@ function app({ token, refreshToken = 'refresh-1', guest = false, refreshAnswer }
     };
 
     const adapter = async (config) => {
-        const { status, data } = gatewayOverride ? gatewayOverride(config, gateway) : gateway(config);
+        const { status, data } = await (gatewayOverride ? gatewayOverride(config, gateway) : gateway(config));
         const response = { status, data, statusText: String(status), headers: {}, config, request: {} };
         const ok = config.validateStatus ? config.validateStatus(status) : status >= 200 && status < 300;
         if (ok) return response;
@@ -118,6 +118,7 @@ function app({ token, refreshToken = 'refresh-1', guest = false, refreshAnswer }
         e2ee: () => load('src/api/e2ee.ts').e2eeApi,
         store, removed, calls,
         setGateway: (fn) => { gatewayOverride = fn; },
+        accept: (accessToken) => { valid.add(accessToken); },
         get refreshes() { return refreshes; },
         get unauthorized() { return unauthorized; },
     };
@@ -210,4 +211,86 @@ test('an older server without the endpoints still reads as such (404/405)', asyn
         assert.equal(await quiet(() => e2ee.fetchKeyBundle()), null);
         assert.equal(a.refreshes, 0);
     }
+});
+
+// R8: a refresh still in flight when the person signs out or signs in to
+// another account must not write the old account's tokens over the new ones.
+const heldRefresh = (a) => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    let started;
+    const startedPromise = new Promise((resolve) => { started = resolve; });
+    a.setGateway(async (config, gateway) => {
+        if (config.url.endsWith('/auth/refresh')) {
+            started();
+            await held;
+        }
+        return gateway({ ...config, expired: true });
+    });
+    return { started: startedPromise, release: () => release() };
+};
+
+test('R8: a refresh that finishes after a sign-in to another account keeps that account', async () => {
+    const a = app({ token: jwt('old') });
+    const hold = heldRefresh(a);
+    const request = quiet(() => a.e2ee().fetchState(null, 5000));
+    await hold.started;
+    // Account B signs in while account A's refresh is on the wire.
+    const accountB = jwt('B', Date.now() + 30 * 60_000);
+    a.accept(accountB);
+    a.store.set('token', accountB);
+    a.store.set('refresh', 'refresh-B');
+    hold.release();
+    const state = await request;
+    assert.equal(a.store.get('token'), accountB, 'account B keeps its access token');
+    assert.equal(a.store.get('refresh'), 'refresh-B', 'and its refresh token');
+    assert.equal(state?.enc_mode, 'e2ee', 'the waiting request went on with the current session');
+    assert.deepEqual(a.calls, ['GET /e2ee/state old', 'GET /e2ee/state sig-B']);
+    assert.equal(a.unauthorized, 0);
+    assert.deepEqual(a.removed, []);
+});
+
+test('R8: a sign-in that has written only its access token yet is not overwritten either', async () => {
+    const a = app({ token: jwt('old') });
+    const hold = heldRefresh(a);
+    const request = quiet(() => a.e2ee().fetchState(null, 5000).catch(() => null));
+    await hold.started;
+    const accountB = jwt('B', Date.now() + 30 * 60_000);
+    a.store.set('token', accountB);
+    hold.release();
+    await request;
+    assert.equal(a.store.get('token'), accountB);
+    assert.equal(a.store.get('refresh'), 'refresh-1', 'the old refresh token is left for the sign-in to replace');
+});
+
+test('R8: a refresh that finishes after a sign-out writes nothing and signs nobody out', async () => {
+    const a = app({ token: jwt('old') });
+    const hold = heldRefresh(a);
+    const request = quiet(() => a.e2ee().fetchState(null, 5000).then(() => 'resolved', () => 'rejected'));
+    await hold.started;
+    a.store.delete('token');
+    a.store.delete('refresh');
+    hold.release();
+    assert.equal(await request, 'rejected');
+    assert.equal(a.store.has('token'), false, 'the signed-out device stays signed out');
+    assert.equal(a.store.has('refresh'), false);
+    assert.equal(a.unauthorized, 0);
+});
+
+test('a stalled refresh after a 401 is waited for no longer than the request timeout', async () => {
+    const a = app({ token: jwt('old') });
+    const hold = heldRefresh(a);
+    const e2ee = a.e2ee(); // loaded (transpiled) before the clock starts
+    const startedAt = Date.now();
+    const outcome = await quiet(() => e2ee.fetchState(null, 300).then(() => 'resolved', () => 'rejected'));
+    const elapsed = Date.now() - startedAt;
+    assert.equal(outcome, 'rejected');
+    assert.ok(elapsed < 2000, `gave up after ${elapsed} ms`);
+    assert.equal(a.unauthorized, 0, 'a slow renewal is not a sign-out');
+    assert.deepEqual(a.removed, []);
+    // The renewal finishes in the background and the session is renewed.
+    hold.release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(a.refreshes, 1);
+    assert.equal(a.store.get('refresh'), 'refresh-2');
 });

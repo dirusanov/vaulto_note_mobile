@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { freshAccessToken, refreshSession, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
+import { freshAccessToken, refreshSessionWithin, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
 import { AUTH_API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
@@ -35,9 +35,10 @@ type RefreshAttemptResult =
     | { kind: 'invalid_refresh' }
     | { kind: 'transient_failure' };
 
-const refreshAccessTokenSafely = async (): Promise<RefreshAttemptResult> => {
-    // Shared with every other client: refresh tokens are single-use.
-    const result = await refreshSession();
+const refreshAccessTokenSafely = async (maxWaitMs?: number): Promise<RefreshAttemptResult> => {
+    // Shared with every other client: refresh tokens are single-use. Waited for
+    // no longer than the request's own timeout.
+    const result = await refreshSessionWithin(maxWaitMs);
     if (result.kind !== 'success') return result;
     unauthorizedEmitted = false;
     return { kind: 'success', tokens: { accessToken: result.accessToken, refreshToken: result.refreshToken } };
@@ -83,7 +84,7 @@ authClient.interceptors.response.use(
 
             if (originalRequest && !originalRequest._retry) {
                 originalRequest._retry = true;
-                const refreshResult = await refreshAccessTokenSafely();
+                const refreshResult = await refreshAccessTokenSafely(originalRequest.timeout);
                 if (refreshResult.kind === 'success') {
                     originalRequest.headers = originalRequest.headers ?? {};
                     originalRequest.headers.Authorization = `Bearer ${refreshResult.tokens.accessToken}`;
