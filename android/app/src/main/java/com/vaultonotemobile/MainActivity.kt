@@ -4,8 +4,10 @@ import expo.modules.splashscreen.SplashScreenManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import androidx.core.view.WindowCompat
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -34,6 +36,31 @@ class MainActivity : ReactActivity() {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     applyOrientationPolicy(newConfig)
+    applyNavigationBarAppearance(newConfig)
+  }
+
+  // React Native sets the navigation bar's light or dark look once, when the
+  // activity is created. uiMode is in configChanges, so switching the theme in
+  // Settings (or the system's dark mode) does not recreate the activity, and
+  // the bar kept the old look: a white bar under the dark theme until restart.
+  // Mirrors WindowUtil.enableEdgeToEdge for the new mode.
+  private fun applyNavigationBarAppearance(config: Configuration) {
+    val isDark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      if (window.isNavigationBarContrastEnforced) {
+        controller.isAppearanceLightNavigationBars = !isDark
+      }
+    } else {
+      val light = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isDark
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = if (light) {
+        Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+      } else {
+        Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+      }
+      controller.isAppearanceLightNavigationBars = light
+    }
   }
 
   override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
