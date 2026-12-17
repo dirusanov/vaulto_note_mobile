@@ -178,6 +178,15 @@ test('a spoken opening ("And so,", "Ну, короче,") does not become the vo
     // Content words are kept even next to connectives.
     assert.equal(deriveTitleFromTranscript('So the plan for Monday.'), 'So the plan for Monday');
     assert.equal(deriveTitleFromTranscript('Итак, план на понедельник: созвон и отчёт'), 'План на понедельник: созвон и отчёт');
+    assert.equal(deriveTitleFromTranscript('В общем, купить молоко.'), 'Купить молоко');
+    // A hyphen glued to a number is a minus, not a dash after the opening.
+    assert.equal(deriveTitleFromTranscript('So -5 degrees tomorrow, take the coat.'), 'So -5 degrees tomorrow, take the coat');
+    assert.equal(deriveTitleFromTranscript('So - call Anna.'), 'Call Anna');
+    // Words that are connectives elsewhere but carry the meaning of a title stay.
+    assert.equal(deriveTitleFromTranscript('Then and now, a photo essay.'), 'Then and now, a photo essay');
+    assert.equal(deriveTitleFromTranscript('Now and then, I think of you.'), 'Now and then, I think of you');
+    assert.equal(deriveTitleFromTranscript('Вот так вот, жизнь.'), 'Вот так вот, жизнь');
+    assert.equal(deriveTitleFromTranscript('А, Б и В варианты.'), 'А, Б и В варианты');
 });
 test('voice titles keep numeric time and decimal dots without merging separate sentences', () => {
     const { deriveTitleFromTranscript } = require('../.test-build/editor/utils/richContent');

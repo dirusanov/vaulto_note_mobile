@@ -544,6 +544,19 @@ const isConnectiveOnly = (words: string[]): boolean =>
     words.every((word) => SPOKEN_CONNECTIVES.has(word.toLocaleLowerCase().replace(/[^\p{L}]/gu, '')));
 
 /**
+ * Connectives that also carry meaning at the start of a title ("Then and now",
+ * "Вот так вот, жизнь", "А, Б и В варианты"): an opening made of them stays.
+ * "в" counts only as part of "в общем".
+ */
+const AMBIGUOUS_OPENERS = new Set(['then', 'now', 'а', 'в', 'вот', 'так']);
+
+const isSpokenOpening = (words: string[]): boolean => {
+    const plain = words.map((word) => word.toLocaleLowerCase().replace(/[^\p{L}]/gu, ''));
+    return plain.length > 0 && plain.every((word, index) => SPOKEN_CONNECTIVES.has(word)
+        && (!AMBIGUOUS_OPENERS.has(word) || (word === 'в' && plain[index + 1] === 'общем')));
+};
+
+/**
  * A title for a guest's voice note, made on the device (guests have no cloud
  * LLM). Unlike deriveAutoTitleFromPlainText it prefers a natural break - the
  * first sentence, else its first clause - over words cut mid-phrase. When the
@@ -574,8 +587,9 @@ export const deriveTitleFromTranscript = (text: string, maxWords: number = 8): s
     // leading clauses made only of such words are dropped.
     let sentence = clean(firstLine.slice(0, sentenceEnd));
     for (let guard = 0; guard < 4; guard += 1) {
-        const opening = sentence.match(/^([^,;:，；：—–]*?)\s*(?:[,;:，；：]|\s[—–-])\s*(?=\S)/u);
-        if (!opening || !isConnectiveOnly(tokens(opening[1]))) break;
+        // A dash counts only between spaces: "So -5 degrees" keeps its minus.
+        const opening = sentence.match(/^([^,;:，；：—–]*?)\s*(?:[,;:，；：]|\s[—–-](?=\s))\s*(?=\S)/u);
+        if (!opening || !isSpokenOpening(tokens(opening[1]))) break;
         sentence = sentence.slice(opening[0].length);
     }
     const words = tokens(sentence);
