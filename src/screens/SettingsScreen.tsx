@@ -36,7 +36,8 @@ import {
 } from '../utils/storage';
 import { resolveVoiceAgentRoute } from '../services/voiceAgent';
 import { formatModelSize } from '../components/OnDeviceModelSection';
-import { attachOfflineDownload, cancelOfflineDownload, downloadOfflineModels, getModelChoices, getOfflineDownloadProgress, getOfflineStatus, ModelTier, OfflinePlan, OfflineStatus, planOfflineModels, removeOfflineModels } from '../services/offlineMode';
+import { attachOfflineDownload, cancelOfflineDownload, downloadOfflineModels, getModelChoices, getOfflineDownloadProgress, getOfflineStatus, ModelTier, OfflinePlan, OfflineStatus, planModelSwitch, planOfflineModels, removeOfflineModels } from '../services/offlineMode';
+import { offersSpeechOnly } from '../utils/offlineChoice';
 import { ModelPickerSheet } from '../components/ModelPickerSheet';
 import { resetCloudAIConsent } from '../services/cloudAIConsent';
 import { testOpenAIConnection } from '../services/TranscriptionService';
@@ -918,7 +919,7 @@ export const SettingsScreen = () => {
         if (offlineStartingRef.current || offlineProgress !== null) return;
         offlineStartingRef.current = true;
         try {
-            const plan = await planOfflineModels();
+            let plan = await planOfflineModels();
             if (!plan) {
                 appAlert(
                     t('settings.voice.offlineNoSpaceTitle', 'Not enough space'),
@@ -928,7 +929,10 @@ export const SettingsScreen = () => {
             }
             if (plan.downloadBytes > 0) {
                 const net = await NetInfo.fetch().catch(() => null);
-                const proceed = await new Promise<boolean>((resolve) => {
+                // Transcription alone is a fraction of the full download: offer it too.
+                const speechOnly = plan.llmKey ? await planModelSwitch(plan.whisperKey, null).catch(() => null) : null;
+                const speechOnlyOffered = offersSpeechOnly(plan, speechOnly);
+                const proceed = await new Promise<boolean | 'speech'>((resolve) => {
                     appAlert(
                         t('settings.voice.offlineConfirmTitle', 'Download models?'),
                         [
@@ -939,12 +943,19 @@ export const SettingsScreen = () => {
                         ].filter(Boolean).join('\n\n'),
                         [
                             { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
+                            ...(speechOnlyOffered && speechOnly ? [{
+                                text: t('settings.voice.offlineSpeechOnly', 'Transcription only · {{size}}', {
+                                    size: formatModelSize(speechOnly.downloadBytes, t),
+                                }),
+                                onPress: () => resolve('speech' as const),
+                            }] : []),
                             { text: t('localAI.download', 'Download'), onPress: () => resolve(true) },
                         ],
                         { cancelable: true, onDismiss: () => resolve(false) },
                     );
                 });
                 if (!proceed) return;
+                if (proceed === 'speech' && speechOnly) plan = speechOnly;
             }
             setOfflineProgress({ loaded: 0, total: plan.downloadBytes });
             offlineStartingRef.current = false;

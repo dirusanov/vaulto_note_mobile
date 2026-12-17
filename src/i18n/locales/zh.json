@@ -375,6 +375,7 @@
       "offlineNoSpaceTitle": "空间不足",
       "offlineConfirmTitle": "下载模型？",
       "offlineConfirmDesc": "{{size}} · 只需下载一次",
+      "offlineSpeechOnly": "仅转写 · {{size}}",
       "offlineModeOffTitle": "删除已下载的模型？",
       "routingHint": "有网络时使用云端，离线时使用已下载的模型，自动切换。云端处理会将所选音频或文本发送给服务。",
       "speechFirst": "语音识别可离线使用。本地 AI 为可选项，在内存较少的设备上可能较慢。",
