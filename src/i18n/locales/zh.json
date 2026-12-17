@@ -868,7 +868,10 @@
       "copyMarkdown": "复制为 Markdown",
       "sendText": "发送文本…",
       "markdownFile": "以 Markdown 文件发送…",
-      "image": "以图片发送…"
+      "image": "以图片发送…",
+      "audio": "发送录音…",
+      "audioMissing": "此设备上还没有这段录音。请先打开一次以下载，然后重试。",
+      "audioFailed": "无法准备录音。"
     }
   },
   "voice": {
@@ -1351,7 +1354,9 @@
     "exportSummaryExcluded": "不包含：录音、手绘以及笔记的其他版本。它们仍保留在应用中。",
     "exportSkippedProtectedCount": "已跳过受保护的笔记：{{count}} 条。它们绝不会以未加密形式离开设备。",
     "exportSkippedLockedCount": "已跳过此设备上尚未解锁的笔记：{{count}} 条。",
-    "exportNothingReadable": "没有可导出的内容：所有笔记均受保护或尚未在此设备上解锁。"
+    "exportNothingReadable": "没有可导出的内容：所有笔记均受保护或尚未在此设备上解锁。",
+    "exportAudioOption": "此设备上的录音：{{count}} 个，约 {{size}}。只有选择“包含录音”时才会加入。绘图和笔记的其他版本保留在应用中。",
+    "exportWithAudio": "包含录音（{{size}}）"
   },
   "notify": {
     "remindersChannel": "任务提醒",

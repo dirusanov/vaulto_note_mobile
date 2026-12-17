@@ -871,7 +871,10 @@
       "copyMarkdown": "Copy as Markdown",
       "sendText": "Send text…",
       "markdownFile": "Send as Markdown file…",
-      "image": "Send as image…"
+      "image": "Send as image…",
+      "audio": "Send recording…",
+      "audioMissing": "The recording is not on this device yet. Open it once to download it, then try again.",
+      "audioFailed": "Could not prepare the recording."
     }
   },
   "voice": {
@@ -1361,7 +1364,9 @@
     "exportSummaryExcluded": "Not included: recordings, drawings and other versions of notes. They stay in the app.",
     "exportSkippedProtectedCount": "Protected notes skipped: {{count}}. They never leave the device unencrypted.",
     "exportSkippedLockedCount": "Notes not unlocked on this device skipped: {{count}}.",
-    "exportNothingReadable": "Nothing can be exported: every note is protected or not unlocked on this device."
+    "exportNothingReadable": "Nothing can be exported: every note is protected or not unlocked on this device.",
+    "exportAudioOption": "Recordings on this device: {{count}}, about {{size}}. They are added only with “With recordings”. Drawings and other versions of notes stay in the app.",
+    "exportWithAudio": "With recordings ({{size}})"
   },
   "notify": {
     "remindersChannel": "Task reminders",

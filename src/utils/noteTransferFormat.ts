@@ -138,3 +138,111 @@ export const summarizeExport = <T extends ExportCandidate>(
     }
     return summary;
 };
+
+// ---------------------------------------------------------------------------
+// Audio: taking the user's own recordings out of the app.
+
+const pad2 = (value: number) => String(value).padStart(2, '0');
+
+/** "YYYY-MM-DD" in the device's time zone, or '' for a missing/invalid date. */
+export const localDateStamp = (iso?: string | null): string => {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+};
+
+/**
+ * A readable file name (no extension) for a note's recording: the title and
+ * the day it was made, e.g. "Standup with Anna 2026-12-17". Characters that
+ * break file systems or share targets are dropped; letters of any script stay.
+ */
+export const audioFileBaseName = (title: string, createdAt?: string | null, fallback = 'Vaulto recording'): string => {
+    const cleanTitle = (title || '')
+        .replace(/[\\/:*?"<>|#%&{}$!'`@=+\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60)
+        .replace(/[. ]+$/, '')
+        .replace(/^[. ]+/, '');
+    const stamp = localDateStamp(createdAt);
+    return [cleanTitle || fallback, stamp].filter(Boolean).join(' ');
+};
+
+/** One way to compare audio paths: no file:// scheme, single slashes, absolute. */
+export const normalizeAudioFilePath = (value?: string | null): string | null => {
+    if (!value || !value.trim()) return null;
+    let normalized = value.trim().replace(/^file:\/\/\/?/, '').replace(/\/+/g, '/');
+    if (!normalized.startsWith('/')) normalized = `/${normalized}`;
+    return normalized;
+};
+
+export interface NoteAudioSources {
+    /** The note's own recording (notes.audio_file_path). */
+    mainPath?: string | null;
+    /** Rows of voice_recordings: recordings added to the note later. */
+    recordings?: Array<{ file_path?: string | null; created_at?: string | null }>;
+    /** Audio cards found in the note's text, in reading order. */
+    embeddedPaths?: Array<string | null | undefined>;
+}
+
+/**
+ * Every recording of a note once, oldest first: the note's own recording,
+ * then the ones added later, then any audio card only the text knows about.
+ * Paths are returned as stored (first spelling seen).
+ */
+export const pickNoteAudioFiles = (sources: NoteAudioSources): string[] => {
+    const seen = new Set<string>();
+    const picked: string[] = [];
+    const add = (path?: string | null) => {
+        const key = normalizeAudioFilePath(path);
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        picked.push((path as string).trim());
+    };
+    add(sources.mainPath);
+    const recordings = [...(sources.recordings || [])].sort((a, b) => {
+        const left = a.created_at ? Date.parse(a.created_at) : 0;
+        const right = b.created_at ? Date.parse(b.created_at) : 0;
+        return (Number.isNaN(left) ? 0 : left) - (Number.isNaN(right) ? 0 : right);
+    });
+    recordings.forEach((recording) => add(recording.file_path));
+    (sources.embeddedPaths || []).forEach(add);
+    return picked;
+};
+
+/**
+ * File names for a note's recordings: "<base>.m4a" for one, "<base> - 1.m4a",
+ * "<base> - 2.ogg"... for several. `used` (lower-cased names) keeps them
+ * unique across notes in one archive.
+ */
+export const audioEntryNames = (base: string, extensions: string[], used: Set<string> = new Set()): string[] => {
+    const several = extensions.length > 1;
+    return extensions.map((extension, index) => {
+        const ext = (extension || 'm4a').replace(/^\./, '').toLowerCase();
+        const stem = several ? `${base} - ${index + 1}` : base;
+        let name = `${stem}.${ext}`;
+        let counter = 2;
+        while (used.has(name.toLowerCase())) {
+            name = `${stem} (${counter}).${ext}`;
+            counter += 1;
+        }
+        used.add(name.toLowerCase());
+        return name;
+    });
+};
+
+/**
+ * Recordings are stored as hex of AES-GCM over base64 audio: about 8/3 of the
+ * audio's size on disk. Turns the stored size back into the audio's size.
+ */
+export const estimatedAudioBytes = (storedBytes: number): number =>
+    storedBytes > 0 ? Math.round((storedBytes * 3) / 8) : 0;
+
+/** "about 12 MB" style size for a confirmation dialog: "<1 MB", "12 MB", "1.4 GB". */
+export const formatApproxSize = (bytes: number): string => {
+    const mb = bytes / (1024 * 1024);
+    if (mb < 1) return '<1 MB';
+    if (mb < 1024) return `${Math.round(mb)} MB`;
+    return `${(mb / 1024).toFixed(1)} GB`;
+};

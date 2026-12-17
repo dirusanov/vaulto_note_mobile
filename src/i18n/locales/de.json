@@ -871,7 +871,10 @@
       "copyMarkdown": "Als Markdown kopieren",
       "sendText": "Text senden…",
       "markdownFile": "Als Markdown-Datei senden…",
-      "image": "Als Bild senden…"
+      "image": "Als Bild senden…",
+      "audio": "Aufnahme senden…",
+      "audioMissing": "Die Aufnahme ist noch nicht auf diesem Gerät. Öffne sie einmal, um sie herunterzuladen, und versuche es erneut.",
+      "audioFailed": "Die Aufnahme konnte nicht vorbereitet werden."
     }
   },
   "voice": {
@@ -1356,7 +1359,9 @@
     "exportSummaryExcluded": "Nicht enthalten: Aufnahmen, Zeichnungen und andere Versionen von Notizen. Sie bleiben in der App.",
     "exportSkippedProtectedCount": "Übersprungene geschützte Notizen: {{count}}. Sie verlassen das Gerät nie unverschlüsselt.",
     "exportSkippedLockedCount": "Übersprungene, auf diesem Gerät nicht entsperrte Notizen: {{count}}.",
-    "exportNothingReadable": "Nichts kann exportiert werden: Alle Notizen sind geschützt oder auf diesem Gerät nicht entsperrt."
+    "exportNothingReadable": "Nichts kann exportiert werden: Alle Notizen sind geschützt oder auf diesem Gerät nicht entsperrt.",
+    "exportAudioOption": "Aufnahmen auf diesem Gerät: {{count}}, etwa {{size}}. Sie werden nur mit „Mit Aufnahmen“ hinzugefügt. Zeichnungen und andere Versionen bleiben in der App.",
+    "exportWithAudio": "Mit Aufnahmen ({{size}})"
   },
   "notify": {
     "remindersChannel": "Aufgaben-Erinnerungen",
