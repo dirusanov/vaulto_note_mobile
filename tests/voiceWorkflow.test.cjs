@@ -62,7 +62,7 @@ function queueStore() {
     setItem: async (key, value) => { if (failWrite) throw Error('storage full'); values.set(key, value); },
     removeItem: async (key) => { values.delete(key); }, getAllKeys: async () => [...values.keys()],
   };
-  return { values, fail: () => { failWrite = true; }, restart: () => load('src/services/pendingTranscriptions.ts', { '@react-native-async-storage/async-storage': storage }) };
+  return { values, fail: () => { failWrite = true; }, restart: () => load('src/services/pendingTranscriptions.ts', { '@react-native-async-storage/async-storage': storage, '../utils/pendingRetryPlan': load('src/utils/pendingRetryPlan.ts') }) };
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
 test('pending recordings survive cold module restart and keep their original target version', async () => {

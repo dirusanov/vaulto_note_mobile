@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RecordingFailure } from '../utils/recordingStatus';
+import { createRecordingLocks } from '../utils/pendingRetryPlan';
+import type { TranscriptionResult } from './TranscriptionService';
 
 export type PendingTranscription = {
     noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean;
@@ -123,4 +125,53 @@ export const getActiveTranscriptions = (): ReadonlySet<string> => activeSnapshot
 export const subscribeActiveTranscriptions = (listener: () => void): (() => void) => {
     activeListeners.add(listener);
     return () => { activeListeners.delete(listener); };
+};
+
+// Who transcribes a queued recording right now: a new recording's own flow,
+// the note's retry or the background pass (services/pendingTranscriptionRetry).
+// Only the holder sends it, so it is never uploaded or inserted twice at once.
+const recordingLocks = createRecordingLocks();
+export const tryLockRecording = recordingLocks.tryLock;
+export const isRecordingLocked = recordingLocks.isLocked;
+export const lockedRecordings = recordingLocks.locked;
+
+// Notes open in an editor: the editor retries their recordings itself, and the
+// background must not write under it.
+const openNotes = new Map<string, number>();
+/** Marks a note as open in an editor; call the returned function when it closes. */
+export const markNoteOpen = (noteId: string): (() => void) => {
+    openNotes.set(noteId, (openNotes.get(noteId) ?? 0) + 1);
+    let closed = false;
+    return () => {
+        if (closed) return;
+        closed = true;
+        const left = (openNotes.get(noteId) ?? 1) - 1;
+        if (left > 0) openNotes.set(noteId, left);
+        else openNotes.delete(noteId);
+    };
+};
+export const isNoteOpen = (noteId: string): boolean => openNotes.has(noteId);
+export const openNoteIds = (): ReadonlySet<string> => new Set(openNotes.keys());
+
+// A transcript the background got but left to the note (the note was opened
+// meanwhile, or the words sound like a request for the note's AI). Kept in
+// memory only: the note uses it instead of sending the audio again.
+export type HandedOffTranscript = { noteId: string; result: TranscriptionResult };
+const handoffs = new Map<string, HandedOffTranscript>();
+const handoffListeners = new Set<(noteId: string) => void>();
+export const handOffTranscript = (recordingId: string, transcript: HandedOffTranscript): void => {
+    handoffs.set(recordingId, transcript);
+    handoffListeners.forEach((listener) => listener(transcript.noteId));
+};
+/** The handed-off transcript of a recording, once (it is removed). */
+export const takeHandedOffTranscript = (recordingId: string): TranscriptionResult | null => {
+    const transcript = handoffs.get(recordingId);
+    if (!transcript) return null;
+    handoffs.delete(recordingId);
+    return transcript.result;
+};
+export const hasHandedOffTranscript = (recordingId: string): boolean => handoffs.has(recordingId);
+export const subscribeHandedOffTranscripts = (listener: (noteId: string) => void): (() => void) => {
+    handoffListeners.add(listener);
+    return () => { handoffListeners.delete(listener); };
 };

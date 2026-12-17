@@ -9,6 +9,7 @@ import { useShareIntake } from '../services/shareIntake';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useNotificationRouting } from '../services/notifications';
+import { usePendingTranscriptionRetry } from '../services/pendingTranscriptionRetry';
 
 // The ThemeProvider remounts the tree when the color scheme changes; the last
 // navigation state is kept here so the user stays on the screen they were on.
@@ -45,6 +46,8 @@ export const RootNavigator = () => {
 
     useShareIntake(createNote);
     useNotificationRouting();
+    // Recordings still without text are transcribed without opening their note.
+    usePendingTranscriptionRetry();
 
     return (
         <NavigationContainer

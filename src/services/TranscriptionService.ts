@@ -608,13 +608,26 @@ export async function transcribeAudio(
 async function transcribeAudioOnce(
     audioUri: string,
     language?: string,
-    options: { onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void } = {},
+    options: {
+        onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void;
+        /**
+         * Never the speech model on the phone, not even as a fallback (the
+         * background retry of queued recordings: a heavy local run is the
+         * person's choice, not something to start on its own).
+         */
+        cloudOnly?: boolean;
+    } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
     const local = () => {
         options.onMode?.('device');
         return transcribeViaLocalWhisper(audioUri, selectedLanguage);
     };
+    const localReadyForFallback = async () => !options.cloudOnly && await isLocalSpeechReady();
+    if (options.cloudOnly && (options.onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive())) {
+        // The phone is where this goes: the caller leaves it for the note.
+        return { text: '', success: false, error: ON_DEVICE_MODEL_REQUIRED };
+    }
     if (options.onDeviceOnly || await getOnDeviceTranscription()) {
         // Privacy is a routing restriction, independent of model availability.
         // A missing model must ask for a download, never turn into an upload.
@@ -633,7 +646,7 @@ async function transcribeAudioOnce(
         options.onMode?.('cloud');
         // A downloaded model handles exhausted minutes or a lost connection.
         // Keep the cloud preference for the next request after reconnection.
-        const localReady = await isLocalSpeechReady();
+        const localReady = await localReadyForFallback();
         const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey });
         if (localReady && (cloud.error === USAGE_LIMIT_REACHED || cloud.errorKind === 'network' || cloud.errorKind === 'cloudConsent')) {
             return local();
@@ -641,6 +654,7 @@ async function transcribeAudioOnce(
         return cloud;
     }
     if (provider === 'local_whisper' || provider === 'local_llm' || provider === 'local') {
+        if (options.cloudOnly) return { text: '', success: false, error: ON_DEVICE_MODEL_REQUIRED };
         return local();
     }
     options.onMode?.('cloud');
@@ -716,7 +730,7 @@ async function transcribeAudioOnce(
             };
         } catch (error) {
             if (error instanceof CloudAIConsentRequired) {
-                if (await isLocalSpeechReady()) return local();
+                if (await localReadyForFallback()) return local();
                 return { text: '', success: false, error: error.message, errorKind: 'cloudConsent' };
             }
             lastError = error as Error;
@@ -725,7 +739,7 @@ async function transcribeAudioOnce(
             // Connectivity may disappear after the initial check (or a Wi-Fi
             // network may have no internet). Keep the stored cloud choice so
             // the next recording uses it again when the connection returns.
-            if (isNetworkRequestError(error) && await isLocalSpeechReady()) {
+            if (isNetworkRequestError(error) && await localReadyForFallback()) {
                 return local();
             }
 
