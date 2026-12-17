@@ -966,7 +966,18 @@
     "micAllowText": "Vaulto necesita el micrófono para grabar",
     "micOpenSettings": "Abrir ajustes",
     "transcribing": "Transcribiendo…",
-    "liveTranscriptLabel": "Transcripción en vivo"
+    "liveTranscriptLabel": "Transcripción en vivo",
+    "cloudMinutes": {
+      "left": "Quedan {{minutes}} min en la nube",
+      "over": "Más largo que los {{minutes}} min en la nube",
+      "usedUp": "Minutos en la nube agotados",
+      "thenPhone": "luego en el teléfono",
+      "thenSignInOrModel": "luego inicia sesión o usa el modelo del teléfono",
+      "thenModelOrPro": "luego el modelo del teléfono o Pro",
+      "thenModel": "luego el modelo del teléfono",
+      "textOnPhone": "texto en el teléfono",
+      "savedNoText": "se guarda sin texto"
+    }
   },
   "aux": {
     "emailVerified": "¡Correo verificado!",

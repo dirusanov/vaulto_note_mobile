@@ -966,7 +966,18 @@
     "micAllowText": "O Vaulto precisa do microfone para gravar",
     "micOpenSettings": "Abrir configurações",
     "transcribing": "Transcrevendo…",
-    "liveTranscriptLabel": "Transcrição ao vivo"
+    "liveTranscriptLabel": "Transcrição ao vivo",
+    "cloudMinutes": {
+      "left": "Restam {{minutes}} min na nuvem",
+      "over": "Mais longo que os {{minutes}} min na nuvem",
+      "usedUp": "Minutos na nuvem esgotados",
+      "thenPhone": "depois no telefone",
+      "thenSignInOrModel": "depois entre ou use o modelo do telefone",
+      "thenModelOrPro": "depois o modelo do telefone ou Pro",
+      "thenModel": "depois o modelo do telefone",
+      "textOnPhone": "texto no telefone",
+      "savedNoText": "salvo sem texto"
+    }
   },
   "aux": {
     "emailVerified": "E-mail verificado!",

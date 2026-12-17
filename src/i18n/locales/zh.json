@@ -962,7 +962,18 @@
     "micAllowText": "录音需要使用麦克风",
     "micOpenSettings": "打开设置",
     "transcribing": "正在转写…",
-    "liveTranscriptLabel": "实时转写"
+    "liveTranscriptLabel": "实时转写",
+    "cloudMinutes": {
+      "left": "云端还剩 {{minutes}} 分钟",
+      "over": "已超过云端剩余的 {{minutes}} 分钟",
+      "usedUp": "云端分钟数已用完",
+      "thenPhone": "之后在手机上转写",
+      "thenSignInOrModel": "之后需登录或手机模型",
+      "thenModelOrPro": "之后需手机模型或 Pro",
+      "thenModel": "之后需手机模型",
+      "textOnPhone": "在手机上转文字",
+      "savedNoText": "保存为无文字录音"
+    }
   },
   "aux": {
     "emailVerified": "邮箱已验证！",

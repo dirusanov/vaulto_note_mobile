@@ -965,7 +965,18 @@
     "micAllowText": "रिकॉर्ड करने के लिए माइक्रोफ़ोन चाहिए",
     "micOpenSettings": "सेटिंग्स खोलें",
     "transcribing": "लिख रहा है…",
-    "liveTranscriptLabel": "लाइव ट्रांसक्रिप्ट"
+    "liveTranscriptLabel": "लाइव ट्रांसक्रिप्ट",
+    "cloudMinutes": {
+      "left": "क्लाउड में {{minutes}} मिनट बचे",
+      "over": "क्लाउड के बचे {{minutes}} मिनट से लंबा",
+      "usedUp": "क्लाउड मिनट खत्म",
+      "thenPhone": "फिर फ़ोन पर",
+      "thenSignInOrModel": "फिर साइन इन या फ़ोन मॉडल",
+      "thenModelOrPro": "फिर फ़ोन मॉडल या Pro",
+      "thenModel": "फिर फ़ोन मॉडल",
+      "textOnPhone": "टेक्स्ट फ़ोन पर",
+      "savedNoText": "बिना टेक्स्ट सेव होगी"
+    }
   },
   "aux": {
     "emailVerified": "ईमेल सत्यापित!",

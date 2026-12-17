@@ -962,7 +962,18 @@
     "micAllowText": "録音にはマイクへのアクセスが必要です",
     "micOpenSettings": "設定を開く",
     "transcribing": "文字起こし中…",
-    "liveTranscriptLabel": "リアルタイム文字起こし"
+    "liveTranscriptLabel": "リアルタイム文字起こし",
+    "cloudMinutes": {
+      "left": "クラウド残り{{minutes}}分",
+      "over": "クラウド残り{{minutes}}分を超えました",
+      "usedUp": "クラウドの分数を使い切りました",
+      "thenPhone": "以降はスマホで",
+      "thenSignInOrModel": "以降はログインかスマホのモデル",
+      "thenModelOrPro": "以降はスマホのモデルかPro",
+      "thenModel": "以降はスマホのモデル",
+      "textOnPhone": "文字起こしはスマホで",
+      "savedNoText": "テキストなしで保存"
+    }
   },
   "aux": {
     "emailVerified": "メールを確認しました！",
