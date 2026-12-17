@@ -86,3 +86,26 @@ test('Done stores the seconds the timer shows; the bin waits 6 s for a second ta
     assert.equal(shownRecordingSeconds(clock.elapsedMs(30_400)), 30, 'the clock itself keeps going until the native stop');
     assert.equal(DISCARD_CONFIRM_WINDOW_MS, 6000);
 });
+
+test('the length limit is announced 30 s ahead, not after the stop', () => {
+    const { recordingLimitState, RECORDING_LIMIT_WARNING_SECONDS } = require('../.test-build/recorderAudio/recordingClock.js');
+    assert.equal(RECORDING_LIMIT_WARNING_SECONDS, 30);
+    // A 5-minute note.
+    assert.deepEqual(recordingLimitState(0, 300), { remainingSeconds: 300, warning: false, reached: false });
+    assert.deepEqual(recordingLimitState(269, 300), { remainingSeconds: 31, warning: false, reached: false });
+    assert.deepEqual(recordingLimitState(270, 300), { remainingSeconds: 30, warning: true, reached: false });
+    assert.deepEqual(recordingLimitState(299, 300), { remainingSeconds: 1, warning: true, reached: false });
+    assert.deepEqual(recordingLimitState(300, 300), { remainingSeconds: 0, warning: false, reached: true });
+    assert.deepEqual(recordingLimitState(301, 300), { remainingSeconds: 0, warning: false, reached: true });
+    assert.equal(formatClock(recordingLimitState(272, 300).remainingSeconds), '0:28');
+    // A meeting (60 min): the same 30 s notice, not 30 s of a note.
+    assert.equal(recordingLimitState(285, 3600).warning, false, 'a note-length meeting is nowhere near its limit');
+    assert.equal(recordingLimitState(3570, 3600).warning, true);
+    // Fractions and junk do not break it.
+    assert.equal(recordingLimitState(269.9, 300).warning, false);
+    assert.equal(recordingLimitState(NaN, 300).remainingSeconds, 300);
+    assert.equal(recordingLimitState(-5, 300).remainingSeconds, 300);
+    assert.deepEqual(recordingLimitState(100, 0), { remainingSeconds: Infinity, warning: false, reached: false });
+    // A custom window.
+    assert.equal(recordingLimitState(240, 300, 60).warning, true);
+});
