@@ -1590,5 +1590,13 @@
     "home": "Tela inicial",
     "tile": "Configurações rápidas",
     "later": "Agora não"
+  },
+  "recovery": {
+    "title": "Gravação inacabada encontrada",
+    "message": "O app foi fechado durante uma gravação ({{when}}). É possível salvar {{length}}.",
+    "messageMeeting": "O app foi fechado durante a gravação de uma reunião ({{when}}). É possível salvar {{length}}.",
+    "save": "Salvar como nota",
+    "delete": "Excluir",
+    "later": "Mais tarde"
   }
 }

@@ -1590,5 +1590,13 @@
     "home": "Écran d’accueil",
     "tile": "Réglages rapides",
     "later": "Plus tard"
+  },
+  "recovery": {
+    "title": "Enregistrement inachevé trouvé",
+    "message": "L’app s’est fermée pendant un enregistrement ({{when}}). Vous pouvez en sauvegarder {{length}}.",
+    "messageMeeting": "L’app s’est fermée pendant l’enregistrement d’une réunion ({{when}}). Vous pouvez en sauvegarder {{length}}.",
+    "save": "Enregistrer comme note",
+    "delete": "Supprimer",
+    "later": "Plus tard"
   }
 }

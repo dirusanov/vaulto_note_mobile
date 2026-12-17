@@ -1574,5 +1574,13 @@
     "home": "主屏幕",
     "tile": "快捷设置",
     "later": "暂不"
+  },
+  "recovery": {
+    "title": "发现未完成的录音",
+    "message": "录音时应用被关闭（{{when}}）。可以保存 {{length}}。",
+    "messageMeeting": "录制会议时应用被关闭（{{when}}）。可以保存 {{length}}。",
+    "save": "保存为笔记",
+    "delete": "删除",
+    "later": "稍后"
   }
 }

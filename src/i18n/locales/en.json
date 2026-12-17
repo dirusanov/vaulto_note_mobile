@@ -1585,5 +1585,13 @@
     "home": "Home screen",
     "tile": "Quick Settings",
     "later": "Not now"
+  },
+  "recovery": {
+    "title": "Unfinished recording found",
+    "message": "The app was closed while recording ({{when}}). {{length}} of it can be saved.",
+    "messageMeeting": "The app was closed while recording a meeting ({{when}}). {{length}} of it can be saved.",
+    "save": "Save as note",
+    "delete": "Delete",
+    "later": "Later"
   }
 }

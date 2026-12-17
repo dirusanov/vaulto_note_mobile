@@ -1590,5 +1590,13 @@
     "home": "Pantalla de inicio",
     "tile": "Ajustes rápidos",
     "later": "Ahora no"
+  },
+  "recovery": {
+    "title": "Grabación sin terminar",
+    "message": "La app se cerró mientras grababa ({{when}}). Se pueden guardar {{length}}.",
+    "messageMeeting": "La app se cerró mientras grababa una reunión ({{when}}). Se pueden guardar {{length}}.",
+    "save": "Guardar como nota",
+    "delete": "Eliminar",
+    "later": "Más tarde"
   }
 }

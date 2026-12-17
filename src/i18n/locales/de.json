@@ -1583,5 +1583,13 @@
     "home": "Startbildschirm",
     "tile": "Schnelleinstellungen",
     "later": "Nicht jetzt"
+  },
+  "recovery": {
+    "title": "Unvollständige Aufnahme gefunden",
+    "message": "Die App wurde während einer Aufnahme geschlossen ({{when}}). {{length}} davon können gespeichert werden.",
+    "messageMeeting": "Die App wurde während der Aufnahme eines Meetings geschlossen ({{when}}). {{length}} davon können gespeichert werden.",
+    "save": "Als Notiz speichern",
+    "delete": "Löschen",
+    "later": "Später"
   }
 }

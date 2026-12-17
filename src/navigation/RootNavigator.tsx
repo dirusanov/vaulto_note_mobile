@@ -6,6 +6,7 @@ import { colors } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
 import { flushPendingDeepLink, handleDeepLink, navigationRef } from './deepLinks';
 import { useShareIntake } from '../services/shareIntake';
+import { useRecordingRecovery } from '../services/recordingRecovery';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useNotificationRouting } from '../services/notifications';
@@ -44,6 +45,8 @@ export const RootNavigator = () => {
     }, []);
 
     useShareIntake(createNote);
+    // A recording cut off by the app being killed is offered back, not swept away unseen.
+    useRecordingRecovery(isHydrated);
     useNotificationRouting();
 
     return (
