@@ -68,6 +68,7 @@ import { SearchableLanguageSelector } from '../components/SearchableLanguageSele
 import { RecoveryCodeModal } from '../components/RecoveryCodeModal';
 import { createStyles } from '../theme/createStyles';
 import { useTheme } from '../theme/ThemeContext';
+import { offsetToRestore, rememberScroll, restoreReached, ScrollMemory } from '../theme/remountScroll';
 import { getErrorMessage } from '../utils/errorMessage';
 import { applyLayoutDirection } from '../i18n/direction';
 import { haptics } from '../utils/haptics';
@@ -296,11 +297,23 @@ const SubscriptionRows: React.FC<SubscriptionRowsProps> = ({
 };
 
 
+// A theme switch remounts the whole tree (see ThemeProvider): without this the
+// person who tapped Dark near the bottom would land at the top of Settings.
+let lastSettingsScroll: ScrollMemory | null = null;
 
 export const SettingsScreen = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
     const scrollRef = useRef<ScrollView>(null);
+    // Offset to come back to after a remount; cleared once reached, when the
+    // person scrolls themselves, or after a moment (so a later content change
+    // never yanks the view).
+    const pendingRestoreRef = useRef<number | null>(offsetToRestore(lastSettingsScroll, route.key));
+    useEffect(() => {
+        if (pendingRestoreRef.current === null) return;
+        const timer = setTimeout(() => { pendingRestoreRef.current = null; }, 1500);
+        return () => clearTimeout(timer);
+    }, []);
     const voiceSectionYRef = useRef<number | null>(null);
     const syncSectionYRef = useRef<number | null>(null);
     const requestedSectionRef = useRef<string | undefined>(route.params?.section);
@@ -1229,8 +1242,19 @@ export const SettingsScreen = () => {
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
                 scrollEventThrottle={32}
+                onContentSizeChange={() => {
+                    const y = pendingRestoreRef.current;
+                    if (y !== null) scrollRef.current?.scrollTo({ y, animated: false });
+                }}
+                onScrollBeginDrag={() => { pendingRestoreRef.current = null; }}
                 onScroll={(event) => {
-                    const away = event.nativeEvent.contentOffset.y > 44;
+                    const y = event.nativeEvent.contentOffset.y;
+                    const pending = pendingRestoreRef.current;
+                    if (pending !== null && restoreReached(pending, y)) pendingRestoreRef.current = null;
+                    // While restoring, the content may still be too short for the
+                    // target: keep the remembered offset until it is reached.
+                    if (pendingRestoreRef.current === null) lastSettingsScroll = rememberScroll(route.key, y);
+                    const away = y > 44;
                     if (away !== titleScrolledAway) setTitleScrolledAway(away);
                 }}
             >
