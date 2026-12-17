@@ -1582,5 +1582,12 @@
     "entryHint": "Touchez une phrase pour l’écouter",
     "unlinkedLine": "Modifiée · sans audio",
     "hintEdited": "Touchez une phrase · les lignes modifiées n’ont pas d’audio"
+  },
+  "quickAccess": {
+    "title": "Enregistrez d’un seul geste",
+    "body": "Ajoutez le bouton d’enregistrement : la prochaine idée ne demandera qu’un geste, sans ouvrir l’application.",
+    "home": "Écran d’accueil",
+    "tile": "Réglages rapides",
+    "later": "Plus tard"
   }
 }

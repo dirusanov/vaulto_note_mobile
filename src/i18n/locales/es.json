@@ -1582,5 +1582,12 @@
     "entryHint": "Toca una frase para escucharla",
     "unlinkedLine": "Editada · sin audio",
     "hintEdited": "Toca una frase · las líneas editadas no tienen audio"
+  },
+  "quickAccess": {
+    "title": "Graba con un toque",
+    "body": "Añade el botón de grabar para que la próxima idea te lleve un solo toque, sin abrir la app.",
+    "home": "Pantalla de inicio",
+    "tile": "Ajustes rápidos",
+    "later": "Ahora no"
   }
 }

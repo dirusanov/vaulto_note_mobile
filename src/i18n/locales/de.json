@@ -1575,5 +1575,12 @@
     "entryHint": "Tippe auf einen Satz, um ihn zu hören",
     "unlinkedLine": "Bearbeitet · kein Ton",
     "hintEdited": "Tippe auf einen Satz · bearbeitete Zeilen haben keinen Ton"
+  },
+  "quickAccess": {
+    "title": "Aufnahme mit einem Tipp",
+    "body": "Füge die Aufnahmetaste hinzu, damit der nächste Gedanke nur einen Tipp braucht, ohne die App zu öffnen.",
+    "home": "Startbildschirm",
+    "tile": "Schnelleinstellungen",
+    "later": "Nicht jetzt"
   }
 }

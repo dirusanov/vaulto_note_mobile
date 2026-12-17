@@ -1,0 +1,101 @@
+/**
+ * When to offer the one-tap record button (home-screen widget, Quick Settings tile)
+ * and when to ask for a Google Play rating. Pure, so the timing is tested without a
+ * phone: tests/returnPrompts.test.cjs.
+ *
+ * Both follow a transcription that produced real text. A two-word microphone check
+ * is not a reason to ask for anything.
+ */
+
+export type ReturnPromptState = {
+    /** Transcriptions that produced meaningful text. */
+    successes: number;
+    /** Local days (YYYY-MM-DD) with such a transcription, oldest first, at most MAX_DAYS. */
+    days: string[];
+    quickAccessOfferedAt: number | null;
+    reviewAskedAt: number | null;
+};
+
+export type ReturnPrompt = 'quickAccess' | 'review';
+
+export const EMPTY_RETURN_PROMPT_STATE: ReturnPromptState = {
+    successes: 0,
+    days: [],
+    quickAccessOfferedAt: null,
+    reviewAskedAt: null,
+};
+
+/** Shorter text is a microphone check ("one two three"), not a note. */
+export const MEANINGFUL_TEXT_CHARS = 20;
+/** A rating is asked for after this many real notes… */
+export const REVIEW_MIN_SUCCESSES = 4;
+/** …made on at least this many different days: the person came back. */
+export const REVIEW_MIN_DAYS = 2;
+/** Google Play decides whether its card appears; we do not ask more often than this. */
+export const REVIEW_REPEAT_MS = 120 * 24 * 60 * 60 * 1000;
+const MAX_DAYS = 8;
+
+export const localDay = (now: Date): string => {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
+
+const timestamp = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+
+/** Stored JSON from any earlier version, or nothing: never throws. */
+export const parseReturnPromptState = (raw: string | null | undefined): ReturnPromptState => {
+    if (!raw) return EMPTY_RETURN_PROMPT_STATE;
+    try {
+        const value = JSON.parse(raw);
+        if (!value || typeof value !== 'object') return EMPTY_RETURN_PROMPT_STATE;
+        const successes = Number.isInteger(value.successes) && value.successes > 0 ? value.successes : 0;
+        const days = Array.isArray(value.days)
+            ? value.days.filter((day: unknown): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)).slice(-MAX_DAYS)
+            : [];
+        return {
+            successes,
+            days,
+            quickAccessOfferedAt: timestamp(value.quickAccessOfferedAt),
+            reviewAskedAt: timestamp(value.reviewAskedAt),
+        };
+    } catch {
+        return EMPTY_RETURN_PROMPT_STATE;
+    }
+};
+
+export const recordTranscription = (state: ReturnPromptState, text: string, now: Date): ReturnPromptState => {
+    if (text.trim().length < MEANINGFUL_TEXT_CHARS) return state;
+    const day = localDay(now);
+    const days = state.days.includes(day) ? state.days : [...state.days, day].slice(-MAX_DAYS);
+    return { ...state, successes: state.successes + 1, days };
+};
+
+export type QuickAccessSupport = {
+    /** The launcher accepts a request to pin our widget (Android 8+). */
+    canPinWidget: boolean;
+    /** The system can offer to add our Quick Settings tile (Android 13+). */
+    canAddTile: boolean;
+};
+
+/**
+ * At most one prompt at a time. The record button comes first, once, after the first
+ * real note. A rating is asked for later, never together with it.
+ */
+export const pickReturnPrompt = (
+    state: ReturnPromptState,
+    support: QuickAccessSupport & { canReview: boolean },
+    now: number,
+): ReturnPrompt | null => {
+    if (state.successes < 1) return null;
+    if (state.quickAccessOfferedAt === null && (support.canPinWidget || support.canAddTile)) return 'quickAccess';
+    if (!support.canReview) return null;
+    if (state.successes < REVIEW_MIN_SUCCESSES || state.days.length < REVIEW_MIN_DAYS) return null;
+    // Not in the session that already showed the record-button offer.
+    if (state.quickAccessOfferedAt !== null && localDay(new Date(state.quickAccessOfferedAt)) === localDay(new Date(now))) return null;
+    if (state.reviewAskedAt !== null && now - state.reviewAskedAt < REVIEW_REPEAT_MS) return null;
+    return 'review';
+};
+
+export const markReturnPromptShown = (state: ReturnPromptState, prompt: ReturnPrompt, now: number): ReturnPromptState =>
+    prompt === 'quickAccess' ? { ...state, quickAccessOfferedAt: now } : { ...state, reviewAskedAt: now };

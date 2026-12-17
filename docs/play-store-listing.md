@@ -1,5 +1,8 @@
 # Google Play: страница приложения и Data safety
 
+Название и краткое описание en-US/ru-RU изменены 2026-12-17: слово «Offline» в названии, без обещаний
+«ничего никуда не отправляется» — первая заметка по умолчанию расшифровывается в облаке после согласия.
+Переводы в `play-store-translations.json` ещё со старыми формулировками: обновить перед загрузкой в Console.
 Тексты сверены с кодом версии 1.0.83: только то, что приложение реально умеет.
 Блок про рукописный ввод и рисование добавлен 2026-12-15 по коду 1.0.119. Тексты только для Google Play:
 распознавание рукописи и PDF пока работают только на Android, в App Store их не переносить.
@@ -53,12 +56,12 @@ S3 работают как обработчики данных от имени �
 
 **App name (30):**
 ```
-Vaulto: Private AI Voice Notes
+Vaulto: Offline Voice Notes AI
 ```
 
 **Short description (80):**
 ```
-Speak or write by hand. Private AI notes that work offline.
+Voice notes that work in airplane mode. Choose on-device or cloud AI.
 ```
 
 **Full description:**
@@ -67,7 +70,7 @@ Talk. Vaulto turns it into clean, organized notes — and keeps them private.
 
 Vaulto is a voice notes app with AI for people who think faster than they type. Record a thought, a to-do list, a plan or a whole meeting, and get readable text in seconds. AI tidies it up, pulls out tasks with reminders and answers questions about everything you've saved.
 
-Unlike most AI note apps, Vaulto can run completely on your phone. Speech-to-text and the AI model work offline, in airplane mode, without a single word leaving your device.
+Unlike most AI note apps, Vaulto can run completely on your phone. Download the speech and AI models once, and they work offline, even in airplane mode. You choose where a recording is processed: on your phone or in the cloud, and the app asks before it sends anything to cloud AI for the first time.
 
 🎙 VOICE TO TEXT IN SECONDS
 • Tap the mic, speak, done — accurate transcription in 99 languages
@@ -106,8 +109,8 @@ Unlike most AI note apps, Vaulto can run completely on your phone. Speech-to-tex
 • Pin notes, fast search across notes and versions
 • Import from Google Keep, Markdown or text files; export everything as Markdown
 
-🔒 PRIVATE BY DESIGN
-• Offline AI on your phone: nothing is sent anywhere
+🔒 PRIVACY YOU CONTROL
+• Offline AI on your phone: with "Only on this device" on, recordings and text are not uploaded for processing
 • Optional end-to-end encrypted sync — only you hold the key, not us
 • Protected notes never leave the device unencrypted
 • App lock with fingerprint or face unlock
@@ -144,12 +147,12 @@ Your thoughts belong to you.
 
 **Название (30):**
 ```
-Vaulto: голосовые заметки с ИИ
+Vaulto: заметки голосом офлайн
 ```
 
 **Краткое описание (80):**
 ```
-Говорите или пишите от руки. Приватные ИИ-заметки, работают офлайн.
+Голосовые заметки, которые работают в авиарежиме. ИИ на телефоне или в облаке.
 ```
 
 **Полное описание:**
@@ -158,7 +161,7 @@ Vaulto: голосовые заметки с ИИ
 
 Vaulto — голосовые заметки с ИИ для тех, кто думает быстрее, чем печатает. Надиктуйте мысль, список дел, план или целую встречу и через пару секунд получите читаемый текст. ИИ приведёт его в порядок, найдёт задачи с напоминаниями и ответит на вопросы по всем вашим заметкам.
 
-В отличие от большинства ИИ-приложений, Vaulto может работать целиком на телефоне. Распознавание речи и ИИ-модель работают офлайн, даже в авиарежиме, и ни одно слово не покидает устройство.
+В отличие от большинства ИИ-приложений, Vaulto может работать целиком на телефоне. Скачайте модели распознавания речи и ИИ один раз, и они работают офлайн, даже в авиарежиме. Вы выбираете, где обрабатывать запись: на телефоне или в облаке, и перед первой отправкой в облачный ИИ приложение спрашивает разрешение.
 
 🎙 ГОЛОС В ТЕКСТ ЗА СЕКУНДЫ
 • Нажали на микрофон, сказали — готово. Точная расшифровка на 99 языках
@@ -197,8 +200,8 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 • Закрепление заметок, быстрый поиск по заметкам и версиям
 • Импорт из Google Keep, Markdown и текстовых файлов; экспорт всего в Markdown
 
-🔒 ПРИВАТНОСТЬ ПО УМОЛЧАНИЮ
-• ИИ на телефоне работает офлайн — ничего никуда не отправляется
+🔒 ПРИВАТНОСТЬ В ВАШИХ РУКАХ
+• ИИ на телефоне работает офлайн: в режиме «Только на этом устройстве» записи и текст не отправляются на обработку
 • Синхронизация со сквозным шифрованием (включается в настройках) — ключ только у вас
 • Защищённые заметки никогда не покидают устройство в открытом виде
 • Блокировка приложения отпечатком пальца или лицом
@@ -225,6 +228,8 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 
 ## 3. Скриншоты
 
+Первым скриншотом на телефоне ставить «Works in airplane mode.» / офлайн-режим: название обещает офлайн,
+и по запросам с «offline» Google Play поднимает приложения с этим словом в названии (срез выдачи 2026-12-17).
 Актуальный порядок, заголовки и планшетный набор — в `store/google-play/README.md`.
 Рукопись: телефон — `03_handwriting` («Write it. Draw it.» / «Пишите. Рисуйте.») и feature graphic;
 планшеты 7" и 10" — весь набор `<lang>/tablet/` (рукопись, PDF и фото, запись во время письма).
