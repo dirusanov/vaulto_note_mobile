@@ -156,3 +156,103 @@ test('a cloud result that only ticks items is applied to the note in place', () 
     }
     assert.equal(applyAgentTicksInPlace('- [x] молоко\n- [ ] хлеб', '- [ ] молоко\n- [x] хлеб'), null, 'an untick is not in place');
 });
+
+test('a fuller or exact item name claims the spoken word, not every look-alike item', () => {
+    const similar = '- [ ] молоко\n- [ ] молоко миндальное\n- [ ] сыр\n- [ ] сырки';
+    const ticked = (content) => (content || '').split('\n').filter((line) => line.includes('[x]')).map((line) => line.slice(6));
+    assert.deepEqual(ticked(resolvePureChecklistTick(similar, 'Отметь миндальное молоко')), ['молоко миндальное']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(similar, 'Отметь молоко')), ['молоко']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(similar, 'Купил сыр')), ['сыр']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(similar, 'Купил сырки')), ['сырки']);
+    assert.deepEqual(ticked(resolveDirectChecklistCheckFallback(similar, 'Купил молоко и миндальное молоко')), ['молоко', 'молоко миндальное']);
+});
+
+test('the instant tick takes Whisper hesitations, amounts and "как/что"', () => {
+    const note = '- [ ] молоко\n- [ ] 2 кг помидоров\n- [ ] 10 яиц\n- [ ] milk';
+    const only = (line) => note.replace(`- [ ] ${line}`, `- [x] ${line}`);
+    assert.equal(resolvePureChecklistTick(note, 'Э-э, отметь молоко'), only('молоко'));
+    assert.equal(resolvePureChecklistTick(note, 'Эм, купил молоко.'), only('молоко'));
+    assert.equal(resolvePureChecklistTick(note, 'Uh, got the milk'), only('milk'));
+    assert.equal(resolvePureChecklistTick(note, 'Отметь молоко как выполненное'), only('молоко'));
+    assert.equal(resolvePureChecklistTick(note, 'Отметь, что молоко купили'), only('молоко'));
+    assert.equal(resolvePureChecklistTick(note, 'Купил 2 кг помидоров'), only('2 кг помидоров'));
+    assert.equal(resolvePureChecklistTick(note, 'Купил два кило помидоров'), only('2 кг помидоров'));
+    assert.equal(resolvePureChecklistTick(note, 'Купил десять яиц'), only('10 яиц'));
+    assert.equal(resolvePureChecklistTick('- [ ] две пачки молока', 'Купил 2 пачки молока'), '- [x] две пачки молока');
+    assert.equal(resolvePureChecklistTick(note, 'Э-э, молоко ещё не купил'), null, 'a negation still wins');
+});
+
+test('a story that mentions an item does not tick it (fallback after the agent chose dictation)', () => {
+    const ru = '- [ ] хлеб\n- [ ] Позвонить маме\n- [ ] Купить ёлку\n- [ ] молоко';
+    const en = '- [ ] bread\n- [ ] Call mom\n- [ ] milk\n- [ ] Buy tomatoes';
+    for (const phrase of [
+        'Мама сказала, что купила хлеб',
+        'Хлеб купленный вчера испортился',
+        'Купленный хлеб',
+        'Мама купила хлеб',
+        'Готовить хлеб',
+    ]) {
+        assert.equal(resolveDirectChecklistCheckFallback(ru, phrase), null, phrase);
+        assert.equal(resolvePureChecklistTick(ru, phrase), null, `${phrase} (instant)`);
+    }
+    for (const phrase of [
+        'Called mom about the bread',
+        'Check the milk in the fridge',
+        'Mom bought the bread',
+    ]) {
+        assert.equal(resolveDirectChecklistCheckFallback(en, phrase), null, phrase);
+        assert.equal(resolvePureChecklistTick(en, phrase), null, `${phrase} (instant)`);
+    }
+});
+
+test('a short report still ticks the item it is about', () => {
+    const ru = '- [ ] хлеб\n- [ ] Позвонить маме\n- [ ] Купить ёлку\n- [ ] молоко\n- [ ] 2 кг помидоров';
+    const en = '- [ ] bread\n- [ ] Call mom\n- [ ] milk\n- [ ] Buy tomatoes';
+    const ticked = (content) => (content || '').split('\n').filter((line) => line.includes('[x]')).map((line) => line.slice(6));
+    const cases = [
+        [ru, 'Купил хлеб', ['хлеб']],
+        [ru, 'Купила ёлку', ['Купить ёлку']],
+        [ru, 'Молока купил', ['молоко']],
+        [ru, 'Мама позвонила', ['Позвонить маме']],
+        [ru, 'Позвонил маме', ['Позвонить маме']],
+        [ru, 'Купил два кило помидоров', ['2 кг помидоров']],
+        [ru, 'Хлеб куплен', ['хлеб']],
+        [ru, 'Купил хлеб и позвонил маме', ['хлеб', 'Позвонить маме']],
+        [en, 'Got tomatoes', ['Buy tomatoes']],
+        [en, 'bought a tomato', ['Buy tomatoes']],
+        [en, 'Called mom', ['Call mom']],
+        [en, 'Check the milk', ['milk']],
+    ];
+    for (const [note, phrase, expected] of cases) {
+        assert.deepEqual(ticked(resolveDirectChecklistCheckFallback(note, phrase)), expected, phrase);
+        assert.deepEqual(ticked(resolvePureChecklistTick(note, phrase)), expected, `${phrase} (instant)`);
+    }
+});
+
+test('empty or missing input never throws', () => {
+    for (const transcript of ['', '   ', '?', '...', null, undefined]) {
+        for (const content of ['', MARKDOWN_RU, null, undefined, '<p></p>']) {
+            assert.equal(resolveDirectChecklistCheckFallback(content, transcript), null);
+            assert.equal(resolvePureChecklistTick(content, transcript), null);
+            assert.equal(transcriptMentionsChecklistItem(content, transcript), false);
+        }
+    }
+});
+
+test('"пол" is an amount only before a unit: a stray "пол" does not tick, the floor item is still named (review 2026-12-17, 2.2)', () => {
+    const note = '- [ ] Купить молоко\n- [ ] Помыть пол\n- [ ] Купить пол кило сыра';
+    const ticked = (content) => (content || '').split('\n').filter((line) => line.includes('[x]')).map((line) => line.slice(6));
+    const shopping = '- [ ] Купить молоко\n- [ ] хлеб';
+    assert.equal(resolvePureChecklistTick(shopping, 'купил молоко пол'), null);
+    assert.equal(resolvePureChecklistTick(shopping, 'Пол купил молоко'), null);
+    assert.equal(resolveDirectChecklistCheckFallback(shopping, 'Пол купил молоко'), null);
+    // The floor item is named by "пол" like any other thing ("Помыть окна").
+    assert.equal(transcriptMentionsChecklistItem(note, 'Помыл пол'), true);
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Отметь пол')), ['Помыть пол']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Сделал пол')), ['Помыть пол']);
+    assert.equal(transcriptMentionsChecklistItem('- [ ] Купить молоко', 'Пол купил молоко'), true, 'names the milk, yet does not tick it');
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Купил молоко')), ['Купить молоко']);
+    assert.deepEqual(ticked(resolvePureChecklistTick(note, 'Купил пол кило сыра')), ['Купить пол кило сыра']);
+    assert.deepEqual(ticked(resolvePureChecklistTick('- [ ] сыр', 'Купил полкило сыра')), ['сыр']);
+    assert.deepEqual(ticked(resolvePureChecklistTick('- [ ] сыр', 'Купил пол кило сыра')), ['сыр']);
+});
