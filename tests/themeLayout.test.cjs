@@ -65,3 +65,32 @@ test('a sparse tablet grid draws only the filled columns at the same card width'
     assert.equal(single.usedColumns, 1);
     assert.equal(single.width, 256);
 });
+
+const {
+    rememberScroll,
+    offsetToRestore,
+    restoreReached,
+} = require('../.test-build/themeLayout/theme/remountScroll.js');
+
+test('a theme remount of the same Settings entry comes back to where it was', () => {
+    const memory = rememberScroll('Settings-abc', 1840.5);
+    assert.equal(offsetToRestore(memory, 'Settings-abc'), 1840.5);
+});
+
+test('a new visit to Settings opens at the top', () => {
+    const memory = rememberScroll('Settings-abc', 1840);
+    assert.equal(offsetToRestore(memory, 'Settings-xyz'), null);
+    assert.equal(offsetToRestore(null, 'Settings-abc'), null);
+    assert.equal(offsetToRestore(memory, undefined), null);
+});
+
+test('nothing to restore at the top or for overscroll and bad values', () => {
+    assert.equal(offsetToRestore(rememberScroll('k', 0), 'k'), null);
+    assert.equal(offsetToRestore(rememberScroll('k', -30), 'k'), null);
+    assert.equal(offsetToRestore(rememberScroll('k', NaN), 'k'), null);
+});
+
+test('the restore counts as done only near the target offset', () => {
+    assert.equal(restoreReached(1200, 1200.4), true);
+    assert.equal(restoreReached(1200, 800), false);
+});
