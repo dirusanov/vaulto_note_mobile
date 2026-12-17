@@ -152,6 +152,19 @@ test('prose stays prose', () => {
         'Список, который ты прислал, я посмотрел.',
         'Список, который ты прислал, я посмотрел, всё понял.',
         'My to-do list, honestly, is a mess today because of all the meetings we had.',
+        // An aside, a pronoun or a linking verb after the lead-in: the sentence goes on.
+        'Список дел, конечно, растёт.',
+        'Список покупок, увы, я забыл дома.',
+        'Чек-лист, как всегда, не помог.',
+        'The to-do list, by the way, is on the fridge.',
+        'Checklist, honestly, I never use it.',
+        'Shopping list, I forgot it at home, went back, got it.',
+        'My list, as usual, was too long.',
+        'Listen, milk, bread, eggs.',
+        'Взял блокнот со списком, ручку и пошёл в магазин.',
+        'Списки дел, планы, мечты и цели меняются каждый год.',
+        'To-do list, of course, grows every day.',
+        'Список покупок, к сожалению, остался на столе.',
     ]) {
         assert.equal(detectDictatedList(phrase), null, phrase);
     }

@@ -264,6 +264,25 @@ const isTodoLead = (lead: string): boolean =>
 const LIST_LEAD_REGEX = /(список|перечень|пункт|идеи|варианты|list|ideas|options)/iu;
 /** A lead-in that names itself a list ("Shopping list", "Список дел", "Чек-лист"). */
 const EXPLICIT_LIST_LEAD_REGEX = /(список|перечень|чек-?лист|\blist\b|checklist|to-?do)/iu;
+/**
+ * Words that mark a clause of a sentence rather than an item after a comma
+ * lead-in: a subject pronoun, a linking verb, a relative word or an aside
+ * ("Список дел, конечно, растёт", "Checklist, honestly, I never use it").
+ */
+const PROSE_AFTER_LEAD_REGEX = new RegExp(
+    `(?<![\\p{L}\\p{N}'’-])(?:${[
+        'i', 'you', 'he', 'she', 'we', 'they', 'я', 'ты', 'он', 'она', 'оно', 'мы', 'вы', 'они',
+        'is', 'are', 'was', 'were', 'been', "isn't", "wasn't", "it's", "i'm", "that's",
+        'был', 'была', 'было', 'были', 'будет', 'будут', 'является', 'это',
+        'котор\\p{L}*', 'что', 'где', 'that', 'which', 'who',
+        'конечно', 'увы', 'кстати', 'наверное', 'впрочем', 'однако', 'видимо', 'кажется', 'честно',
+        'опять', 'снова', 'обычно', 'как всегда', 'как обычно', 'к сожалению', 'на самом деле', 'в общем',
+        'honestly', 'actually', 'unfortunately', 'sadly', 'apparently', 'obviously', 'again', 'usually',
+        'however', 'anyway', 'of course', 'by the way', 'as usual', 'as always',
+    ].join('|')})(?![\\p{L}\\p{N}'’-])`,
+    'iu',
+);
+
 /** "Купить молоко, хлеб, яйца": a buying verb, then the items. */
 const BUY_LEAD_REGEX = /^(?:(?:мне|нам)\s+)?(?:(?:нужно|надо|не забыть)\s+)?(купить|купи|докупить|i need to buy|need to buy|we need to buy|buy|pick up|get)\s+/iu;
 
@@ -362,9 +381,10 @@ export const detectDictatedList = (transcript: string): DictatedList | null => {
     if (comma && EXPLICIT_LIST_LEAD_REGEX.test(comma[1]) && wordsIn(comma[1]).length <= 4) {
         const items = splitItems(comma[2]);
         const todo = isTodoLead(comma[1]);
-        // "Список, который ты прислал, …" goes on describing the list, not listing.
-        const describes = /^(?:котор\p{L}*|что|где|that|which|who|was|is|were)(?=\s|$)/iu.test(items[0] || '');
-        if (!describes && items.length >= (todo ? 2 : 3) && items.length <= MAX_ITEMS && itemsLookShort(items)) {
+        // "Список, который ты прислал, …", "Список дел, конечно, растёт": any item
+        // that reads as a clause or an aside means the sentence goes on about the list.
+        const prose = items.some((item) => PROSE_AFTER_LEAD_REGEX.test(item));
+        if (!prose && items.length >= (todo ? 2 : 3) && items.length <= MAX_ITEMS && itemsLookShort(items, 4)) {
             return { kind: todo ? 'todo' : 'list', heading: tidyHeading(comma[1]), items };
         }
     }
