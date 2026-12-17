@@ -376,6 +376,7 @@
       "offlineNoSpaceTitle": "Not enough space",
       "offlineConfirmTitle": "Download models?",
       "offlineConfirmDesc": "{{size}} · one-time download",
+      "offlineSpeechOnly": "Transcription only · {{size}}",
       "offlineModeOffTitle": "Remove downloaded models?",
       "routingHint": "Cloud when online, downloaded models when offline. Switching is automatic. Cloud processing sends the selected audio or text to the service.",
       "speechFirst": "Speech works without internet. Local AI is optional: it can be slow on devices with little memory.",

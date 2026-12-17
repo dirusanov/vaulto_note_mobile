@@ -376,6 +376,7 @@
       "offlineNoSpaceTitle": "No hay espacio",
       "offlineConfirmTitle": "¿Descargar modelos?",
       "offlineConfirmDesc": "{{size}} · se descarga una vez",
+      "offlineSpeechOnly": "Solo transcripción · {{size}}",
       "offlineModeOffTitle": "¿Eliminar los modelos descargados?",
       "routingHint": "Con internet se usa la nube; sin conexión, los modelos descargados. El cambio es automático. El procesamiento en la nube envía el audio o texto seleccionado al servicio.",
       "speechFirst": "El reconocimiento de voz funciona sin internet. La IA local es opcional y puede ser lenta en dispositivos con poca memoria.",

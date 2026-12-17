@@ -375,6 +375,7 @@
       "offlineNoSpaceTitle": "容量不足",
       "offlineConfirmTitle": "モデルをダウンロードしますか？",
       "offlineConfirmDesc": "{{size}} · ダウンロードは一度だけ",
+      "offlineSpeechOnly": "文字起こしのみ · {{size}}",
       "offlineModeOffTitle": "ダウンロード済みモデルを削除しますか？",
       "routingHint": "オンラインではクラウド、オフラインではダウンロード済みモデルを使用し、自動で切り替わります。クラウド処理では選択した音声やテキストがサービスに送信されます。",
       "speechFirst": "音声認識はオフラインで使えます。端末上のAIは任意で、メモリが少ない端末では遅くなる場合があります。",
