@@ -1365,12 +1365,16 @@
     "exportDesc": "ملفات Markdown في ملف ZIP",
     "importDesc": "‎.md أو ‎.txt أو ‎.zip أو Google Keep (Takeout)",
     "exportSummaryCount": "عدد الملاحظات في ملف ZIP: {{count}}، كنص Markdown للنسخة المعروضة في التطبيق.",
-    "exportSummaryExcluded": "غير مضمّن: التسجيلات والرسومات والنسخ الأخرى من الملاحظات. تبقى في التطبيق.",
+    "exportSummaryExcluded": "غير مضمّن: التسجيلات والنسخ الأخرى من الملاحظات. تبقى في التطبيق.",
     "exportSkippedProtectedCount": "الملاحظات المحمية التي تم تخطيها: {{count}}. لا تغادر الجهاز أبدًا دون تشفير.",
     "exportSkippedLockedCount": "الملاحظات غير المفتوحة على هذا الجهاز التي تم تخطيها: {{count}}.",
     "exportNothingReadable": "لا يمكن تصدير أي شيء: كل الملاحظات محمية أو غير مفتوحة على هذا الجهاز.",
-    "exportAudioOption": "التسجيلات على هذا الجهاز: {{count}}، نحو {{size}}. تُضاف فقط عند اختيار «مع التسجيلات». تبقى الرسومات والنسخ الأخرى من الملاحظات في التطبيق.",
-    "exportWithAudio": "مع التسجيلات ({{size}})"
+    "exportAudioOption": "التسجيلات على هذا الجهاز: {{count}}، نحو {{size}}. تُضاف فقط عند اختيار «مع التسجيلات». تبقى النسخ الأخرى من الملاحظات في التطبيق.",
+    "exportWithAudio": "مع التسجيلات ({{size}})",
+    "exportDrawingsCount": "الرسومات: {{count}}، كصور PNG في المجلد drawings.",
+    "exportVoiceOnlyCount": "ملاحظات صوتية بلا نص: {{count}}. لا نص فيها للكتابة، لذا يمكن تصدير تسجيلاتها فقط عبر «مع التسجيلات».",
+    "exportSkippedNoContentCount": "الملاحظات التي تم تخطيها بلا نص أو رسم أو تسجيل على هذا الجهاز: {{count}}.",
+    "exportNothingWritable": "لا يوجد ما يمكن تصديره بعد."
   },
   "notify": {
     "remindersChannel": "تذكيرات المهام",

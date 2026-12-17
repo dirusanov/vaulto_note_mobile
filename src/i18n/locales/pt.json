@@ -1352,12 +1352,16 @@
     "exportDesc": "Arquivos Markdown em um ZIP",
     "importDesc": ".md, .txt, .zip ou Google Keep (Takeout)",
     "exportSummaryCount": "Notas no ZIP: {{count}}, como texto Markdown da versão exibida no app.",
-    "exportSummaryExcluded": "Não incluídos: gravações, desenhos e outras versões das notas. Eles continuam no app.",
+    "exportSummaryExcluded": "Não incluídos: gravações e outras versões das notas. Eles continuam no app.",
     "exportSkippedProtectedCount": "Notas protegidas ignoradas: {{count}}. Elas nunca saem do dispositivo sem criptografia.",
     "exportSkippedLockedCount": "Notas não desbloqueadas neste dispositivo ignoradas: {{count}}.",
     "exportNothingReadable": "Nada pode ser exportado: todas as notas estão protegidas ou não desbloqueadas neste dispositivo.",
-    "exportAudioOption": "Gravações neste dispositivo: {{count}}, cerca de {{size}}. Só são incluídas com “Com gravações”. Desenhos e outras versões das notas ficam no app.",
-    "exportWithAudio": "Com gravações ({{size}})"
+    "exportAudioOption": "Gravações neste dispositivo: {{count}}, cerca de {{size}}. Só são incluídas com “Com gravações”. As outras versões das notas ficam no app.",
+    "exportWithAudio": "Com gravações ({{size}})",
+    "exportDrawingsCount": "Desenhos: {{count}}, como imagens PNG na pasta drawings.",
+    "exportVoiceOnlyCount": "Notas de voz sem texto: {{count}}. Não têm texto para salvar, então só as gravações podem ser exportadas, com “Com gravações”.",
+    "exportSkippedNoContentCount": "Notas ignoradas sem texto, desenho ou gravação neste dispositivo: {{count}}.",
+    "exportNothingWritable": "Ainda não há nada para exportar."
   },
   "notify": {
     "remindersChannel": "Lembretes de tarefas",
