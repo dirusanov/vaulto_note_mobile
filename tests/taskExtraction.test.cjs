@@ -260,3 +260,72 @@ test('midnight is 00:00 of the next day', () => {
     assert.deepEqual(resolve('Отправить отчёт в полночь.', '2026-12-18', '09:00'), [null, null]);
     assert.deepEqual(resolve('Submit the report on Friday.', '2026-12-19', '00:00'), [null, null]);
 });
+
+// Review of fix/auto-task-extraction: when in doubt the due time is dropped.
+test('morning/evening words of another clause do not decide a bare hour', () => {
+    const source = 'Завтра в 9 позвонить врачу, а вечером купить хлеб.';
+    assert.deepEqual(resolve(source, '2026-12-18', '09:00'), ['2026-12-18', '09:00']);
+    assert.deepEqual(resolve('Tomorrow at 9 call the doctor, and in the evening buy bread.', '2026-12-18', '09:00'), ['2026-12-18', '09:00']);
+    // Within one clause the word still decides.
+    assert.deepEqual(resolve('Завтра вечером в 9 позвонить врачу.', '2026-12-18', '09:00'), ['2026-12-18', null]);
+});
+
+test('"в 12 часов" is noon, not midnight of the next day', () => {
+    assert.deepEqual(resolve('Завтра в 12 часов позвонить маме.', '2026-12-18', '12:00'), ['2026-12-18', '12:00']);
+    assert.deepEqual(resolve('Завтра в 12 часов позвонить маме.', '2026-12-18', '00:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Завтра в 12 часов позвонить маме.', '2026-12-19', '00:00'), [null, null]);
+    assert.deepEqual(resolve("Call mom tomorrow at 12 o'clock.", '2026-12-18', '00:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 9 часов.', '2026-12-18', '21:00'), ['2026-12-18', '21:00']);
+});
+
+test('prices and day.month numbers are not dotted times', () => {
+    assert.deepEqual(resolve('Купить молоко завтра за 9.50', '2026-12-18', '09:50'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Купить молоко 12.05 завтра', '2026-12-18', '12:05'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 9.05.', '2026-12-18', '09:05'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 17.30.', '2026-12-18', '17:30'), ['2026-12-18', '17:30']);
+    assert.deepEqual(resolve('Позвонить Анне завтра в 9:05.', '2026-12-18', '09:05'), ['2026-12-18', '09:05']);
+});
+
+test('"полдня" and "полдник" are not noon', () => {
+    assert.deepEqual(resolve('Сегодня потратил полдня, завтра позвонить маме.', '2026-12-18', '12:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Завтра после полдника позвонить маме.', '2026-12-18', '12:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Завтра после полудня позвонить маме.', '2026-12-18', '12:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Позвонить маме завтра в полдень.', '2026-12-18', '12:00'), ['2026-12-18', '12:00']);
+    assert.deepEqual(resolve('Сдать отчёт завтра до полудня.', '2026-12-18', '12:00'), ['2026-12-18', '12:00']);
+});
+
+test('past periods, "one or two" and "am I" give no due date or time', () => {
+    assert.deepEqual(resolve('Last weekend I forgot, call mom.', '2026-12-19', null), [null, null]);
+    assert.deepEqual(resolve('В прошлые выходные забыл, позвонить маме.', '2026-12-19', null), [null, null]);
+    assert.deepEqual(resolve('Last Friday I forgot, call mom.', '2026-12-18', null), [null, null]);
+    assert.deepEqual(resolve('В прошлую пятницу забыл, позвонить маме.', '2026-12-18', null), [null, null]);
+    assert.deepEqual(resolve('Call mom by one or two tomorrow.', '2026-12-18', '13:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Call mom tomorrow, 3 am I right?', '2026-12-18', '03:00'), ['2026-12-18', null]);
+    assert.deepEqual(resolve('Call mom tomorrow at 3 am.', '2026-12-18', '03:00'), ['2026-12-18', '03:00']);
+    assert.deepEqual(resolve('Call mom this weekend.', '2026-12-19', null), ['2026-12-19', null]);
+});
+
+test('"in a month" from the 31st is the last day of a shorter month', () => {
+    const jan31 = new Date(2027, 0, 31, 10, 0);
+    assert.deepEqual(resolve('Call Anna in a month.', '2027-02-28', null, jan31), ['2027-02-28', null]);
+    assert.deepEqual(resolve('Call Anna in a month.', '2027-03-03', null, jan31), [null, null]);
+    assert.deepEqual(resolve('Позвонить Анне через месяц.', '2027-02-28', null, jan31), ['2027-02-28', null]);
+});
+
+test('long runs of spaces do not make the check slow', () => {
+    for (const source of [`Позвонить через${' '.repeat(20000)}завтра`, `Call in${' '.repeat(20000)}tomorrow`, `Позвонить в${' '.repeat(20000)}9`]) {
+        const started = Date.now();
+        resolve(source, '2026-12-18', '09:00');
+        assert.ok(Date.now() - started < 300, `${Date.now() - started} ms`);
+    }
+});
+
+test('an English verb after a bare hour keeps the time', () => {
+    assert.deepEqual(resolve('Tomorrow at 8 call the dentist.', '2026-12-18', '08:00'), ['2026-12-18', '08:00']);
+    assert.deepEqual(resolve('Tomorrow at 8 call the dentist.', '2026-12-18', '20:00'), ['2026-12-18', '20:00']);
+    assert.deepEqual(resolve('Tomorrow buy 3 books.', '2026-12-18', '15:00'), ['2026-12-18', null]);
+});
+
+test('a clause break near the start of the note bounds the context', () => {
+    assert.deepEqual(resolve('Утром купить хлеб. Завтра в 9 позвонить.', '2026-12-18', '21:00'), ['2026-12-18', '21:00']);
+});

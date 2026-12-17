@@ -332,7 +332,8 @@ const shiftDays = (from: Date, days: number): string =>
     localDateString(new Date(from.getFullYear(), from.getMonth(), from.getDate() + days));
 
 // "через 2 часа", "через неделю", "in 3 days", "in half an hour".
-const RU_RELATIVE = /через\s+(?:(\d{1,3})\s*)?(полтора|полторы|пол)?\s*(минут[уы]?|мин|час(?:а|ов)?|сут(?:ки|ок)|дн(?:я|ей)|день|недел[юиь]|месяц(?:а|ев)?)(?![а-я])/g;
+// Each run of spaces belongs to one \s only: "через" + many spaces must not backtrack quadratically.
+const RU_RELATIVE = /через\s+(?:(\d{1,3})\s*)?(?:(полтора|полторы|пол)\s*)?(минут[уы]?|мин|час(?:а|ов)?|сут(?:ки|ок)|дн(?:я|ей)|день|недел[юиь]|месяц(?:а|ев)?)(?![а-я])/g;
 const EN_RELATIVE = /\bin\s+(?:(\d{1,3}|an?)\s+|(half)\s+an?\s+)?(minutes?|mins?|hours?|days?|weeks?|months?)\b/g;
 
 interface RelativeOffsets { minutes: number[]; days: number[]; months: number[] }
@@ -363,8 +364,15 @@ const relativeOffsets = (text: string): RelativeOffsets => {
 /** "через 2 часа" means now + 2 h; the model rounds, so ±15 minutes. */
 const RELATIVE_TIME_SLACK_MS = 15 * 60 * 1000;
 
+// "last weekend", "в прошлую пятницу" name a day that has passed, not a deadline.
+const PAST_PERIOD = new RegExp(
+    '\\b(?:last|past|previous)\\s+(?:weekend|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b'
+    + '|(?:^|[^а-я])(?:прошл|позапрошл)[а-я]*\\s+(?:выходн[а-я]*|недел[а-я]*|понедельник[а-я]*|вторник[а-я]*|сред[а-я]*|четверг[а-я]*|пятниц[а-я]*|суббот[а-я]*|воскресень[а-я]*)',
+    'g',
+);
+
 const dateOccursInSource = (date: string, source: string, now: Date, time: string | null = null): boolean => {
-    const text = normalizedSource(source);
+    const text = normalizedSource(source).replace(PAST_PERIOD, ' ');
     if (text.includes(date)) return true;
     for (const match of text.matchAll(/\b(\d{1,2})([./])(\d{1,2})[./](\d{4})\b/g)) {
         if (`${match[4]}-${pad(Number(match[3]))}-${pad(Number(match[1]))}` === date) return true;
@@ -396,7 +404,11 @@ const dateOccursInSource = (date: string, source: string, now: Date, time: strin
     if (rangeDates(text, now).has(date)) return true;
     const offsets = relativeOffsets(text);
     if (offsets.days.some((days) => addDays(days) === date)) return true;
-    if (offsets.months.some((months) => localDateString(new Date(now.getFullYear(), now.getMonth() + months, now.getDate())) === date)) return true;
+    if (offsets.months.some((months) => {
+        // Jan 31 + 1 month is Feb 28, not Mar 3.
+        const lastDay = new Date(now.getFullYear(), now.getMonth() + months + 1, 0).getDate();
+        return localDateString(new Date(now.getFullYear(), now.getMonth() + months, Math.min(now.getDate(), lastDay))) === date;
+    })) return true;
     if (offsets.minutes.some((minutes) => {
         const target = now.getTime() + minutes * 60 * 1000;
         return [target - RELATIVE_TIME_SLACK_MS, target, target + RELATIVE_TIME_SLACK_MS]
@@ -468,9 +480,23 @@ const monthNameDates = (text: string, now: Date): string[] => {
 // A bare hour counts only right after "at"/"в"/"к"/"до"…: "в 8", "at 9".
 const TIME_PREPOSITION = /(?:^|[^a-zа-я])(?:at|by|around|until|till|before|after|from|в|во|к|ко|до|около|после|с|со)\s+$/;
 // …and only when no counted noun follows it ("в 2 магазина", "к 5 числу").
-const BARE_HOUR_FOLLOW = /^(?:\s*(?:$|[.,;!?)\n])|\s+(?:and|or|then|to|on|tomorrow|today|tonight|sharp|this|next|in|и|или|а|но|потом|затем|завтра|сегодня|утром|вечером|ночью|днем|по)(?![a-zа-я])|\s+[а-я]+(?:ть|ться|ти|тись|чь)(?![а-я]))/;
+// "or"/"или" is left out: "by one or two" names no single time. English
+// imperatives are listed ("at 8 call the dentist"); "books" is not "book".
+const BARE_HOUR_FOLLOW = /^(?:\s*(?:$|[.,;!?)\n])|\s+(?:and|then|to|on|tomorrow|today|tonight|sharp|this|next|in|и|а|но|потом|затем|завтра|сегодня|утром|вечером|ночью|днем|по|call|phone|ring|text|email|buy|pay|send|meet|book|pick|take|bring|get|go|visit|check|finish|submit|start|leave|order|ask|remind|see|write)(?![a-zа-я'])|\s+[а-я]+(?:ть|ться|ти|тись|чь)(?![а-я]))/;
 const EVENING_CONTEXT = /tonight|evening|afternoon|вечер|ночью|днем/;
 const MORNING_CONTEXT = /morning|(?:^|[^а-я])утр/;
+// Morning/evening words count only in the hour's own clause: in "завтра в 9
+// позвонить врачу, а вечером купить хлеб" the evening is for the bread.
+const CLAUSE_BREAK = /[.;!?\n]|,?\s+(?:а|но|потом|затем|but|then)\s|,\s*(?:и|and)\s/g;
+const clauseAround = (text: string, at: number, end: number): string => {
+    const start = Math.max(0, at - 30);
+    let from = start;
+    let to = Math.min(text.length, end + 30);
+    for (const brk of text.slice(start, at).matchAll(CLAUSE_BREAK)) from = start + (brk.index as number) + brk[0].length;
+    const after = text.slice(end, to).match(new RegExp(CLAUSE_BREAK.source));
+    if (after) to = end + (after.index as number);
+    return text.slice(from, to);
+};
 
 /**
  * Times said in the source, as minutes since midnight: "15:00", "17.30",
@@ -494,11 +520,15 @@ const sourceTimes = (normalized: string): Set<number> => {
         const add = (h: number) => times.add(h * 60 + minute);
         if (!marker) {
             const clock = match[2] === CLOCK;
+            // "9:50" is a time; "за 9.50" is a price and "в 9.05" may be
+            // May 9: a dot counts only after "в"/"at" and when it cannot be
+            // a month.
+            if (match[4] && text[at + match[3].length] === '.' && (!preposition || minute <= 12)) continue;
             if (clock || (preposition && BARE_HOUR_FOLLOW.test(text.slice(end)))) {
                 // "at 9", "в пять тридцать": morning or evening unless the
                 // words around say which.
                 if (hour > 12 || hour === 0) { add(hour); continue; }
-                const around = text.slice(Math.max(0, at - 30), end + 30);
+                const around = clauseAround(text, at, end);
                 const evening = EVENING_CONTEXT.test(around);
                 const morning = MORNING_CONTEXT.test(around);
                 if (hour === 12) {
@@ -516,6 +546,8 @@ const sourceTimes = (normalized: string): Set<number> => {
         // "2 часа", "3 дня", "3 ночи" are amounts unless a preposition makes
         // them a time: "в 9 часов", "в 3 дня", "до 3 ночи".
         if ((marker === 'дня' || marker === 'ночи' || marker.startsWith('час')) && !preposition) continue;
+        // "3 am I right?" — "am" the verb, not a.m.
+        if (match[5] === 'am' && /^\s+i\b/.test(text.slice((match.index as number) + match[0].length))) continue;
         if (hour > 12 || hour === 0) {
             // "17:30 вечера": already 24-hour.
             add(hour);
@@ -530,12 +562,18 @@ const sourceTimes = (normalized: string): Set<number> => {
         } else if (marker === 'утра') {
             add(hour === 12 ? 0 : hour);
         } else {
-            // "в 9 часов", "10 o'clock": morning or evening.
-            add(hour % 12);
-            add(hour % 12 + 12);
+            // "в 9 часов", "10 o'clock": morning or evening; "в 12 часов" is
+            // noon (midnight is said as "полночь" or "12 ночи").
+            if (hour === 12) add(12);
+            else {
+                add(hour);
+                add(hour + 12);
+            }
         }
     }
-    if (/\bnoon\b|\bmidday\b|полд[ен]/.test(text)) times.add(12 * 60);
+    // "полдень", "до полудня"; not "полдня" (half a day), "полдник" or
+    // "после полудня" (the afternoon).
+    if (/\bnoon\b|\bmidday\b|(?:^|[^а-я])полдень(?![а-я])|(?:^|[^а-я])(?:до|к|около)\s+полудн[яю](?![а-я])/.test(text)) times.add(12 * 60);
     if (/\bmidnight\b|полноч/.test(text)) times.add(0);
     return times;
 };
