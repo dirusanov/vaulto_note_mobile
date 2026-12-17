@@ -75,6 +75,20 @@ export interface GoogleAuthInit {
     code_verifier: string;
 }
 
+/** "1.0.125 (125)", or undefined when the native module is unavailable (tests, web). */
+const appVersion = (): string | undefined => {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const Application = require('expo-application') as typeof import('expo-application');
+        const version = Application.nativeApplicationVersion;
+        if (!version) return undefined;
+        const build = Application.nativeBuildVersion;
+        return build ? `${version} (${build})` : version;
+    } catch {
+        return undefined;
+    }
+};
+
 export const authApi = {
     register: async (params: { email: string; password: string; fullName?: string | null; termsAccepted?: boolean }): Promise<UserProfile> => {
         const response = await authClient.post('/auth/register', {
@@ -159,6 +173,9 @@ export const authApi = {
         const body = {
             device_key: deviceKey,
             platform: platform,
+            // Which release a device runs: without it the server cannot tell
+            // whether a release helped (devices.app_version was empty for all).
+            app_version: appVersion(),
             integrity_capable: canAttestGuest,
         };
         try {
