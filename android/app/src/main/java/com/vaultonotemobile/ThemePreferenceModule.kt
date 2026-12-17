@@ -5,6 +5,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.graphics.Color
 import android.os.Build
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.WindowCompat
 import com.facebook.react.bridge.ReactApplicationContext
@@ -78,9 +79,14 @@ object NavigationBarAppearance {
         val window = activity.window ?: return
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (window.isNavigationBarContrastEnforced) {
-                controller.isAppearanceLightNavigationBars = !isDark
-            }
+            // Not gated on isNavigationBarContrastEnforced: with a transparent
+            // bar the light flag also picks the scrim the system draws.
+            controller.isAppearanceLightNavigationBars = !isDark
+            Log.i(
+                "VaultoTheme",
+                "navigation bar dark=$isDark contrast=${window.isNavigationBarContrastEnforced} " +
+                    "light=${controller.isAppearanceLightNavigationBars}",
+            )
         } else {
             val light = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isDark
             @Suppress("DEPRECATION")
@@ -108,9 +114,21 @@ class ThemePreferenceModule(private val reactContext: ReactApplicationContext) :
     /** The scheme the app is drawn in now ("dark" or "light"). */
     @ReactMethod
     fun setNavigationBarScheme(scheme: String) {
-        val activity = reactContext.currentActivity ?: return
-        UiThreadUtil.runOnUiThread {
-            NavigationBarAppearance.apply(activity, scheme == "dark")
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            Log.w(TAG, "setNavigationBarScheme($scheme): no current activity")
+            return
         }
+        val isDark = scheme == "dark"
+        UiThreadUtil.runOnUiThread {
+            NavigationBarAppearance.apply(activity, isDark)
+            // The night-mode switch reaches the window after this call (the
+            // configuration change is delivered later); apply once more after it.
+            activity.window?.decorView?.postDelayed({ NavigationBarAppearance.apply(activity, isDark) }, 400)
+        }
+    }
+
+    private companion object {
+        const val TAG = "VaultoTheme"
     }
 }

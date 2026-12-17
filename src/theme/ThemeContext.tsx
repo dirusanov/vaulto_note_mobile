@@ -84,7 +84,12 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     useEffect(() => {
         if (Platform.OS !== 'android' || preference === null) return;
         try {
-            NativeModules.ThemePreference?.setNavigationBarScheme?.(scheme);
+            const setNavigationBarScheme = NativeModules.ThemePreference?.setNavigationBarScheme;
+            if (typeof setNavigationBarScheme !== 'function') {
+                console.warn('[Theme] ThemePreference.setNavigationBarScheme is unavailable');
+                return;
+            }
+            setNavigationBarScheme(scheme);
         } catch {
             // Only the system bar's tint is affected.
         }
