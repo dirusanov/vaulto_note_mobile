@@ -262,6 +262,8 @@ const isTodoLead = (lead: string): boolean =>
     wordsIn(lead.toLowerCase()).some((word) => TODO_LEAD_WORDS.some((stem) => stem.test(word)));
 /** A lead-in that announces a list of any kind. */
 const LIST_LEAD_REGEX = /(список|перечень|пункт|идеи|варианты|list|ideas|options)/iu;
+/** A lead-in that names itself a list ("Shopping list", "Список дел", "Чек-лист"). */
+const EXPLICIT_LIST_LEAD_REGEX = /(список|перечень|чек-?лист|\blist\b|checklist|to-?do)/iu;
 /** "Купить молоко, хлеб, яйца": a buying verb, then the items. */
 const BUY_LEAD_REGEX = /^(?:(?:мне|нам)\s+)?(?:(?:нужно|надо|не забыть)\s+)?(купить|купи|докупить|i need to buy|need to buy|we need to buy|buy|pick up|get)\s+/iu;
 
@@ -350,6 +352,20 @@ export const detectDictatedList = (transcript: string): DictatedList | null => {
             if (enough && items.length <= MAX_ITEMS && itemsLookShort(items)) {
                 return { kind: todoLead ? 'todo' : 'list', heading: tidyHeading(lead), items };
             }
+        }
+    }
+
+    // "Shopping list, milk, bread and eggs." / "Список покупок, молоко, хлеб":
+    // speech recognition often writes a comma where the speaker paused after
+    // the lead-in. Only a lead that says "list" outright, so prose stays prose.
+    const comma = text.match(/^([^,:.!?]{1,40}),\s+(.+)$/su);
+    if (comma && EXPLICIT_LIST_LEAD_REGEX.test(comma[1]) && wordsIn(comma[1]).length <= 4) {
+        const items = splitItems(comma[2]);
+        const todo = isTodoLead(comma[1]);
+        // "Список, который ты прислал, …" goes on describing the list, not listing.
+        const describes = /^(?:котор\p{L}*|что|где|that|which|who|was|is|were)(?=\s|$)/iu.test(items[0] || '');
+        if (!describes && items.length >= (todo ? 2 : 3) && items.length <= MAX_ITEMS && itemsLookShort(items)) {
+            return { kind: todo ? 'todo' : 'list', heading: tidyHeading(comma[1]), items };
         }
     }
 

@@ -146,6 +146,12 @@ test('prose stays prose', () => {
         'First I went home, second thoughts came later.',
         'Во-вторых, во-первых.',
         'Купить молоко.',
+        // A comma after a lead-in counts only when the lead says "list" outright.
+        'Shopping, I hate it, really hate it.',
+        'The list was long, but we finished it before the deadline and went home happy.',
+        'Список, который ты прислал, я посмотрел.',
+        'Список, который ты прислал, я посмотрел, всё понял.',
+        'My to-do list, honestly, is a mess today because of all the meetings we had.',
     ]) {
         assert.equal(detectDictatedList(phrase), null, phrase);
     }
@@ -157,4 +163,19 @@ test('the list is written as note markdown', () => {
         'Список покупок:\n- [ ] молоко\n- [ ] хлеб',
     );
     assert.equal(dictatedListToMarkdown({ kind: 'list', heading: null, items: ['книга'] }), '- книга');
+});
+
+test('a lead-in followed by a comma, as speech recognition often writes it, still starts a list', () => {
+    assert.deepEqual(detectDictatedList('Shopping list, milk, bread and eggs.'), {
+        kind: 'todo', heading: 'Shopping list', items: ['milk', 'bread', 'eggs'],
+    });
+    assert.deepEqual(detectDictatedList('Список покупок, молоко, хлеб и яйца.'), {
+        kind: 'todo', heading: 'Список покупок', items: ['молоко', 'хлеб', 'яйца'],
+    });
+    assert.deepEqual(detectDictatedList('To-do list, call the bank, book a dentist.'), {
+        kind: 'todo', heading: 'To-do list', items: ['call the bank', 'book a dentist'],
+    });
+    assert.deepEqual(detectDictatedList('Список идей, книга, шарф, чай.'), {
+        kind: 'list', heading: 'Список идей', items: ['книга', 'шарф', 'чай'],
+    });
 });
