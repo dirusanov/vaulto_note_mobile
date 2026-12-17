@@ -153,7 +153,7 @@ export const PaywallScreen = () => {
                             resizeMode="contain"
                             accessibilityIgnoresInvertColors
                         />
-                        <Text style={styles.heroTitle}>{t("paywall.headline", "Record without watching the clock")}</Text>
+                        <Text style={styles.heroTitle}>{t("paywall.headline", "Transcribe more in the cloud")}</Text>
                         <Text style={styles.heroSubtitle}>
                             {t("paywall.subtitle", "Vaulto Pro: fresh minutes every month and AI without limits.")}
                         </Text>
