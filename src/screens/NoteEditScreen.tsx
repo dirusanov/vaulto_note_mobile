@@ -1,4 +1,5 @@
 import { noteShortcuts, shortcutLabel } from '../services/noteShortcuts';
+import { noteTranscribed } from '../services/returnPrompts';
 import { useTranslation } from 'react-i18next';
 import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, memo } from 'react';
 import {
@@ -6340,6 +6341,7 @@ export const NoteEditScreen = () => {
             // Refresh profile to update balance in UI after deduction
             if (isTranscriptionSuccess) {
                 refreshProfile?.().catch(() => {});
+                noteTranscribed(transcription.text);
                 if (onDeviceTranscription) void suggestCloudIfSlow();
                 if (!onDeviceTranscription && !protectedNote) {
                     void incrementRecordingsCount().then((count) => {

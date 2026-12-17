@@ -9,6 +9,10 @@ export const noteShortcuts = Platform.OS === 'android' && Number(Platform.Versio
     requestPin(id: string, label: string): Promise<boolean>;
     getPinnedLabels(): Promise<Record<string, string>>;
     updateLabels(labels: Record<string, string>): Promise<boolean>;
+    /** Record button: absent in builds older than these methods. */
+    getRecordButtonSupport?(): Promise<{ widget: boolean; tile: boolean }>;
+    requestPinRecordWidget?(): Promise<boolean>;
+    requestAddRecordTile?(): Promise<boolean>;
 } | undefined : undefined;
 
 export function shortcutLabel(note: Note | undefined, t: TFunction): string {

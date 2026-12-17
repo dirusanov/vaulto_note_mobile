@@ -36,6 +36,8 @@ import { rtlFlip } from '../i18n/direction';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../context/SubscriptionContext';
+import { appAlert } from '../components/AppAlert';
+import { addRecordTile, askForReview, dueReturnPrompt, pinRecordWidget, returnPromptShown } from '../services/returnPrompts';
 
 const DOCK_PREF_KEY = 'vaulto_dock_preference';
 
@@ -291,6 +293,38 @@ export const NotesListScreen = () => {
     const handleMicPress = () => {
         setIsVoiceRecorderVisible(true);
     };
+
+    // Back on the list after a real note: offer the one-tap record button once,
+    // and on a later day ask Google Play for its rating card. Never over the recorder.
+    useFocusEffect(
+        useCallback(() => {
+            if (isVoiceRecorderVisible) return;
+            let cancelled = false;
+            const timer = setTimeout(async () => {
+                const due = await dueReturnPrompt();
+                if (cancelled || !due) return;
+                await returnPromptShown(due.prompt);
+                if (due.prompt === 'review') {
+                    await askForReview();
+                    return;
+                }
+                appAlert(
+                    t('quickAccess.title', 'Record in one tap'),
+                    t('quickAccess.body', 'Add the record button, so the next thought takes one tap without opening the app.'),
+                    [
+                        { text: t('quickAccess.later', 'Not now'), style: 'cancel' },
+                        ...(due.support.canAddTile ? [{ text: t('quickAccess.tile', 'Quick Settings'), onPress: () => { void addRecordTile(); } }] : []),
+                        ...(due.support.canPinWidget ? [{ text: t('quickAccess.home', 'Home screen'), onPress: () => { void pinRecordWidget(); } }] : []),
+                    ],
+                    { cancelable: true },
+                );
+            }, 900);
+            return () => {
+                cancelled = true;
+                clearTimeout(timer);
+            };
+        }, [isVoiceRecorderVisible, t])
+    );
 
     // Widget / Quick Settings tile: vaultonote://record lands here with a stamp.
     const route = useRoute<any>();

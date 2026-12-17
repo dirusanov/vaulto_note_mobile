@@ -1577,5 +1577,12 @@
     "entryHint": "Tap a sentence to hear it",
     "unlinkedLine": "Edited · no audio",
     "hintEdited": "Tap a sentence · edited lines have no audio"
+  },
+  "quickAccess": {
+    "title": "Record in one tap",
+    "body": "Add the record button, so the next thought takes one tap without opening the app.",
+    "home": "Home screen",
+    "tile": "Quick Settings",
+    "later": "Not now"
   }
 }

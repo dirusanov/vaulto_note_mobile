@@ -1566,5 +1566,12 @@
     "entryHint": "点按句子即可收听",
     "unlinkedLine": "已编辑 · 无音频",
     "hintEdited": "点按句子 · 已编辑的行没有音频"
+  },
+  "quickAccess": {
+    "title": "一键录音",
+    "body": "添加录音按钮，下一个想法只需点一下，无需打开应用。",
+    "home": "主屏幕",
+    "tile": "快捷设置",
+    "later": "暂不"
   }
 }

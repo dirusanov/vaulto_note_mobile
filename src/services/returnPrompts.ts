@@ -1,0 +1,94 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
+import * as StoreReview from 'expo-store-review';
+import { noteShortcuts } from './noteShortcuts';
+import {
+    markReturnPromptShown,
+    parseReturnPromptState,
+    pickReturnPrompt,
+    recordTranscription,
+    type QuickAccessSupport,
+    type ReturnPrompt,
+    type ReturnPromptState,
+} from '../utils/returnPrompts';
+
+/**
+ * The one-tap record button offer and the Google Play rating request: see
+ * utils/returnPrompts.ts for when each is due. The counters stay on the phone.
+ */
+const STORAGE_KEY = 'vaulto_return_prompts_v1';
+
+let queue: Promise<unknown> = Promise.resolve();
+
+/** One read-modify-write at a time, so two finished transcriptions both count. */
+function update(change: (state: ReturnPromptState) => ReturnPromptState): Promise<void> {
+    const next = queue.then(async () => {
+        const state = parseReturnPromptState(await AsyncStorage.getItem(STORAGE_KEY));
+        const changed = change(state);
+        if (changed !== state) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(changed));
+    });
+    queue = next.catch(() => {});
+    return next;
+}
+
+/** A transcription produced this text. Never throws: it must not disturb saving the note. */
+export function noteTranscribed(text: string): void {
+    void update(state => recordTranscription(state, text, new Date())).catch(() => {});
+}
+
+export async function recordButtonSupport(): Promise<QuickAccessSupport> {
+    const none = { canPinWidget: false, canAddTile: false };
+    if (Platform.OS !== 'android' || !noteShortcuts?.getRecordButtonSupport) return none;
+    try {
+        const support = await noteShortcuts.getRecordButtonSupport();
+        return { canPinWidget: !!support.widget, canAddTile: !!support.tile };
+    } catch {
+        return none;
+    }
+}
+
+/** The prompt that is due now, if any, with what the phone supports. Shows and stores nothing. */
+export async function dueReturnPrompt(): Promise<{ prompt: ReturnPrompt; support: QuickAccessSupport } | null> {
+    try {
+        await queue;
+        const state = parseReturnPromptState(await AsyncStorage.getItem(STORAGE_KEY));
+        if (state.successes < 1) return null;
+        const support = await recordButtonSupport();
+        // Play's own card only: no fallback that opens the store uninvited.
+        const canReview = Platform.OS === 'android' && await StoreReview.isAvailableAsync().catch(() => false);
+        const prompt = pickReturnPrompt(state, { ...support, canReview }, Date.now());
+        return prompt ? { prompt, support } : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Call when the prompt is actually put on screen, so it is not repeated. */
+export function returnPromptShown(prompt: ReturnPrompt): Promise<void> {
+    return update(state => markReturnPromptShown(state, prompt, Date.now())).catch(() => {});
+}
+
+export async function pinRecordWidget(): Promise<boolean> {
+    try {
+        return !!(await noteShortcuts?.requestPinRecordWidget?.());
+    } catch {
+        return false;
+    }
+}
+
+export async function addRecordTile(): Promise<boolean> {
+    try {
+        return !!(await noteShortcuts?.requestAddRecordTile?.());
+    } catch {
+        return false;
+    }
+}
+
+/** Google Play decides whether its rating card appears; nothing is asked before or after it. */
+export async function askForReview(): Promise<void> {
+    try {
+        await StoreReview.requestReview();
+    } catch {
+        // No Play Store, or its quota is used up: nothing to show.
+    }
+}
