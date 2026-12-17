@@ -376,6 +376,7 @@
       "offlineNoSpaceTitle": "Nicht genug Speicher",
       "offlineConfirmTitle": "Modelle herunterladen?",
       "offlineConfirmDesc": "{{size}} · einmaliger Download",
+      "offlineSpeechOnly": "Nur Transkription · {{size}}",
       "offlineModeOffTitle": "Heruntergeladene Modelle entfernen?",
       "routingHint": "Mit Internet in der Cloud, offline mit heruntergeladenen Modellen. Der Wechsel erfolgt automatisch. Bei Cloud-Verarbeitung werden ausgewählte Audiodaten oder Texte an den Dienst gesendet.",
       "speechFirst": "Spracherkennung funktioniert offline. Lokale KI ist optional und kann auf Geräten mit wenig Arbeitsspeicher langsam sein.",

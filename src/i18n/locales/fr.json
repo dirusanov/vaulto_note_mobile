@@ -376,6 +376,7 @@
       "offlineNoSpaceTitle": "Espace insuffisant",
       "offlineConfirmTitle": "Télécharger les modèles ?",
       "offlineConfirmDesc": "{{size}} · téléchargement unique",
+      "offlineSpeechOnly": "Transcription seule · {{size}}",
       "offlineModeOffTitle": "Supprimer les modèles téléchargés ?",
       "routingHint": "Avec internet : le cloud. Hors ligne : les modèles téléchargés. Le changement est automatique. Le traitement cloud envoie le texte ou l’audio sélectionné au service.",
       "speechFirst": "La reconnaissance vocale fonctionne sans internet. L’IA locale est facultative et peut être lente sur un appareil avec peu de mémoire.",
