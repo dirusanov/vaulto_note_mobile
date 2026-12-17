@@ -158,3 +158,16 @@ test('the list is written as note markdown', () => {
     );
     assert.equal(dictatedListToMarkdown({ kind: 'list', heading: null, items: ['книга'] }), '- книга');
 });
+
+test('the first-launch example phrase really becomes a checklist (en, ru)', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    for (const lang of ['en', 'ru']) {
+        const locale = JSON.parse(fs.readFileSync(path.join(__dirname, `../src/i18n/locales/${lang}.json`), 'utf8'));
+        const phrase = locale.welcome.trySayingExample.replace(/[«»“”"]/g, '').trim();
+        const list = detectDictatedList(`${phrase}.`);
+        assert.ok(list, `${lang}: "${phrase}" is not detected as a list`);
+        assert.equal(list.kind, 'todo', lang);
+        assert.ok(list.items.length >= 3, lang);
+    }
+});
