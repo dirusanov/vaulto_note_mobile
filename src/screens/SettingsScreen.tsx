@@ -919,25 +919,27 @@ export const SettingsScreen = () => {
         if (offlineStartingRef.current || offlineProgress !== null) return;
         offlineStartingRef.current = true;
         try {
-            let plan = await planOfflineModels();
-            if (!plan) {
+            const fullPlan = await planOfflineModels();
+            if (!fullPlan) {
                 appAlert(
                     t('settings.voice.offlineNoSpaceTitle', 'Not enough space'),
                     t('settings.voice.offlineNoSpace', 'Not enough free space on this device'),
                 );
                 return;
             }
-            if (plan.downloadBytes > 0) {
+            // The full plan, unless the person asks for transcription alone below.
+            let plan: OfflinePlan = fullPlan;
+            if (fullPlan.downloadBytes > 0) {
                 const net = await NetInfo.fetch().catch(() => null);
                 // Transcription alone is a fraction of the full download: offer it too.
-                const speechOnly = plan.llmKey ? await planModelSwitch(plan.whisperKey, null).catch(() => null) : null;
-                const speechOnlyOffered = offersSpeechOnly(plan, speechOnly);
+                const speechOnly = fullPlan.llmKey ? await planModelSwitch(fullPlan.whisperKey, null).catch(() => null) : null;
+                const speechOnlyOffered = offersSpeechOnly(fullPlan, speechOnly);
                 const proceed = await new Promise<boolean | 'speech'>((resolve) => {
                     appAlert(
                         t('settings.voice.offlineConfirmTitle', 'Download models?'),
                         [
                             t('settings.voice.offlineConfirmDesc', '{{size}} · one-time download', {
-                                size: formatModelSize(plan.downloadBytes, t),
+                                size: formatModelSize(fullPlan.downloadBytes, t),
                             }),
                             net?.type === 'cellular' ? t('localAI.downloadCellular', 'You are on mobile data — Wi-Fi is recommended.') : '',
                         ].filter(Boolean).join('\n\n'),
