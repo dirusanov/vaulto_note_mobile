@@ -2,8 +2,10 @@
  * Local fallback for a spoken "tick this item" when the voice agent treated the
  * recording as dictation: if the phrase names an unchecked checklist item and
  * clearly says it is done ("купил молоко", "отметь молоко", "mark milk done"),
- * that item is checked. Anything else (a negation, a question, or a plain
- * mention of the item) leaves the list alone and the phrase is dictated.
+ * that item is checked. Anything else (a negation, a question, a plain
+ * mention of the item, or a story that happens to name it: "мама сказала, что
+ * купила хлеб", "check the milk in the fridge") leaves the list alone and the
+ * phrase is dictated.
  *
  * Pure, so it can be unit tested (tests/checklistVoiceCommand.test.cjs).
  */
@@ -147,7 +149,7 @@ const EN_QUESTION_OPENERS = new Set([
 ]);
 
 /** Words that say the item is done or ask to tick it. */
-const RU_DONE_STEM_REGEX = /^(?:отмет|отмеч|помет|помеч|выполн|сделал|сделан|готов|купил|куплен|взял|забрал|закрыл|закрыт|закончил|законч|вычеркн|зачеркн|галочк|галк|оплатил|оплачен|отправил|отправлен|позвонил|сдал|завершил|заверш)/;
+const RU_DONE_STEM_REGEX = /^(?:отмет|отмеч|помет|помеч|выполн|сделал|сделан|готов(?![иляю])|купил|куплен|взял|забрал|закрыл|закрыт|закончил|законч|вычеркн|зачеркн|галочк|галк|оплатил|оплачен|отправил|отправлен|позвонил|сдал|завершил|заверш)/;
 const EN_DONE_WORDS = new Set([
     'mark', 'marked', 'check', 'checked', 'tick', 'ticked', 'done', 'bought', 'completed',
     'complete', 'finished', 'finish', 'got', 'cross', 'crossed', 'picked', 'purchased',
@@ -156,6 +158,23 @@ const EN_DONE_WORDS = new Set([
 
 const wordsOf = (text: string): string[] =>
     (text.match(WORD_REGEX) || []).map((word) => word.replace(/'/g, ''));
+
+/** A done word in any form: allowed in a tick phrase ("отметь как выполненное"). */
+const isDoneWordForm = (word: string): boolean => RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word);
+
+/**
+ * Full adjective/participle endings: "купленный хлеб", "готовое", "выполненное"
+ * describe a thing, they do not report that the speaker did it.
+ */
+const RU_ADJECTIVE_ENDING_REGEX = /(?:ый|ий|ая|яя|ое|ее|ые|ие|ого|его|ому|ему|ым|им|ых|их|ую|юю|ой|ей|ыми|ими)$/;
+
+/**
+ * A word that by itself says something is done or asks to tick it: a past
+ * verb ("купил", "купила", "позвонили"), a short participle ("куплено",
+ * "готово") or a request ("отметь", "mark"). Not "купленный" or "готовить".
+ */
+const isDoneSignalWord = (word: string): boolean =>
+    EN_DONE_WORDS.has(word) || (RU_DONE_STEM_REGEX.test(word) && !RU_ADJECTIVE_ENDING_REGEX.test(word));
 
 const isNegationWord = (word: string): boolean => NEGATION_WORDS.has(word);
 
@@ -175,7 +194,44 @@ export const isChecklistCheckIntent = (transcript: string, residual: string): bo
     if (RU_QUESTION_WORDS.has(first) || EN_QUESTION_OPENERS.has(first)) return false;
 
     const residualWords = wordsOf(normalizeChecklistCommandText(residual));
-    return residualWords.some((word) => RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word));
+    return residualWords.some(isDoneSignalWord);
+};
+
+// ---- Which done word fits which item ----------------------------------------
+
+type DoneKind = 'buy' | 'call' | 'pay' | 'send';
+
+/** What a done word reports; null for a word that fits any item ("отметь", "сделал", "done"). */
+const doneWordKind = (word: string): DoneKind | null => {
+    if (/^(?:купил|куплен|взял|забрал|приобр)/.test(word) || ['bought', 'got', 'purchased', 'picked', 'grabbed'].includes(word)) return 'buy';
+    if (/^(?:позвонил|созвонил|дозвонил)/.test(word) || ['called', 'phoned', 'rang'].includes(word)) return 'call';
+    if (/^(?:оплатил|оплачен|заплатил)/.test(word) || word === 'paid') return 'pay';
+    if (/^(?:отправил|отправлен|отослал)/.test(word) || ['sent', 'emailed', 'texted'].includes(word)) return 'send';
+    return null;
+};
+
+/** What an item asks to do, from its opening verb ("Позвонить маме" → call). */
+const itemLeadKind = (itemText: string): DoneKind | null => {
+    const first = wordsOf(itemText)[0] || '';
+    if (/^(?:купить|взять|забрать|приобрести)$/.test(first) || ['buy', 'get', 'pick', 'grab'].includes(first)) return 'buy';
+    if (/^(?:позвонить|созвониться|дозвониться)$/.test(first) || first === 'call') return 'call';
+    if (/^(?:оплатить|заплатить)$/.test(first) || first === 'pay') return 'pay';
+    if (/^(?:отправить|отослать|послать)$/.test(first) || ['send', 'email', 'text'].includes(first)) return 'send';
+    return null;
+};
+
+/**
+ * Whether the phrase's done words can report this item: "купила" does not
+ * report "Позвонить маме" ("Мама купила хлеб" names mom, but nobody called).
+ */
+const doneWordsFitItem = (item: ParsedChecklistItem, residualWords: string[]): boolean => {
+    const wanted = itemLeadKind(item.text);
+    if (!wanted) return true;
+    return residualWords.some((word) => {
+        if (!isDoneSignalWord(word)) return false;
+        const kind = doneWordKind(word);
+        return kind === null || kind === wanted;
+    });
 };
 
 // ---- Which items a phrase names ---------------------------------------------
@@ -292,23 +348,6 @@ const tickItems = (content: string, items: ParsedChecklistItem[]): string | null
         : updateMarkdownChecklistItemsCheckedPreservingFormat(content, itemTextsToCheck);
 };
 
-/** A phrase longer than this is dictation that happens to mention an item. */
-const MAX_TICK_PHRASE_WORDS = 25;
-
-/**
- * The content with the unchecked items the phrase names ticked, or null when
- * the phrase is not a tick command (then it is dictated as usual).
- */
-export const resolveDirectChecklistCheckFallback = (content: string, transcript: string): string | null => {
-    const normalizedTranscript = normalizeChecklistCommandText(transcript);
-    if (!normalizedTranscript || wordsOf(normalizedTranscript).length > MAX_TICK_PHRASE_WORDS) return null;
-
-    const { items, residualWords } = findMentionedChecklistItems(content, normalizedTranscript);
-    if (items.length === 0 || residualWords.length === 0) return null;
-    if (!isChecklistCheckIntent(normalizedTranscript, residualWords.join(' '))) return null;
-    return tickItems(content, items);
-};
-
 // ---- Instant tick, before any AI ----------------------------------------------
 
 /** Words a plain "I bought the tomatoes" may have besides the items and the done word. */
@@ -336,9 +375,25 @@ export const resolvePureChecklistTick = (content: string, transcript: string): s
     if (!isChecklistCheckIntent(normalizedTranscript, residualWords.join(' '))) return null;
     // An amount said with the item ("купил 2 кг помидоров") is part of naming it.
     const onlyDoneWords = residualWords.every((word) =>
-        PURE_TICK_WORDS.has(word) || isQuantityWord(word) || RU_DONE_STEM_REGEX.test(word) || EN_DONE_WORDS.has(word));
-    return onlyDoneWords ? tickItems(content, items) : null;
+        PURE_TICK_WORDS.has(word) || isQuantityWord(word) || isDoneWordForm(word));
+    if (!onlyDoneWords) return null;
+    // Every named item must be one the done words can report, else the phrase
+    // is about something else ("Мама купила хлеб" and "Позвонить маме").
+    if (!items.every((item) => doneWordsFitItem(item, residualWords))) return null;
+    return tickItems(content, items);
 };
+
+/**
+ * The content with the unchecked items the phrase names ticked, or null when
+ * the phrase is not a tick command (then it is dictated as usual). Runs when
+ * the voice agent took the recording for dictation, so it is no looser than
+ * the instant tick: the phrase must be a short report made only of the items,
+ * done words and filler. Any other word ("сказала", "вчера", "about", "in the
+ * fridge") makes it a story that mentions an item, and a wrong tick is worse
+ * than a missed one (the user ticks it by hand; a wrong one goes unnoticed).
+ */
+export const resolveDirectChecklistCheckFallback = (content: string, transcript: string): string | null =>
+    resolvePureChecklistTick(content, transcript);
 
 // ---- The agent only ticked items -------------------------------------------------
 

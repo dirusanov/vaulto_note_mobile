@@ -182,6 +182,53 @@ test('the instant tick takes Whisper hesitations, amounts and "как/что"', 
     assert.equal(resolvePureChecklistTick(note, 'Э-э, молоко ещё не купил'), null, 'a negation still wins');
 });
 
+test('a story that mentions an item does not tick it (fallback after the agent chose dictation)', () => {
+    const ru = '- [ ] хлеб\n- [ ] Позвонить маме\n- [ ] Купить ёлку\n- [ ] молоко';
+    const en = '- [ ] bread\n- [ ] Call mom\n- [ ] milk\n- [ ] Buy tomatoes';
+    for (const phrase of [
+        'Мама сказала, что купила хлеб',
+        'Хлеб купленный вчера испортился',
+        'Купленный хлеб',
+        'Мама купила хлеб',
+        'Готовить хлеб',
+    ]) {
+        assert.equal(resolveDirectChecklistCheckFallback(ru, phrase), null, phrase);
+        assert.equal(resolvePureChecklistTick(ru, phrase), null, `${phrase} (instant)`);
+    }
+    for (const phrase of [
+        'Called mom about the bread',
+        'Check the milk in the fridge',
+        'Mom bought the bread',
+    ]) {
+        assert.equal(resolveDirectChecklistCheckFallback(en, phrase), null, phrase);
+        assert.equal(resolvePureChecklistTick(en, phrase), null, `${phrase} (instant)`);
+    }
+});
+
+test('a short report still ticks the item it is about', () => {
+    const ru = '- [ ] хлеб\n- [ ] Позвонить маме\n- [ ] Купить ёлку\n- [ ] молоко\n- [ ] 2 кг помидоров';
+    const en = '- [ ] bread\n- [ ] Call mom\n- [ ] milk\n- [ ] Buy tomatoes';
+    const ticked = (content) => (content || '').split('\n').filter((line) => line.includes('[x]')).map((line) => line.slice(6));
+    const cases = [
+        [ru, 'Купил хлеб', ['хлеб']],
+        [ru, 'Купила ёлку', ['Купить ёлку']],
+        [ru, 'Молока купил', ['молоко']],
+        [ru, 'Мама позвонила', ['Позвонить маме']],
+        [ru, 'Позвонил маме', ['Позвонить маме']],
+        [ru, 'Купил два кило помидоров', ['2 кг помидоров']],
+        [ru, 'Хлеб куплен', ['хлеб']],
+        [ru, 'Купил хлеб и позвонил маме', ['хлеб', 'Позвонить маме']],
+        [en, 'Got tomatoes', ['Buy tomatoes']],
+        [en, 'bought a tomato', ['Buy tomatoes']],
+        [en, 'Called mom', ['Call mom']],
+        [en, 'Check the milk', ['milk']],
+    ];
+    for (const [note, phrase, expected] of cases) {
+        assert.deepEqual(ticked(resolveDirectChecklistCheckFallback(note, phrase)), expected, phrase);
+        assert.deepEqual(ticked(resolvePureChecklistTick(note, phrase)), expected, `${phrase} (instant)`);
+    }
+});
+
 test('empty or missing input never throws', () => {
     for (const transcript of ['', '   ', '?', '...', null, undefined]) {
         for (const content of ['', MARKDOWN_RU, null, undefined, '<p></p>']) {
