@@ -6,6 +6,7 @@ import { appAlert } from '../components/AppAlert';
 import { navigationRef } from '../navigation/deepLinks';
 import { Sound } from './audioPlayback';
 import { haptics } from '../utils/haptics';
+import { quietForShare } from '../utils/returnPrompts';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
@@ -30,6 +31,12 @@ const readDuration = async (uri: string): Promise<number> => {
 
 const SUBJECT_MAX = 100;
 
+let importing = false;
+let lastShareAt: number | null = null;
+
+/** A share is being imported, or arrived moments ago: no return prompt now. */
+export const isShareIntakeActive = (): boolean => quietForShare(importing, lastShareAt, Date.now());
+
 /**
  * "Share -> Vaulto": text from another app becomes a new note (its subject, if
  * any, the title); an audio file goes through the normal recording flow, so it
@@ -49,6 +56,8 @@ export const useShareIntake = (
             try {
                 const payload = await native.takePendingShare();
                 if (!payload) return;
+                importing = true;
+                lastShareAt = Date.now();
                 // The navigator mounts a moment after the providers.
                 for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
                     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -81,6 +90,8 @@ export const useShareIntake = (
             } catch (error) {
                 console.warn('[ShareIntake] Could not import shared content', error);
             } finally {
+                if (importing) lastShareAt = Date.now();
+                importing = false;
                 busyRef.current = false;
             }
         };

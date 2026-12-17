@@ -38,6 +38,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../context/SubscriptionContext';
 import { appAlert } from '../components/AppAlert';
 import { addRecordTile, askForReview, dueReturnPrompt, pinRecordWidget, returnPromptShown } from '../services/returnPrompts';
+import { isShareIntakeActive } from '../services/shareIntake';
 
 const DOCK_PREF_KEY = 'vaulto_dock_preference';
 
@@ -295,14 +296,17 @@ export const NotesListScreen = () => {
     };
 
     // Back on the list after a real note: offer the one-tap record button once,
-    // and on a later day ask Google Play for its rating card. Never over the recorder.
+    // and on a later day ask Google Play for its rating card. Never over the recorder,
+    // and never while "Share -> Vaulto" is opening a note: the alert is a global
+    // window and would cover the shared note.
     useFocusEffect(
         useCallback(() => {
-            if (isVoiceRecorderVisible) return;
+            if (isVoiceRecorderVisible || isShareIntakeActive()) return;
             let cancelled = false;
             const timer = setTimeout(async () => {
+                if (isShareIntakeActive()) return;
                 const due = await dueReturnPrompt();
-                if (cancelled || !due) return;
+                if (cancelled || !due || isShareIntakeActive() || !navigation.isFocused()) return;
                 await returnPromptShown(due.prompt);
                 if (due.prompt === 'review') {
                     await askForReview();
@@ -323,7 +327,7 @@ export const NotesListScreen = () => {
                 cancelled = true;
                 clearTimeout(timer);
             };
-        }, [isVoiceRecorderVisible, t])
+        }, [isVoiceRecorderVisible, navigation, t])
     );
 
     // Widget / Quick Settings tile: vaultonote://record lands here with a stamp.
