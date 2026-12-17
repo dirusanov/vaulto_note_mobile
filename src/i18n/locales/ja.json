@@ -1351,12 +1351,16 @@
     "exportDesc": "Markdown ファイルを ZIP で",
     "importDesc": ".md、.txt、.zip または Google Keep（Takeout）",
     "exportSummaryCount": "ZIP に含まれるノート：{{count}} 件（アプリで表示中のバージョンの Markdown テキスト）。",
-    "exportSummaryExcluded": "含まれないもの：録音、手書き、ノートの他のバージョン。これらはアプリ内に残ります。",
+    "exportSummaryExcluded": "含まれないもの：録音、ノートの他のバージョン。これらはアプリ内に残ります。",
     "exportSkippedProtectedCount": "スキップした保護ノート：{{count}} 件。保護ノートは暗号化なしで端末の外に出ることはありません。",
     "exportSkippedLockedCount": "この端末でロック解除されていないためスキップしたノート：{{count}} 件。",
     "exportNothingReadable": "書き出せるノートがありません。すべてのノートが保護されているか、この端末でロック解除されていません。",
-    "exportAudioOption": "この端末の録音：{{count}} 件、約 {{size}}。「録音を含める」を選んだときだけ追加されます。描画やメモの他のバージョンはアプリに残ります。",
-    "exportWithAudio": "録音を含める（{{size}}）"
+    "exportAudioOption": "この端末の録音：{{count}} 件、約 {{size}}。「録音を含める」を選んだときだけ追加されます。メモの他のバージョンはアプリに残ります。",
+    "exportWithAudio": "録音を含める（{{size}}）",
+    "exportDrawingsCount": "手書き：{{count}} 件。drawings フォルダに PNG 画像として保存されます。",
+    "exportVoiceOnlyCount": "テキストのない音声メモ：{{count}} 件。書き出すテキストがないため、「録音を含める」で録音だけを書き出せます。",
+    "exportSkippedNoContentCount": "この端末にテキスト・手書き・録音のいずれもないためスキップしたノート：{{count}} 件。",
+    "exportNothingWritable": "まだ書き出せるものがありません。"
   },
   "notify": {
     "remindersChannel": "タスクのリマインダー",

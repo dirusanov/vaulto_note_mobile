@@ -8,6 +8,9 @@ import { stripStoredTitleMarkdown } from '../utils/markdownUtils';
 import { extractAudioEmbedPaths } from '../utils/audioEmbeds';
 import { audioExtension, audioMimeType } from '../utils/audioFormat';
 import { AudioService } from './AudioService';
+import { drawingHasContent, drawingSrcsIn, parseDrawingSrc, buildDrawingSvg, type DrawingDocument } from '../drawing/drawingFormat';
+import { DEFAULT_PAPER } from '../drawing/paper';
+import { renderDrawingForExport } from '../drawing/DrawingCanvas';
 import { getVoiceRecordingsLocal } from './DatabaseService';
 import {
     audioEntryNames,
@@ -31,6 +34,8 @@ export interface ExportResult {
     skippedProtected: number;
     /** Recordings added to the ZIP (only when asked for). */
     audioFiles?: number;
+    /** Drawings added to the ZIP as pictures. */
+    drawings?: number;
 }
 
 export interface ExportOptions {
@@ -74,19 +79,23 @@ export interface AudioExportPlan {
     files: number;
     /** Approximate size of the recordings once decrypted. */
     bytes: number;
+    /** Notes with at least one recording on this device. */
+    noteIds: string[];
 }
 
 /** How many recordings an export "with recordings" would add, and roughly how big. */
 export const planNotesAudio = async (notes: Note[], userId?: string | null): Promise<AudioExportPlan> => {
     let files = 0;
     let stored = 0;
+    const noteIds: string[] = [];
     for (const note of notes) {
         if (!isReadableForExport(note)) continue;
         const present = await presentAudioFiles(await noteAudioPaths(note, userId));
+        if (present.length > 0) noteIds.push(note.id);
         files += present.length;
         stored += present.reduce((sum, file) => sum + file.size, 0);
     }
-    return { files, bytes: estimatedAudioBytes(stored) };
+    return { files, bytes: estimatedAudioBytes(stored), noteIds };
 };
 
 const SHARE_DIR = () => `${FileSystem.cacheDirectory}audio-share/`;
@@ -148,35 +157,71 @@ export const shareNoteAudio = async (input: { title: string; createdAt?: string 
     return 'shared';
 };
 
+/** The content of the version shown in the app (the one that is exported). */
+const exportedContent = (note: Note): string =>
+    note.improvements?.find((improvement) => improvement.is_active)?.content || note.content || '';
+
 const exportedText = (note: Note) => {
-    const active = note.improvements?.find((improvement) => improvement.is_active);
     const title = stripStoredTitleMarkdown(note.title || '').trim();
-    const markdown = richContentToMarkdown(active?.content || note.content || '').trim();
+    const markdown = richContentToMarkdown(exportedContent(note)).trim();
     return { title, markdown };
+};
+
+/** Drawings with anything in them, in the exported version of the note. */
+const exportedDrawings = (note: Note): DrawingDocument[] =>
+    drawingSrcsIn(exportedContent(note))
+        .map((src) => parseDrawingSrc(src))
+        .filter((doc): doc is DrawingDocument => !!doc && drawingHasContent(doc));
+
+/**
+ * A drawing as a picture, as "Share as PNG" in the drawing makes it: cropped
+ * to the ink, light theme. Falls back to the SVG the note already carries if
+ * the renderer is not available.
+ */
+const drawingPicture = (doc: DrawingDocument): { ext: 'png' | 'svg'; data: string; base64: boolean } => {
+    const paper = { ...(doc.paper || DEFAULT_PAPER), layout: 'canvas' as const };
+    try {
+        const [page] = renderDrawingForExport({ strokes: doc.strokes, texts: doc.texts || [], images: doc.images, paper }, doc.width, 'png');
+        if (page?.base64) return { ext: 'png', data: page.base64, base64: true };
+    } catch (error) {
+        console.warn('[NotesTransfer] Could not render a drawing, writing SVG', error);
+    }
+    return { ext: 'svg', data: buildDrawingSvg({ ...doc, paper }), base64: false };
 };
 
 /**
  * What exportNotesAsZip would write, without writing it: shown to the user
- * before the export so a ZIP of texts is not mistaken for a full backup.
+ * before the export so a ZIP of texts is not mistaken for a full backup, and
+ * so every note left out is accounted for. `recordedNoteIds`: notes with a
+ * recording on this device (planNotesAudio).
  */
-export const planNotesExport = (notes: Note[]): ExportSummary => summarizeExport(notes, (note) => {
-    const { title, markdown } = exportedText(note);
-    return !!(title || markdown);
-});
+export const planNotesExport = (notes: Note[], recordedNoteIds?: string[]): ExportSummary => {
+    const recorded = recordedNoteIds ? new Set(recordedNoteIds) : null;
+    return summarizeExport(notes, {
+        hasText: (note) => {
+            const { title, markdown } = exportedText(note);
+            return !!(title || markdown);
+        },
+        drawings: (note) => exportedDrawings(note).length,
+        hasRecording: (note) => (recorded ? recorded.has(note.id) : !!note.has_audio),
+    });
+};
 
 /**
  * All readable notes as Markdown files in one ZIP, handed to the share sheet
- * (Files, Drive, mail...). Each note uses its active version. Recordings are
- * added (decrypted, under recordings/) only with includeAudio; drawings and
- * the other versions stay in the app.
+ * (Files, Drive, mail...). Each note uses its active version. Drawings go
+ * in as pictures under drawings/; recordings are added (decrypted, under
+ * recordings/) only with includeAudio; the other versions stay in the app.
  */
 export const exportNotesAsZip = async (notes: Note[], options: ExportOptions = {}): Promise<ExportResult> => {
     const zip = new JSZip();
     const used = new Set<string>();
     const usedAudio = new Set<string>();
+    const usedDrawings = new Set<string>();
     let exported = 0;
     let skippedProtected = 0;
     let audioFiles = 0;
+    let drawings = 0;
     for (const note of notes) {
         if (note.deleted || note.pending_delete || note.locked) continue;
         if (note.is_protected) {
@@ -190,6 +235,22 @@ export const exportNotesAsZip = async (notes: Note[], options: ExportOptions = {
             zip.file(name, noteToMarkdownFile(title, markdown, note.created_at));
             stem = name.replace(/\.md$/, '');
             exported += 1;
+        }
+        // Drawings as pictures next to the text: "Sketch.md" and drawings/"Sketch.png".
+        const pictures = exportedDrawings(note).map(drawingPicture);
+        if (pictures.length > 0) {
+            const names = audioEntryNames(
+                stem || audioFileBaseName('', note.created_at, 'Vaulto drawing'),
+                pictures.map((picture) => picture.ext),
+                usedDrawings,
+            );
+            pictures.forEach((picture, index) => zip.file(
+                `drawings/${names[index]}`,
+                picture.data,
+                // PNG is already compressed.
+                picture.base64 ? { base64: true, compression: 'STORE' } : {},
+            ));
+            drawings += pictures.length;
         }
         if (!options.includeAudio) continue;
         const present = await presentAudioFiles(await noteAudioPaths(note, options.userId));
@@ -212,7 +273,7 @@ export const exportNotesAsZip = async (notes: Note[], options: ExportOptions = {
         payloads.forEach((plain, index) => zip.file(`recordings/${names[index]}`, plain, { base64: true, compression: 'STORE' }));
         audioFiles += payloads.length;
     }
-    if (exported === 0 && audioFiles === 0) return { exported, skippedProtected, audioFiles };
+    if (exported === 0 && audioFiles === 0 && drawings === 0) return { exported, skippedProtected, audioFiles, drawings };
 
     const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });
     const stamp = new Date().toISOString().slice(0, 10);
@@ -224,7 +285,7 @@ export const exportNotesAsZip = async (notes: Note[], options: ExportOptions = {
         // The share sheet has its own copy by now.
         setTimeout(() => { void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined); }, 60_000);
     }
-    return { exported, skippedProtected, audioFiles };
+    return { exported, skippedProtected, audioFiles, drawings };
 };
 
 const parseEntry = (name: string, text: string): ImportedNote | null => {

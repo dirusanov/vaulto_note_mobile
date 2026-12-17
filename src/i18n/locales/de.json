@@ -1356,12 +1356,16 @@
     "exportDesc": "Markdown-Dateien als ZIP",
     "importDesc": ".md, .txt, .zip oder Google Keep (Takeout)",
     "exportSummaryCount": "Notizen im ZIP: {{count}}, als Markdown-Text der in der App angezeigten Version.",
-    "exportSummaryExcluded": "Nicht enthalten: Aufnahmen, Zeichnungen und andere Versionen von Notizen. Sie bleiben in der App.",
+    "exportSummaryExcluded": "Nicht enthalten: Aufnahmen und andere Versionen von Notizen. Sie bleiben in der App.",
     "exportSkippedProtectedCount": "Übersprungene geschützte Notizen: {{count}}. Sie verlassen das Gerät nie unverschlüsselt.",
     "exportSkippedLockedCount": "Übersprungene, auf diesem Gerät nicht entsperrte Notizen: {{count}}.",
     "exportNothingReadable": "Nichts kann exportiert werden: Alle Notizen sind geschützt oder auf diesem Gerät nicht entsperrt.",
-    "exportAudioOption": "Aufnahmen auf diesem Gerät: {{count}}, etwa {{size}}. Sie werden nur mit „Mit Aufnahmen“ hinzugefügt. Zeichnungen und andere Versionen bleiben in der App.",
-    "exportWithAudio": "Mit Aufnahmen ({{size}})"
+    "exportAudioOption": "Aufnahmen auf diesem Gerät: {{count}}, etwa {{size}}. Sie werden nur mit „Mit Aufnahmen“ hinzugefügt. Andere Versionen der Notizen bleiben in der App.",
+    "exportWithAudio": "Mit Aufnahmen ({{size}})",
+    "exportDrawingsCount": "Zeichnungen: {{count}}, als PNG-Bilder im Ordner drawings.",
+    "exportVoiceOnlyCount": "Sprachnotizen ohne Text: {{count}}. Sie haben keinen Text, daher lassen sich nur ihre Aufnahmen exportieren, mit „Mit Aufnahmen“.",
+    "exportSkippedNoContentCount": "Übersprungene Notizen ohne Text, Zeichnung oder Aufnahme auf diesem Gerät: {{count}}.",
+    "exportNothingWritable": "Noch gibt es nichts zu exportieren."
   },
   "notify": {
     "remindersChannel": "Aufgaben-Erinnerungen",

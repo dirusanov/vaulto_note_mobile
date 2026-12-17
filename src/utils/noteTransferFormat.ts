@@ -100,7 +100,7 @@ export interface ExportCandidate {
 
 /** What the ZIP will hold, told to the user before anything is shared. */
 export interface ExportSummary {
-    /** Notes written out: the version shown in the app, as Markdown text. */
+    /** Notes written out as Markdown: the version shown in the app. */
     exportable: number;
     /** Protected notes never leave the device unencrypted. */
     skippedProtected: number;
@@ -110,17 +110,42 @@ export interface ExportSummary {
     withAudio: number;
     /** Exported notes that have other versions (original or AI), which stay in the app. */
     withOtherVersions: number;
+    /** Drawings of readable notes, written as pictures (a drawing-only note too). */
+    drawings: number;
+    /**
+     * Readable notes with no text or drawing whose recording is on this device:
+     * they can only go out as audio ("With recordings").
+     */
+    voiceOnly: number;
+    /** Readable notes with nothing to write: no text, drawing or recording on this device. */
+    skippedNoContent: number;
+}
+
+/** What the export can write for one readable note, besides the skip reasons. */
+export interface ExportContent<T> {
+    /** A title or text for a Markdown file. */
+    hasText: (note: T) => boolean;
+    /** Drawings in the version that is exported. */
+    drawings?: (note: T) => number;
+    /** A recording of the note is on this device (defaults to has_audio). */
+    hasRecording?: (note: T) => boolean;
 }
 
 /**
- * Counts what an export will contain. `hasText` says whether a readable note
- * has a title or text to write (an empty one is left out silently).
+ * Counts what an export will contain and what is left out, and why: no note
+ * disappears silently (exploratory QA 2026-12-17: a list of voice notes
+ * without text was reported as "no notes").
  */
 export const summarizeExport = <T extends ExportCandidate>(
     notes: T[],
-    hasText: (note: T) => boolean,
+    content: ((note: T) => boolean) | ExportContent<T>,
 ): ExportSummary => {
-    const summary: ExportSummary = { exportable: 0, skippedProtected: 0, skippedLocked: 0, withAudio: 0, withOtherVersions: 0 };
+    const { hasText, drawings = () => 0, hasRecording = (note: T) => !!note.has_audio }: ExportContent<T> =
+        typeof content === 'function' ? { hasText: content } : content;
+    const summary: ExportSummary = {
+        exportable: 0, skippedProtected: 0, skippedLocked: 0, withAudio: 0, withOtherVersions: 0,
+        drawings: 0, voiceOnly: 0, skippedNoContent: 0,
+    };
     for (const note of notes) {
         if (note.deleted || note.pending_delete) continue;
         if (note.is_protected) {
@@ -131,12 +156,42 @@ export const summarizeExport = <T extends ExportCandidate>(
             summary.skippedLocked += 1;
             continue;
         }
-        if (!hasText(note)) continue;
+        const pictures = Math.max(0, drawings(note) || 0);
+        summary.drawings += pictures;
+        if (!hasText(note)) {
+            if (pictures > 0) continue;
+            if (hasRecording(note)) summary.voiceOnly += 1;
+            else summary.skippedNoContent += 1;
+            continue;
+        }
         summary.exportable += 1;
         if (note.has_audio) summary.withAudio += 1;
         if ((note.improvements || []).some((version) => !version.deleted)) summary.withOtherVersions += 1;
     }
     return summary;
+};
+
+/** What the export dialog offers for a summary and the recordings found on this device. */
+export interface ExportChoice {
+    /** "Export": Markdown files and drawings. */
+    plain: boolean;
+    /** "With recordings". */
+    withAudio: boolean;
+    /**
+     * Why there is nothing to offer: 'empty' only when there are no notes at
+     * all; 'unreadable' when every note is protected or locked; 'noContent'
+     * when some readable note has nothing that can be written out.
+     */
+    nothing: null | 'empty' | 'unreadable' | 'noContent';
+}
+
+export const exportChoice = (summary: ExportSummary, audioFiles: number): ExportChoice => {
+    const plain = summary.exportable > 0 || summary.drawings > 0;
+    const withAudio = audioFiles > 0;
+    if (plain || withAudio) return { plain, withAudio, nothing: null };
+    if (summary.voiceOnly > 0 || summary.skippedNoContent > 0) return { plain, withAudio, nothing: 'noContent' };
+    if (summary.skippedProtected > 0 || summary.skippedLocked > 0) return { plain, withAudio, nothing: 'unreadable' };
+    return { plain, withAudio, nothing: 'empty' };
 };
 
 // ---------------------------------------------------------------------------

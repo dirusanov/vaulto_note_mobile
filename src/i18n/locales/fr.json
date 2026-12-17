@@ -1359,12 +1359,16 @@
     "exportDesc": "Fichiers Markdown dans un ZIP",
     "importDesc": ".md, .txt, .zip ou Google Keep (Takeout)",
     "exportSummaryCount": "Notes dans le ZIP : {{count}}, en texte Markdown de la version affichée dans l'app.",
-    "exportSummaryExcluded": "Non inclus : enregistrements, dessins et autres versions des notes. Ils restent dans l'app.",
+    "exportSummaryExcluded": "Non inclus : enregistrements et autres versions des notes. Ils restent dans l'app.",
     "exportSkippedProtectedCount": "Notes protégées ignorées : {{count}}. Elles ne quittent jamais l'appareil sans chiffrement.",
     "exportSkippedLockedCount": "Notes non déverrouillées sur cet appareil ignorées : {{count}}.",
     "exportNothingReadable": "Rien ne peut être exporté : toutes les notes sont protégées ou non déverrouillées sur cet appareil.",
-    "exportAudioOption": "Enregistrements sur cet appareil : {{count}}, environ {{size}}. Ils ne sont ajoutés qu’avec « Avec enregistrements ». Les dessins et autres versions des notes restent dans l’app.",
-    "exportWithAudio": "Avec enregistrements ({{size}})"
+    "exportAudioOption": "Enregistrements sur cet appareil : {{count}}, environ {{size}}. Ils ne sont ajoutés qu’avec « Avec enregistrements ». Les autres versions des notes restent dans l’app.",
+    "exportWithAudio": "Avec enregistrements ({{size}})",
+    "exportDrawingsCount": "Dessins : {{count}}, en images PNG dans le dossier drawings.",
+    "exportVoiceOnlyCount": "Notes vocales sans texte : {{count}}. Elles n’ont pas de texte à écrire : seuls leurs enregistrements peuvent être exportés, avec « Avec enregistrements ».",
+    "exportSkippedNoContentCount": "Notes ignorées sans texte, dessin ni enregistrement sur cet appareil : {{count}}.",
+    "exportNothingWritable": "Rien à exporter pour l’instant."
   },
   "notify": {
     "remindersChannel": "Rappels de tâches",
