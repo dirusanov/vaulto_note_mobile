@@ -3,6 +3,7 @@ import { refreshSession } from './tokenRefresh';
 import { API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
+import { isAccountRequiredAnswer } from '../utils/sessionErrors';
 
 const client = axios.create({
     baseURL: API_URL,
@@ -85,6 +86,12 @@ client.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+
+        // A guest asking for an account-only feature: the token is valid, so
+        // there is nothing to renew and the session must stay as it is.
+        if (isAccountRequiredAnswer(error.response?.status, error.response?.data)) {
+            return Promise.reject(error);
+        }
 
         if (error.response && error.response.status === 401 && originalRequest && !originalRequest._retry) {
             console.log('[client] 401 received, attempting refresh...');

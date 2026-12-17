@@ -14,6 +14,7 @@ export type RefreshResult =
     | { kind: 'transient_failure' };
 
 let inFlight: Promise<RefreshResult> | null = null;
+const REFRESH_TIMEOUT_MS = 15000;
 
 const isInvalidRefreshStatus = (status?: number): boolean =>
     status === 400 || status === 401 || status === 403;
@@ -24,7 +25,9 @@ const attempt = async (): Promise<RefreshResult> => {
         return { kind: 'invalid_refresh' };
     }
     try {
-        const response = await axios.post(`${AUTH_API_URL}/auth/refresh`, { refresh_token: sentToken });
+        // Bounded: launch checks and requests wait on it, and a stalled network
+        // must end in a transient failure, not a hang.
+        const response = await axios.post(`${AUTH_API_URL}/auth/refresh`, { refresh_token: sentToken }, { timeout: REFRESH_TIMEOUT_MS });
         const { access_token, refresh_token } = response.data ?? {};
         if (!access_token || !refresh_token) {
             return { kind: 'transient_failure' };

@@ -1,5 +1,27 @@
+import axios from 'axios';
 import client from './client';
 import { KeyBundle } from '../crypto/e2ee';
+import { isAccountRequiredAnswer } from '../utils/sessionErrors';
+
+/**
+ * 404/405: a server older than the endpoint. 401 is deliberately NOT accepted
+ * here: an expired access token must reach the client's interceptor, which
+ * renews it and repeats the request. Taking it as "older server" made every
+ * launch after 30 minutes away skip the server's encryption state.
+ */
+const isLegacyServerStatus = (status: number): boolean => status === 404 || status === 405;
+const acceptOkOrLegacy = (status: number): boolean =>
+    (status >= 200 && status < 300) || isLegacyServerStatus(status);
+
+/**
+ * The gateway refuses encryption endpoints to a guest with 401 "Authentication
+ * required…" (and may answer 403 account_required later). A guest has no
+ * encryption state: answer "none", as before, without touching the session.
+ * Any other 401 (the session could not be renewed) is thrown, so it is never
+ * mistaken for an older server.
+ */
+const isGuestRefusal = (error: unknown): boolean =>
+    axios.isAxiosError(error) && isAccountRequiredAnswer(error.response?.status, error.response?.data);
 
 export type DeleteKeyBundleResult = 'deleted' | 'unsupported';
 export type ResetSyncResult = E2EEStateResponse & {
@@ -75,12 +97,15 @@ const transitionErrorFromResponse = (data: any): E2EETransitionError => {
 
 export const e2eeApi = {
     fetchConfig: async (): Promise<E2EEConfigResponse> => {
-        const response = await client.get('/e2ee/config', {
-            validateStatus: (status) =>
-                (status >= 200 && status < 300) || status === 401 || status === 404 || status === 405,
-        });
+        let response;
+        try {
+            response = await client.get('/e2ee/config', { validateStatus: acceptOkOrLegacy });
+        } catch (error) {
+            if (isGuestRefusal(error)) return { custody_mode: 'standard' };
+            throw error;
+        }
 
-        if (response.status === 401 || response.status === 404 || response.status === 405) {
+        if (isLegacyServerStatus(response.status)) {
             return { custody_mode: 'standard' };
         }
 
@@ -94,15 +119,20 @@ export const e2eeApi = {
     // endpoint for "encryption disabled" (which would drop a valid key bundle).
     /** `timeoutMs` shortens the client's 30 s wait where a stalled network must not hold the app up. */
     fetchState: async (transitionToken?: string | null, timeoutMs?: number): Promise<E2EEStateResponse | null> => {
-        const response = await client.get('/e2ee/state', {
-            ...(timeoutMs ? { timeout: timeoutMs } : {}),
-            headers: transitionToken
-                ? { 'X-Encryption-Transition-Token': transitionToken }
-                : undefined,
-            validateStatus: (status) =>
-                (status >= 200 && status < 300) || status === 401 || status === 404 || status === 405,
-        });
-        if (response.status === 401 || response.status === 404 || response.status === 405) {
+        let response;
+        try {
+            response = await client.get('/e2ee/state', {
+                ...(timeoutMs ? { timeout: timeoutMs } : {}),
+                headers: transitionToken
+                    ? { 'X-Encryption-Transition-Token': transitionToken }
+                    : undefined,
+                validateStatus: acceptOkOrLegacy,
+            });
+        } catch (error) {
+            if (isGuestRefusal(error)) return null;
+            throw error;
+        }
+        if (isLegacyServerStatus(response.status)) {
             return null;
         }
         if (response.data?.enc_mode !== 'off' && response.data?.enc_mode !== 'e2ee') {
@@ -217,13 +247,18 @@ export const e2eeApi = {
         return { custody_mode: 'standard' };
     },
     fetchKeyBundle: async (timeoutMs?: number): Promise<KeyBundle | null> => {
-        const response = await client.get('/e2ee/master-key', {
-            ...(timeoutMs ? { timeout: timeoutMs } : {}),
-            validateStatus: (status) =>
-                (status >= 200 && status < 300) || status === 401 || status === 404 || status === 405,
-        });
+        let response;
+        try {
+            response = await client.get('/e2ee/master-key', {
+                ...(timeoutMs ? { timeout: timeoutMs } : {}),
+                validateStatus: acceptOkOrLegacy,
+            });
+        } catch (error) {
+            if (isGuestRefusal(error)) return null;
+            throw error;
+        }
 
-        if (response.status === 401 || response.status === 404 || response.status === 405) {
+        if (isLegacyServerStatus(response.status)) {
             return null;
         }
 

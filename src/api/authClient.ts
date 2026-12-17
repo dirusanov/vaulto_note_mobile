@@ -3,6 +3,7 @@ import { refreshSession } from './tokenRefresh';
 import { AUTH_API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
+import { isAccountRequiredAnswer } from '../utils/sessionErrors';
 
 const authClient = axios.create({
     baseURL: AUTH_API_URL,
@@ -66,6 +67,9 @@ authClient.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+        if (isAccountRequiredAnswer(error.response?.status, error.response?.data)) {
+            return Promise.reject(error);
+        }
         if (error.response && error.response.status === 401) {
             const requestUrl: string = originalRequest?.url ?? '';
 
