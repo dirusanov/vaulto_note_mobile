@@ -1,0 +1,87 @@
+# Builds an installable test APK for a branch, for UI checks on an emulator or a spare phone.
+# It is signed with the debug key from the repository, so it can never be uploaded to Google Play
+# and installs next to nothing else: uninstall the Play version first.
+#
+# The APK is attached to a prerelease named test-apk-<branch> (replaced on every push):
+#   https://github.com/<owner>/<repo>/releases/download/test-apk-<branch>/vaulto-test.apk
+# When the build fails, the same prerelease gets build-log.txt instead.
+name: Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ci/**', 'feat/**', 'fix/**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Same public values as the "production" profile in eas.json.
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: 410966204325-r74l70dc2ma9etmtba1ebvft7i5kbfu4.apps.googleusercontent.com
+      EXPO_PUBLIC_GATEWAY_API_BASE_URL: https://api.vaultonote.com
+      EXPO_PUBLIC_AUTH_API_BASE_URL: https://auth.vaultonote.com
+      EXPO_PUBLIC_AUTH_AUDIENCE: vaulto_note_mobile
+      EXPO_PUBLIC_REDIRECT_URI: https://auth.expo.io/@random1k11/vaulto-note-mobile
+      EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY: goog_EmutWLRibQUpDsKLZTNLExImdJu
+      EXPO_PUBLIC_REVENUECAT_APPLE_KEY: appl_ceCepIacEQFyCqhvmwCxiESnGgd
+      EXPO_PUBLIC_NOTES_API_HOST: api.vaultonote.com
+      EXPO_PUBLIC_NOTES_API_PORT: '443'
+      # The debug keystore that is already in the repository (android/app/debug.keystore).
+      ANDROID_KEYSTORE_FILE: app/debug.keystore
+      ANDROID_KEYSTORE_PASSWORD: android
+      ANDROID_KEY_ALIAS: androiddebugkey
+      ANDROID_KEY_PASSWORD: android
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Build the release APK (arm64 only)
+        run: |
+          set -o pipefail
+          cd android
+          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/build-log.txt"
+
+      - name: Name the prerelease after the branch
+        if: always()
+        run: echo "TAG=test-apk-$(echo "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-' | sed 's/-*$//')" >> "$GITHUB_ENV"
+
+      - name: Publish the APK
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk vaulto-test.apk
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" vaulto-test.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Test build: $GITHUB_REF_NAME" \
+            --notes "Debug-signed test build of \`$GITHUB_REF_NAME\` at $GITHUB_SHA. Not a release: for testing only, it does not update the Google Play version."
+
+      - name: Publish the build log when the build failed
+        if: failure()
+        run: |
+          [ -f "$RUNNER_TEMP/build-log.txt" ] || echo "The build did not start; see the workflow run." > "$RUNNER_TEMP/build-log.txt"
+          tail -n 400 "$RUNNER_TEMP/build-log.txt" > build-log.txt
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" build-log.txt --prerelease --target "$GITHUB_SHA" \
+            --title "Test build failed: $GITHUB_REF_NAME" \
+            --notes "The test build of \`$GITHUB_REF_NAME\` at $GITHUB_SHA failed. The last 400 lines of the Gradle output are attached."
