@@ -76,7 +76,7 @@ Unlike most AI note apps, Vaulto can run completely on your phone. Download the 
 
 🎙 VOICE TO TEXT IN SECONDS
 • Tap the mic, speak, done — accurate transcription in 99 languages
-• Free unlimited on-device transcription (Whisper) — no internet needed
+• Free on-device transcription (Whisper) with no monthly minute limit — no internet needed
 • Live dictation right inside a note
 • Agent mode: say "make this a shopping list" and get a checklist
 
@@ -130,7 +130,7 @@ PERFECT FOR
 • People with ADHD who lose thoughts before they can type them
 • Anyone who wants AI without giving their notes to the cloud
 
-Free to start: on-device transcription and offline AI are free. Vaulto AI Pro adds more cloud transcription minutes, more cloud AI and unlimited encrypted sync.
+Free to start: on-device transcription and offline AI are free. Vaulto AI Pro adds more cloud transcription minutes and more cloud AI. Sync and end-to-end encryption are free with any account.
 
 Your thoughts belong to you.
 ```
@@ -167,7 +167,7 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 
 🎙 ГОЛОС В ТЕКСТ ЗА СЕКУНДЫ
 • Нажали на микрофон, сказали — готово. Точная расшифровка на 99 языках
-• Бесплатная безлимитная расшифровка на телефоне (Whisper), без интернета
+• Бесплатная расшифровка на телефоне (Whisper) без лимита минут, без интернета
 • Диктовка прямо в заметку
 • Режим агента: скажите «сделай из этого список покупок» — получите чек-лист
 
@@ -221,7 +221,7 @@ Vaulto — голосовые заметки с ИИ для тех, кто ду�
 • Людям с СДВГ, которые теряют мысль, пока её печатают
 • Всем, кто хочет ИИ, но не хочет отдавать свои заметки в облако
 
-Начать можно бесплатно: расшифровка на телефоне и офлайн-ИИ бесплатны. Vaulto AI Pro добавляет больше минут облачной расшифровки, больше облачного ИИ и безлимитную зашифрованную синхронизацию.
+Начать можно бесплатно: расшифровка на телефоне и офлайн-ИИ бесплатны. Vaulto AI Pro добавляет больше минут облачной расшифровки и больше облачного ИИ. Синхронизация и сквозное шифрование бесплатны с любым аккаунтом.
 
 Ваши мысли принадлежат только вам.
 ```
