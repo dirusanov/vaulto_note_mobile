@@ -1586,5 +1586,13 @@
     "failedTitle": "无法打开分享的文件",
     "unreadableFile": "Vaulto 无法读取此文件。请先将其保存到设备，然后重新分享。",
     "emptyFile": "文件为空。请在分享来源的应用中检查后重试。"
+  },
+  "recovery": {
+    "title": "发现未完成的录音",
+    "message": "录音时应用被关闭（{{when}}）。可以保存 {{length}}。",
+    "messageMeeting": "录制会议时应用被关闭（{{when}}）。可以保存 {{length}}。",
+    "save": "保存为笔记",
+    "delete": "删除",
+    "later": "稍后"
   }
 }

@@ -1600,5 +1600,13 @@
     "failedTitle": "Couldn’t open the shared file",
     "unreadableFile": "Vaulto couldn’t read this file. Save it to your device first, then share it again.",
     "emptyFile": "The file is empty. Check it in the app you shared from and try again."
+  },
+  "recovery": {
+    "title": "Unfinished recording found",
+    "message": "The app was closed while recording ({{when}}). {{length}} of it can be saved.",
+    "messageMeeting": "The app was closed while recording a meeting ({{when}}). {{length}} of it can be saved.",
+    "save": "Save as note",
+    "delete": "Delete",
+    "later": "Later"
   }
 }

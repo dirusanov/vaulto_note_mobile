@@ -1602,5 +1602,13 @@
     "failedTitle": "Não foi possível abrir o arquivo",
     "unreadableFile": "O Vaulto não consegue ler este arquivo. Salve-o no dispositivo e compartilhe de novo.",
     "emptyFile": "O arquivo está vazio. Verifique-o no app de origem e tente de novo."
+  },
+  "recovery": {
+    "title": "Gravação inacabada encontrada",
+    "message": "O app foi fechado durante uma gravação ({{when}}). É possível salvar {{length}}.",
+    "messageMeeting": "O app foi fechado durante a gravação de uma reunião ({{when}}). É possível salvar {{length}}.",
+    "save": "Salvar como nota",
+    "delete": "Excluir",
+    "later": "Mais tarde"
   }
 }

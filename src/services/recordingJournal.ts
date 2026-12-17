@@ -1,0 +1,46 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+    fileNameOf,
+    parseRecoveryState,
+    withHandled,
+    withSessionFile,
+    type RecordingMode,
+    type RecoveryState,
+} from '../utils/recordingRecovery';
+
+/**
+ * Which recorder files belong to which recording, and which of them a note
+ * already holds: what lets an interrupted recording be offered back after the
+ * app was killed (see utils/recordingRecovery). Writes are queued, so a part
+ * added while another write is under way is not lost.
+ */
+const KEY = 'vaulto_recording_recovery_v1';
+
+let queue: Promise<unknown> = Promise.resolve();
+
+export const loadRecoveryState = async (): Promise<RecoveryState> => {
+    await queue.catch(() => undefined);
+    return parseRecoveryState(await AsyncStorage.getItem(KEY).catch(() => null));
+};
+
+export const updateRecoveryState = (change: (state: RecoveryState) => RecoveryState): Promise<void> => {
+    const next = queue.catch(() => undefined).then(async () => {
+        const state = parseRecoveryState(await AsyncStorage.getItem(KEY));
+        await AsyncStorage.setItem(KEY, JSON.stringify(change(state)));
+    });
+    queue = next.catch((error) => console.warn('[RecordingJournal] Could not update', error));
+    return queue as Promise<void>;
+};
+
+/** The recorder started writing a file (a new recording, or a meeting's next part). */
+export const noteRecordingPart = (
+    session: { id: string; startedAt: number; mode: RecordingMode },
+    uri: string,
+): Promise<void> => updateRecoveryState((state) => withSessionFile(state, session, fileNameOf(uri)));
+
+/** These recorder files are stored in a note, discarded, or decided about. */
+export const noteRecordingHandled = (uris: Array<string | null | undefined>): Promise<void> => {
+    const names = uris.filter((u): u is string => !!u).map(fileNameOf);
+    if (!names.length) return Promise.resolve();
+    return updateRecoveryState((state) => withHandled(state, names, Date.now()));
+};

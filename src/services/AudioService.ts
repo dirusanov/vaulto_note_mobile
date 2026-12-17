@@ -14,6 +14,8 @@ import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { encrypt, decrypt } from '../crypto/encryption';
 import { audioExtension } from '../utils/audioFormat';
 import { ActiveClock, msToStoredSeconds, resolveRecordedMs } from '../utils/recordingClock';
+import { fileNameOf, isRecorderOutputName, shouldSweepRecorderOutput, RAW_AUDIO_MAX_AGE_MS } from '../utils/recordingRecovery';
+import { loadRecoveryState, noteRecordingHandled, noteRecordingPart } from './recordingJournal';
 
 export const MAX_RECORDING_DURATION_MS = 5 * 60 * 1000; // 5 minutes in milliseconds
 
@@ -90,6 +92,13 @@ class AudioServiceClass {
     private completedSegmentsMs = 0;
     private meteringTimer: ReturnType<typeof setInterval> | null = null;
     private micPermissionGranted = false;
+    // The recording in progress, for offering it back if the app is killed
+    // (see utils/recordingRecovery): a meeting's parts share one session.
+    private session: { id: string; startedAt: number; mode: 'note' | 'meeting' } | null = null;
+    private sessionUris: string[] = [];
+    private rollingSegment = false;
+    /** Recorder files written since the app started: never leftovers of an earlier run. */
+    private readonly filesThisRun = new Set<string>();
 
     private stopMetering(): void {
         if (this.meteringTimer) {
@@ -267,12 +276,38 @@ class AudioServiceClass {
             console.log('[V3] Recording created successfully');
             this.recording = recording;
             this.recordingStartTime = Date.now();
+            this.trackRecordingPart(recording.uri, mode);
             this.activeClock.start(this.recordingStartTime);
             this.completedSegmentsMs = 0;
         } catch (error) {
             console.error('Failed to start recording:', error);
             throw error;
         }
+    }
+
+    /** Notes the file being written, so an interrupted recording can be found after a kill. */
+    private trackRecordingPart(uri: string | null | undefined, mode: 'note' | 'meeting'): void {
+        if (!this.rollingSegment || !this.session) {
+            this.session = { id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, startedAt: Date.now(), mode };
+            this.sessionUris = [];
+        }
+        if (!uri) return;
+        this.sessionUris.push(uri);
+        this.filesThisRun.add(fileNameOf(uri));
+        void noteRecordingPart(this.session, uri);
+    }
+
+    /** Names of recorder files written since the app started. */
+    getFilesRecordedThisRun(): Set<string> {
+        return new Set(this.filesThisRun);
+    }
+
+    /**
+     * Recorder files are stored in a note (or discarded): an interrupted
+     * recording is no longer offered for them.
+     */
+    markRecordingHandled(uris: Array<string | null | undefined>): Promise<void> {
+        return noteRecordingHandled(uris);
     }
 
     /**
@@ -352,12 +387,15 @@ class AudioServiceClass {
         this.recording = null;
         const startedAt = this.recordingStartTime;
         try {
+            this.rollingSegment = true;
             await this.startRecording(this.lastMeteringCallback, this.lastRecordingMode, { permissionGranted: true });
         } catch (error) {
             // The finished segment is still good: hand it back so the meeting
             // can be saved with what was recorded so far.
             console.warn('[AudioService] Could not start the next segment', error);
             return { uri, restarted: false };
+        } finally {
+            this.rollingSegment = false;
         }
         // The caller tracks the total length; keep the original start for it.
         this.recordingStartTime = startedAt;
@@ -414,6 +452,8 @@ class AudioServiceClass {
                 await recorder.stop();
                 const uri = recorder.uri;
                 recorder.release();
+                // Discarded: the parts (deleted by the caller) are not offered back.
+                void noteRecordingHandled(this.sessionUris);
                 if (uri) {
                     await this.deleteAudioFile(uri);
                 }
@@ -458,6 +498,9 @@ class AudioServiceClass {
             await FileSystem.writeAsStringAsync(targetUri, encryptedData, {
                 encoding: 'utf8',
             });
+
+            // Stored in a note: not an interrupted recording to offer back.
+            await noteRecordingHandled([tempUri]);
 
             // Delete temp file if requested
             if (shouldDeleteOriginal) {
@@ -597,12 +640,16 @@ class AudioServiceClass {
      * Unencrypted leftovers: recorder output (cache/Audio), meeting joins and
      * shared audio that an interrupted flow never saved or discarded. Only
      * files older than a day are removed, so nothing in use is touched.
+     * Recorder output that no note holds and the user has not decided about
+     * is an interrupted recording offered back at start-up
+     * (services/recordingRecovery): it is kept up to a week instead.
      */
-    async sweepStaleRawAudio(maxAgeMs: number = 24 * 60 * 60 * 1000): Promise<number> {
+    async sweepStaleRawAudio(maxAgeMs: number = RAW_AUDIO_MAX_AGE_MS): Promise<number> {
         if (Platform.OS === 'web' || !FileSystem.cacheDirectory) return 0;
         const now = Date.now();
         let removed = 0;
-        const sweep = async (dir: string, match: (name: string) => boolean) => {
+        const recovery = await loadRecoveryState();
+        const sweep = async (dir: string, match: (name: string) => boolean, recorderOutput = false) => {
             const info = await FileSystem.getInfoAsync(dir).catch(() => null);
             if (!info?.exists) return;
             const names = await FileSystem.readDirectoryAsync(dir).catch(() => [] as string[]);
@@ -611,14 +658,17 @@ class AudioServiceClass {
                 const uri = `${dir}${name}`;
                 const stat = await FileSystem.getInfoAsync(uri).catch(() => null);
                 const modified = stat && stat.exists && 'modificationTime' in stat ? (stat.modificationTime || 0) * 1000 : 0;
-                if (modified && now - modified > maxAgeMs) {
+                const stale = recorderOutput
+                    ? shouldSweepRecorderOutput({ name, modifiedMs: modified }, recovery.handled[name] !== undefined, now)
+                    : !!modified && now - modified > maxAgeMs;
+                if (stale) {
                     await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
                     removed += 1;
                 }
             }
         };
         const cache = FileSystem.cacheDirectory;
-        await sweep(`${cache}Audio/`, (name) => /\.(m4a|aac|mp4|3gp|wav)$/i.test(name));
+        await sweep(`${cache}Audio/`, isRecorderOutputName, true);
         await sweep(`${cache}shared/`, () => true);
         await sweep(cache, (name) => /^(meeting_|diag_|preview_|embed_).*\.(m4a|wav|mp3|aac|ogg|flac|webm|amr)$/i.test(name));
         return removed;

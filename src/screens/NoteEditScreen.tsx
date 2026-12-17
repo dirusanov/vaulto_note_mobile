@@ -6154,6 +6154,8 @@ export const NoteEditScreen = () => {
                 recording.uri,
                 false
             );
+            // Stored: a kill from here on must not offer its parts back as an unfinished recording.
+            await AudioService.markRecordingHandled(recording.segments ?? []);
             // A second recording may have finished encrypting while the first
             // one was creating this draft. Re-read its id after that write.
             while (isCreatingNote.current) await new Promise(r => setTimeout(r, 100));
