@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- After a first real voice note, the list offers once to put the record button on the home screen or in Quick Settings.
+- After four notes on two different days, Google Play may show its rating card (at most once in 120 days).
+- Turning on "Work without internet" also offers transcription alone (about 190 MB) next to the full download.
+
+### Fixed
+- A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
+
 ## [1.0.125] - 2026-12-16
 
 ### Fixed
