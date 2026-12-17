@@ -23,6 +23,7 @@ import { isRichHtmlContent, richContentToAgentMarkdown } from '../utils/richCont
 import { generateUUID } from '../utils/uuid';
 import { onUnauthorized } from '../utils/authEvents';
 import { refreshSession } from '../api/tokenRefresh';
+import { isAccountRequiredResponse } from '../utils/sessionErrors';
 import { getDeviceId, getPlatformName } from '../utils/deviceIdentity';
 import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWithLocalWhisperTimed } from './LocalWhisperService';
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
@@ -460,6 +461,10 @@ async function fetchBackendAgentWithAuth(
     );
 
     if (initialResponse.status !== 401) {
+        return initialResponse;
+    }
+    // A guest refused the cloud agent: the token is fine, nothing to renew.
+    if (await isAccountRequiredResponse(initialResponse)) {
         return initialResponse;
     }
 
@@ -998,6 +1003,18 @@ export async function processVoiceNote(
                 options.existingTags ?? [],
                 options.allowConsentPrompt,
             );
+
+            if (await isAccountRequiredResponse(response)) {
+                // The cloud agent needs an account (a guest): not a limit and not
+                // an expired session. The transcript is kept as it is.
+                return {
+                    originalText: transcriptText,
+                    processedText: null,
+                    hasInstruction: false,
+                    success: false,
+                    error: 'Sign in required to use Vaulto AI.',
+                };
+            }
 
             if (response.status === 403) {
                 const { onLimitReached, limitReasonOf } = await import('../utils/limitEvents');

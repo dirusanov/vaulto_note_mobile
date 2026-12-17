@@ -86,7 +86,7 @@ const describeKnownFailure = (error: unknown): string | null => {
     if (name === 'ServerUnreachableError' || message === 'server_unreachable') {
         return translate('errors.unreachable', 'Could not reach the server. Try again in a moment.');
     }
-    if (message === 'Sign in required to use Vaulto AI.') {
+    if (name === 'AccountRequiredError' || message === 'account_required' || message === 'Sign in required to use Vaulto AI.') {
         return translate('errors.signInForAI', 'Sign in to use Vaulto AI.');
     }
     if (message === 'LLM returned empty response') {

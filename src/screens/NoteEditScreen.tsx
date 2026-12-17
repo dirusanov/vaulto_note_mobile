@@ -221,7 +221,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { cancelTaskReminder, getNoteReminderTitles, scheduleTaskReminder } from '../services/notifications';
 import { appAlert } from '../components/AppAlert';
 import { showMicPermissionDenied } from '../utils/micPermission';
-import { isSessionExpiredError } from '../utils/sessionErrors';
+import { isAccountRequiredError, isSessionExpiredError } from '../utils/sessionErrors';
 
 // Chips stay 40dp tall to keep the row compact; the slop makes the target 48dp.
 
@@ -1527,8 +1527,8 @@ export const NoteEditScreen = () => {
     /** The AI result against the text it was made from, opened from the preview. */
     const [showPreviewCompare, setShowPreviewCompare] = useState(false);
     const showPrettyQuotaNotification = useCallback((errorValue: unknown, fallback: string): boolean => {
-        // The app-wide "sign in again" prompt is already up (api/sessionFetch).
-        if (isSessionExpiredError(errorValue)) return true;
+        // The app-wide "sign in again" / "sign in to use AI" prompt is already up (api/sessionFetch).
+        if (isSessionExpiredError(errorValue) || isAccountRequiredError(errorValue)) return true;
         const originalErrorMsg = getErrorMessage(errorValue, '');
         const raw = originalErrorMsg.toLowerCase();
 
@@ -4231,7 +4231,7 @@ export const NoteEditScreen = () => {
             });
         } catch (error) {
             if (request !== tasksRequestRef.current) return;
-            if (getErrorMessage(error, '').toLowerCase().includes('usage limit') || isSessionExpiredError(error)) {
+            if (getErrorMessage(error, '').toLowerCase().includes('usage limit') || isSessionExpiredError(error) || isAccountRequiredError(error)) {
                 // The limit sheet (or the "sign in again" prompt) takes over.
                 setTasksSheet((prev) => ({ ...prev, visible: false, loading: false }));
                 return;

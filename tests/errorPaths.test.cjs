@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const build = '../.test-build/errorPaths';
 const { getErrorMessage, describeServerStatus } = require(`${build}/errorMessage.js`);
 const { createSessionFetch } = require(`${build}/sessionRetry.js`);
-const { SessionExpiredError, isSessionExpiredError, isServerUnreachableError } = require(`${build}/sessionErrors.js`);
+const { SessionExpiredError, isSessionExpiredError, isServerUnreachableError, isAccountRequiredError, isAccountRequiredAnswer, isAccountRequiredResponse } = require(`${build}/sessionErrors.js`);
 const limit = require(`${build}/aiLimitState.js`);
 const { formatAppDate } = require(`${build}/dateFormat.js`);
 const { isUnreadableNote, summarizeUnlock } = require(`${build}/unreadableNote.js`);
@@ -106,6 +106,75 @@ test('other answers pass through untouched', async () => {
         assert.equal((await h.call()).status, status);
         assert.equal(h.sent.length, 1);
     }
+});
+
+// --- a guest and cloud AI: "needs an account", not "session expired" -------------------
+
+const jsonResponse = (status, body) => ({ status, clone: () => ({ json: async () => body }) });
+
+test('the gateway refusal of a guest is told from an expired token', () => {
+    assert.equal(isAccountRequiredAnswer(401, { detail: 'Authentication required' }), true);
+    assert.equal(isAccountRequiredAnswer(401, { detail: 'Authentication required to access encryption state' }), true);
+    assert.equal(isAccountRequiredAnswer(403, { detail: 'Authentication required.' }), true);
+    assert.equal(isAccountRequiredAnswer(403, { detail: { reason: 'account_required' } }), true);
+    assert.equal(isAccountRequiredAnswer(403, { code: 'account_required' }), true);
+    assert.equal(isAccountRequiredAnswer(403, { meta: { reason: 'account_required' } }), true);
+    assert.equal(isAccountRequiredAnswer(401, { detail: 'Invalid credentials' }), false);
+    assert.equal(isAccountRequiredAnswer(403, { detail: { meta: { reason: 'llm_tokens_exhausted' } } }), false);
+    assert.equal(isAccountRequiredAnswer(500, { detail: 'Authentication required' }), false);
+    assert.equal(isAccountRequiredAnswer(401, undefined), false);
+});
+
+const accountHarness = (responses, { guest = false, refresh = { kind: 'success', accessToken: 'new-token' } } = {}) => {
+    const sent = [];
+    const seen = { expired: 0, account: 0, refreshes: 0 };
+    const fetchWithSession = createSessionFetch({
+        getToken: async () => 'old-token',
+        refresh: async () => { seen.refreshes += 1; return refresh; },
+        send: async (url, init) => { sent.push(init.headers.Authorization); return responses.shift(); },
+        onExpired: () => { seen.expired += 1; },
+        isAccountRequired: isAccountRequiredResponse,
+        isGuest: async () => guest,
+        onAccountRequired: () => { seen.account += 1; },
+    });
+    const call = () => fetchWithSession('https://api.invalid/ai/improve', (token) => ({ headers: { Authorization: `Bearer ${token}` } }));
+    return { call, sent, seen };
+};
+
+test('a guest refused cloud AI is offered a sign-in, and the guest session is kept', async () => {
+    const h = accountHarness([jsonResponse(401, { detail: 'Authentication required' })], { guest: true });
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error) && !isSessionExpiredError(error));
+    assert.deepEqual(h.seen, { expired: 0, account: 1, refreshes: 0 });
+    assert.equal(h.sent.length, 1);
+    assert.match(getErrorMessage(new Error('account_required')), /Sign in to use Vaulto AI/);
+});
+
+test('"Authentication required" is not an expired session even when the profile is not yet known as a guest', async () => {
+    const h = accountHarness([jsonResponse(401, { detail: 'Authentication required' })]);
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error));
+    assert.deepEqual(h.seen, { expired: 0, account: 1, refreshes: 0 });
+});
+
+test('a future 403 account_required is not taken for a used-up limit', async () => {
+    const h = accountHarness([jsonResponse(403, { detail: { reason: 'account_required' } })]);
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error));
+    assert.equal(h.seen.account, 1);
+});
+
+test('a guest with an expired token is not told the session expired either', async () => {
+    const h = accountHarness([jsonResponse(401, { detail: 'Invalid credentials' })], { guest: true, refresh: { kind: 'invalid_refresh' } });
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error));
+    assert.deepEqual(h.seen, { expired: 0, account: 1, refreshes: 0 });
+});
+
+test('an account whose token expired is still renewed silently, and a limit 403 passes through', async () => {
+    const renewed = accountHarness([jsonResponse(401, { detail: 'Invalid credentials' }), jsonResponse(200, {})]);
+    assert.equal((await renewed.call()).status, 200);
+    assert.deepEqual(renewed.sent, ['Bearer old-token', 'Bearer new-token']);
+    assert.deepEqual(renewed.seen, { expired: 0, account: 0, refreshes: 1 });
+    const limited = accountHarness([jsonResponse(403, { detail: { meta: { reason: 'llm_tokens_exhausted' } } })]);
+    assert.equal((await limited.call()).status, 403);
+    assert.equal(limited.seen.account, 0);
 });
 
 // --- the AI limit known up front --------------------------------------------------------
