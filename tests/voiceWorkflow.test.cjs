@@ -12,6 +12,7 @@ function load(file, imports = {}, globals = {}) {
   return exports;
 }
 const policy = load('src/services/offlineModelPolicy.ts');
+const sessionErrors = load('src/utils/sessionErrors.ts');
 const caps = (ram, low = false) => ({ totalMemoryBytes: ram, cpuCount: 4, isLowRamDevice: low });
 test('automatic offline downloads keep weak/unknown devices to speech, without blocking explicit capable-device AI', () => {
   assert.equal(policy.recommendSpeechModel(caps(0)), 'base');
@@ -106,7 +107,10 @@ function transcription(options = {}) {
     'expo-localization': { getLocales: () => [] },
     '../utils/openaiCompat': { buildOpenAICompatibleUrl: (base, route) => base + route }, '../utils/richContent': {},
     '../utils/uuid': { generateUUID: async () => 'qa-request' },
-    '../utils/authEvents': {}, '../api/tokenRefresh': {}, '../utils/deviceIdentity': {},
+    '../utils/authEvents': {}, '../utils/deviceIdentity': {},
+    // The upload asks for a token renewed ahead of expiry; the account check is the real, dependency-free code.
+    '../api/tokenRefresh': { freshAccessToken: async () => 'synthetic-token', REQUEST_REFRESH_MARGIN_MS: 60000 },
+    '../utils/sessionErrors': sessionErrors,
     '../utils/connectivity': { isDeviceOffline: async () => state.offline },
     '../utils/limitEvents': { onLimitReached: { emit: () => { calls.limit++; } } },
     '../utils/aiLimitState': { clearAiLimit: () => {}, isLlmLimitReason: () => false, markAiLimitReached: () => {} },
