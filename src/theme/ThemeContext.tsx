@@ -79,6 +79,17 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         setColorScheme(scheme);
     }
 
+    // Android keeps the navigation bar's look from when the activity was
+    // created; a theme switch (in Settings or the system's) has to restyle it.
+    useEffect(() => {
+        if (Platform.OS !== 'android' || preference === null) return;
+        try {
+            NativeModules.ThemePreference?.setNavigationBarScheme?.(scheme);
+        } catch {
+            // Only the system bar's tint is affected.
+        }
+    }, [scheme, preference]);
+
     const value = useMemo(
         () => ({ scheme, preference: effectivePreference, setPreference }),
         [scheme, effectivePreference, setPreference],

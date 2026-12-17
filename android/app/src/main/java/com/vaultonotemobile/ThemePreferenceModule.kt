@@ -1,9 +1,12 @@
 package com.vaultonotemobile
 
+import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
+import android.graphics.Color
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.view.WindowCompat
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
@@ -62,6 +65,35 @@ object ThemePreferenceStore {
     }
 }
 
+/**
+ * React Native sets the navigation bar's light or dark look once, when the
+ * activity is created (WindowUtil.enableEdgeToEdge). uiMode is in the
+ * activity's configChanges, so a theme switch does not recreate it, and the bar
+ * kept the old look until the next cold start: white under the dark theme,
+ * dark under the light one. JS reports the resolved scheme on every change and
+ * this mirrors enableEdgeToEdge for it.
+ */
+object NavigationBarAppearance {
+    fun apply(activity: Activity, isDark: Boolean) {
+        val window = activity.window ?: return
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (window.isNavigationBarContrastEnforced) {
+                controller.isAppearanceLightNavigationBars = !isDark
+            }
+        } else {
+            val light = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isDark
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = if (light) {
+                Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+            } else {
+                Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+            }
+            controller.isAppearanceLightNavigationBars = light
+        }
+    }
+}
+
 class ThemePreferenceModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
@@ -71,5 +103,14 @@ class ThemePreferenceModule(private val reactContext: ReactApplicationContext) :
     fun setPreference(preference: String) {
         val value = if (preference == "dark" || preference == "light") preference else "system"
         ThemePreferenceStore.apply(reactContext.applicationContext, value)
+    }
+
+    /** The scheme the app is drawn in now ("dark" or "light"). */
+    @ReactMethod
+    fun setNavigationBarScheme(scheme: String) {
+        val activity = reactContext.currentActivity ?: return
+        UiThreadUtil.runOnUiThread {
+            NavigationBarAppearance.apply(activity, scheme == "dark")
+        }
     }
 }
