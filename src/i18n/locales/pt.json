@@ -1590,5 +1590,10 @@
     "home": "Tela inicial",
     "tile": "Configurações rápidas",
     "later": "Agora não"
+  },
+  "shareIntake": {
+    "failedTitle": "Não foi possível abrir o arquivo",
+    "unreadableFile": "O Vaulto não consegue ler este arquivo. Salve-o no dispositivo e compartilhe de novo.",
+    "emptyFile": "O arquivo está vazio. Verifique-o no app de origem e tente de novo."
   }
 }

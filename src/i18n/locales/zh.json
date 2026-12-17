@@ -1574,5 +1574,10 @@
     "home": "主屏幕",
     "tile": "快捷设置",
     "later": "暂不"
+  },
+  "shareIntake": {
+    "failedTitle": "无法打开分享的文件",
+    "unreadableFile": "Vaulto 无法读取此文件。请先将其保存到设备，然后重新分享。",
+    "emptyFile": "文件为空。请在分享来源的应用中检查后重试。"
   }
 }
