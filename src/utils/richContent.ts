@@ -532,6 +532,30 @@ export const deriveAutoTitleFromPlainText = (plainText: string, maxWords: number
     return `${words.slice(0, Math.min(4, maxWords)).join(' ').replace(/[,;:]+$/, '')}…`;
 };
 
+/** Words that open spoken sentences without saying what the note is about. */
+const SPOKEN_CONNECTIVES = new Set([
+    'and', 'so', 'well', 'ok', 'okay', 'right', 'then', 'now', 'um', 'uh', 'erm', 'hmm', 'like', 'basically',
+    'actually', 'anyway', 'also', 'but', 'yeah', 'yes', 'oh', 'alright',
+    'и', 'а', 'но', 'ну', 'так', 'вот', 'итак', 'короче', 'значит', 'типа', 'в', 'общем', 'слушай', 'смотри',
+    'короч', 'ладно', 'да', 'э', 'эм', 'ой', 'кстати', 'потом', 'теперь',
+]);
+
+const isConnectiveOnly = (words: string[]): boolean =>
+    words.every((word) => SPOKEN_CONNECTIVES.has(word.toLocaleLowerCase().replace(/[^\p{L}]/gu, '')));
+
+/**
+ * Connectives that also carry meaning at the start of a title ("Then and now",
+ * "Вот так вот, жизнь", "А, Б и В варианты"): an opening made of them stays.
+ * "в" counts only as part of "в общем".
+ */
+const AMBIGUOUS_OPENERS = new Set(['then', 'now', 'а', 'в', 'вот', 'так']);
+
+const isSpokenOpening = (words: string[]): boolean => {
+    const plain = words.map((word) => word.toLocaleLowerCase().replace(/[^\p{L}]/gu, ''));
+    return plain.length > 0 && plain.every((word, index) => SPOKEN_CONNECTIVES.has(word)
+        && (!AMBIGUOUS_OPENERS.has(word) || (word === 'в' && plain[index + 1] === 'общем')));
+};
+
 /**
  * A title for a guest's voice note, made on the device (guests have no cloud
  * LLM). Unlike deriveAutoTitleFromPlainText it prefers a natural break - the
@@ -559,9 +583,17 @@ export const deriveTitleFromTranscript = (text: string, maxWords: number = 8): s
             break;
         }
     }
-    const sentence = clean(firstLine.slice(0, sentenceEnd));
+    // A spoken opening ("And so,", "Well, okay,", "Ну, короче,") is not a title:
+    // leading clauses made only of such words are dropped.
+    let sentence = clean(firstLine.slice(0, sentenceEnd));
+    for (let guard = 0; guard < 4; guard += 1) {
+        // A dash counts only between spaces: "So -5 degrees" keeps its minus.
+        const opening = sentence.match(/^([^,;:，；：—–]*?)\s*(?:[,;:，；：]|\s[—–-](?=\s))\s*(?=\S)/u);
+        if (!opening || !isSpokenOpening(tokens(opening[1]))) break;
+        sentence = sentence.slice(opening[0].length);
+    }
     const words = tokens(sentence);
-    if (words.length === 0) return '';
+    if (words.length === 0 || isConnectiveOnly(words)) return '';
     // Scripts without spaces (Chinese, Japanese) arrive as one long token.
     if (words.length === 1 && words[0].length > 30) {
         const clause = clean(words[0].split(/[，、：；,;:]/)[0] || '');
@@ -571,7 +603,7 @@ export const deriveTitleFromTranscript = (text: string, maxWords: number = 8): s
         return capitalize(words.join(' '));
     }
     const clause = tokens(clean(sentence.split(/[,;:，；：]\s|\s[—–-]\s/)[0] || ''));
-    if (clause.length >= 2 && clause.length <= maxWords) {
+    if (clause.length >= 2 && clause.length <= maxWords && !isConnectiveOnly(clause)) {
         return capitalize(clause.join(' '));
     }
     return '';
