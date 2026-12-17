@@ -104,6 +104,8 @@ interface SectionProps {
     children: React.ReactNode;
 }
 
+const SUPPORT_EMAIL = 'support@vaultonote.com';
+
 const Section: React.FC<SectionProps> = ({ label, labelAccessory, footer, children }) => (
     <View style={styles.section}>
         {!!label && (
@@ -666,6 +668,18 @@ export const SettingsScreen = () => {
             appAlert(t("common.unavailable"), t("aux.unableOpenSubscription"));
         }
     }, [subscriptionStatus?.managementURL]);
+
+    // The only way to reach us from the app: a letter with the version and
+    // platform filled in, nothing else. Without a mail app, the address itself.
+    const openFeedback = useCallback(async () => {
+        const subject = encodeURIComponent(`Vaulto ${appConfig.expo.version} feedback`);
+        const body = encodeURIComponent(`\n\n---\nVaulto ${appConfig.expo.version} · ${Platform.OS} ${Platform.Version}`);
+        try {
+            await Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`);
+        } catch {
+            appAlert(t('settings.ui.feedback', 'Feedback & support'), SUPPORT_EMAIL);
+        }
+    }, [t]);
 
     const handleToggleSync = useCallback(async (enabled: boolean) => {
         if (syncToggleDisabled) {
@@ -1786,6 +1800,13 @@ export const SettingsScreen = () => {
                             })}
                         </View>
                     </View>
+                    <Divider />
+                    <Row
+                        title={t('settings.ui.feedback', 'Feedback & support')}
+                        detail={SUPPORT_EMAIL}
+                        onPress={() => { void openFeedback(); }}
+                        external
+                    />
                 </Section>
 
                 {showAccountActions && (
