@@ -15,6 +15,7 @@ function app(platform, nativeModule) {
   'expo-file-system/legacy': { documentDirectory: 'private/' },
   '../utils/storage': {}, './DeviceCapabilities': {}, './LocalLLMService': {},
   './modelDownload': { createMutex: () => async fn => fn() },
+  '../utils/whisperPriority': { createWhisperPriority: () => ({}), awaitStoppableRun: async () => ({}), LOCAL_WHISPER_YIELDED: 'local_whisper_yielded' },
  };
  const source = ts.transpileModule(fs.readFileSync(path.join(root, 'src/services/LocalWhisperService.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },

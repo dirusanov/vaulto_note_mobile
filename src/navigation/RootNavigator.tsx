@@ -6,9 +6,14 @@ import { colors } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
 import { flushPendingDeepLink, handleDeepLink, navigationRef } from './deepLinks';
 import { useShareIntake } from '../services/shareIntake';
+import { useTranscriptionResume } from '../services/transcriptionResume';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useNotificationRouting } from '../services/notifications';
+import { requestPendingTranscriptionRetry, usePendingTranscriptionRetry } from '../services/pendingTranscriptionRetry';
+import { useRecordingIntakeRecovery } from '../services/recordingIntake';
+// Recording takes the CPU from transcriptions nobody is waiting for.
+import '../services/recordingPriority';
 
 // The ThemeProvider remounts the tree when the color scheme changes; the last
 // navigation state is kept here so the user stays on the screen they were on.
@@ -44,7 +49,16 @@ export const RootNavigator = () => {
     }, []);
 
     useShareIntake(createNote);
+    // A transcription Android may have killed (its service start was refused)
+    // goes back to the background retry, without opening the note.
+    useTranscriptionResume(getAllNotes, isHydrated, (noteId) => {
+        void requestPendingTranscriptionRetry('resume', noteId);
+    });
     useNotificationRouting();
+    // Recordings still without text are transcribed without opening their note.
+    usePendingTranscriptionRetry();
+    // Shared files and recordings a killed app left half-saved are finished (and queued).
+    useRecordingIntakeRecovery();
 
     return (
         <NavigationContainer

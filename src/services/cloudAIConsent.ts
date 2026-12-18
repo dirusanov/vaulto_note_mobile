@@ -27,6 +27,50 @@ export class CloudAIProviderUnavailable extends Error {
     }
 }
 
+// Told when a permission is stored (services/pendingTranscriptionRetry: the
+// recordings that waited for it go at once, wherever it was given).
+const grantedListeners = new Set<() => void>();
+export function subscribeCloudAIConsentGranted(listener: () => void): () => void {
+    grantedListeners.add(listener);
+    return () => { grantedListeners.delete(listener); };
+}
+
+/** The key a permission is stored under: the provider, or `custom:<origin>`; null when none can be given. */
+function consentKey(customBaseUrl: string | undefined, provider: VaultoAIProvider): string | null {
+    if (!customBaseUrl) return provider;
+    if (Platform.OS === 'ios') return null;
+    let customUrl: URL;
+    try {
+        customUrl = new URL(customBaseUrl);
+    } catch {
+        return null;
+    }
+    if (!['https:', 'http:'].includes(customUrl.protocol) || !customUrl.host || customUrl.username || customUrl.password) return null;
+    return `custom:${customUrl.origin.split(/[?#]/, 1)[0]}`;
+}
+
+/**
+ * Whether a cloud AI permission is stored, read on the phone only (no dialog,
+ * no request): for a custom server its own, for Vaulto's either provider (which
+ * one the server uses is known only by asking it). False means a request would
+ * surely be refused; true still lets the request check the exact provider.
+ */
+export async function hasStoredCloudAIConsent(customBaseUrl?: string): Promise<boolean> {
+    try {
+        // Not behind a dialog that waits for an answer: what is stored now.
+        const stored = await AsyncStorage.getItem(STORAGE_KEY);
+        const approved: unknown = stored ? JSON.parse(stored) : [];
+        if (!Array.isArray(approved)) return false;
+        if (customBaseUrl) {
+            const key = consentKey(customBaseUrl, 'vaulto_local');
+            return !!key && approved.includes(key);
+        }
+        return approved.includes('vaulto_local') || approved.includes('openai');
+    } catch {
+        return false;
+    }
+}
+
 function askPermission(message: string): Promise<boolean> {
     const title = i18n.t('cloudAIConsent.title', 'Allow cloud AI?');
     if (Platform.OS === 'web') {
@@ -42,13 +86,9 @@ function askPermission(message: string): Promise<boolean> {
 
 export async function requireCloudAIConsent(customBaseUrl?: string, allowPrompt = true, provider: VaultoAIProvider = 'vaulto_local'): Promise<() => void> {
     // Consent for one custom server cannot approve sending data to another.
-    if (Platform.OS === 'ios' && customBaseUrl) throw new CloudAIConsentRequired();
-    const customUrl = customBaseUrl ? new URL(customBaseUrl) : undefined;
-    if (customUrl && (!['https:', 'http:'].includes(customUrl.protocol) || !customUrl.host || customUrl.username || customUrl.password)) {
-        throw new CloudAIConsentRequired();
-    }
-    const recipient = customUrl?.origin.split(/[?#]/, 1)[0];
-    const key = recipient ? `custom:${recipient}` : provider;
+    const key = consentKey(customBaseUrl, provider);
+    if (!key) throw new CloudAIConsentRequired();
+    const recipient = customBaseUrl ? key.slice('custom:'.length) : undefined;
     const requestGeneration = generation;
     let consent = allowPrompt ? pending.get(key) : undefined;
     if (!consent) {
@@ -71,6 +111,9 @@ export async function requireCloudAIConsent(customBaseUrl?: string, allowPrompt 
                 throw new CloudAIConsentRequired();
             }
             await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([...approved, key]));
+            grantedListeners.forEach((listener) => {
+                try { listener(); } catch { /* a listener's failure is not the consent's */ }
+            });
         });
         if (allowPrompt) pending.set(key, consent);
         queue = consent.then(() => {}, () => {});

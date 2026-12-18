@@ -1,6 +1,6 @@
 import React, { createContext, useContext, ReactNode } from 'react';
 import { Note, NoteImprovement, NotePrivacy, StorageScope } from '../api/notes';
-import { useNotes, NoteAudio } from '../hooks/useNotes';
+import { useNotes, NoteAudio, type NoteUpdateBuilder } from '../hooks/useNotes';
 import type { TrashEntry } from '../services/DatabaseService';
 
 interface NotesContextType {
@@ -20,6 +20,8 @@ interface NotesContextType {
         is_protected?: boolean;
     }) => Promise<Note>;
     updateNote: (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }) => Promise<Note>;
+    /** An update built from the note's latest saved copy, in its write queue (hooks/useNotes). */
+    updateNoteWith: (id: string, build: NoteUpdateBuilder) => Promise<Note | null>;
     deleteNote: (id: string) => Promise<void>;
     /** Deleted notes kept for 30 days, newest first. */
     listTrash: () => Promise<TrashEntry[]>;

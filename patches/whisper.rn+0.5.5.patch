@@ -1,0 +1,325 @@
+diff --git a/node_modules/whisper.rn/android/src/main/java/com/rnwhisper/WhisperContext.java b/node_modules/whisper.rn/android/src/main/java/com/rnwhisper/WhisperContext.java
+index a056c22..6107f1a 100644
+--- a/node_modules/whisper.rn/android/src/main/java/com/rnwhisper/WhisperContext.java
++++ b/node_modules/whisper.rn/android/src/main/java/com/rnwhisper/WhisperContext.java
+@@ -396,7 +396,10 @@ public class WhisperContext {
+       throw new Exception("Failed to transcribe the file. Code: " + code);
+     }
+     WritableMap result = getTextSegments(0, getTextSegmentCount(context));
+-    result.putBoolean("isAborted", isStoppedByAction);
++    // Vaulto: reaching here means Whisper was not interrupted (an interrupted
++    // job returns -999 and throws above), so the text is whole even if a stop
++    // came after it finished.
++    result.putBoolean("isAborted", false);
+     return result;
+   }
+ 
+diff --git a/node_modules/whisper.rn/android/src/main/jni.cpp b/node_modules/whisper.rn/android/src/main/jni.cpp
+index b1fa548..2f14e3c 100644
+--- a/node_modules/whisper.rn/android/src/main/jni.cpp
++++ b/node_modules/whisper.rn/android/src/main/jni.cpp
+@@ -7,6 +7,10 @@
+ #include <string>
+ #include <thread>
+ #include <vector>
++#include <atomic>
++#include <chrono>
++#include <mutex>
++#include <unordered_map>
+ #include "whisper.h"
+ #include "rn-whisper.h"
+ #include "ggml.h"
+@@ -375,6 +379,37 @@ struct callback_context {
+     jobject callback_instance;
+ };
+ 
++// Vaulto: stopping a file transcription. job_new() wires the abort callbacks
++// into its own copy of the params, so the whisper_full_parallel() call below
++// never saw them and abortTranscribe() could not interrupt a file job (it ran
++// to the end). The file job now gets them on the params it really runs with.
++// A stop that arrives before the job exists (the file is still being decoded)
++// is remembered for a minute and applied when the job starts. A run counts as
++// aborted (-999) only if Whisper really cut it short: a stop that comes after
++// it finished keeps the whole text.
++struct vaulto_abort_ctx {
++    rnwhisper::job *job;
++    std::atomic<bool> cut_short{false};
++};
++
++static bool vaulto_should_abort(void *user_data) {
++    vaulto_abort_ctx *abort_ctx = (vaulto_abort_ctx *) user_data;
++    if (!abort_ctx->job->is_aborted()) return false;
++    abort_ctx->cut_short = true;
++    return true;
++}
++
++static std::mutex vaulto_jobs_mutex;
++static std::unordered_map<int, std::chrono::steady_clock::time_point> vaulto_early_aborts;
++
++static bool vaulto_take_early_abort(int job_id) {
++    auto it = vaulto_early_aborts.find(job_id);
++    if (it == vaulto_early_aborts.end()) return false;
++    bool fresh = std::chrono::steady_clock::now() - it->second < std::chrono::seconds(60);
++    vaulto_early_aborts.erase(it);
++    return fresh;
++}
++
+ JNIEXPORT jint JNICALL
+ Java_com_rnwhisper_WhisperContext_fullWithNewJob(
+     JNIEnv *env,
+@@ -420,7 +455,22 @@ Java_com_rnwhisper_WhisperContext_fullWithNewJob(
+         params.new_segment_callback_user_data = cb_ctx;
+     }
+ 
+-    rnwhisper::job* job = rnwhisper::job_new(job_id, params);
++    rnwhisper::job* job;
++    {
++        std::lock_guard<std::mutex> lock(vaulto_jobs_mutex);
++        job = rnwhisper::job_new(job_id, params);
++        if (vaulto_take_early_abort(job_id)) job->abort();
++    }
++    vaulto_abort_ctx abort_ctx;
++    abort_ctx.job = job;
++    params.encoder_begin_callback = [](struct whisper_context * /*ctx*/, struct whisper_state * /*state*/, void * user_data) {
++        return !vaulto_should_abort(user_data);
++    };
++    params.encoder_begin_callback_user_data = &abort_ctx;
++    params.abort_callback = [](void * user_data) {
++        return vaulto_should_abort(user_data);
++    };
++    params.abort_callback_user_data = &abort_ctx;
+ 
+     LOGI("About to reset timings");
+     whisper_reset_timings(context);
+@@ -433,7 +483,8 @@ Java_com_rnwhisper_WhisperContext_fullWithNewJob(
+     }
+     env->ReleaseFloatArrayElements(audio_data, audio_data_arr, JNI_ABORT);
+ 
+-    if (job->is_aborted()) code = -999;
++    std::lock_guard<std::mutex> lock(vaulto_jobs_mutex);
++    if (abort_ctx.cut_short) code = -999;
+     rnwhisper::job_remove(job_id);
+     return code;
+ }
+@@ -563,8 +614,10 @@ Java_com_rnwhisper_WhisperContext_abortTranscribe(
+     jint job_id
+ ) {
+     UNUSED(thiz);
++    std::lock_guard<std::mutex> lock(vaulto_jobs_mutex);
+     rnwhisper::job *job = rnwhisper::job_get(job_id);
+     if (job) job->abort();
++    else vaulto_early_aborts[job_id] = std::chrono::steady_clock::now();
+ }
+ 
+ JNIEXPORT void JNICALL
+diff --git a/node_modules/whisper.rn/cpp/whisper.cpp b/node_modules/whisper.rn/cpp/whisper.cpp
+index 61b0ca4..6c9eff5 100644
+--- a/node_modules/whisper.rn/cpp/whisper.cpp
++++ b/node_modules/whisper.rn/cpp/whisper.cpp
+@@ -191,7 +191,26 @@ static bool wsp_ggml_graph_compute_helper(
+       wsp_ggml_backend_sched_t   sched,
+         struct wsp_ggml_cgraph * graph,
+                        int   n_threads,
+-                      bool   sched_reset = true) {
++                      bool   sched_reset = true,
++           wsp_ggml_abort_callback   abort_callback = nullptr,
++                      void * abort_callback_data = nullptr) {
++    // Vaulto: the backends are shared by every graph of this state, so the
++    // abort callback is set (or cleared) before each compute and cleared
++    // after it: a later graph never calls a callback whose data is gone.
++    auto set_abort = [&](wsp_ggml_abort_callback cb, void * data) {
++        for (int i = 0; i < wsp_ggml_backend_sched_get_n_backends(sched); ++i) {
++            wsp_ggml_backend_t backend = wsp_ggml_backend_sched_get_backend(sched, i);
++            wsp_ggml_backend_dev_t dev = wsp_ggml_backend_get_device(backend);
++            wsp_ggml_backend_reg_t reg = dev ? wsp_ggml_backend_dev_backend_reg(dev) : nullptr;
++            if (!reg) continue;
++
++            auto * fn_set_abort = (wsp_ggml_backend_set_abort_callback_t) wsp_ggml_backend_reg_get_proc_address(reg, "wsp_ggml_backend_set_abort_callback");
++            if (fn_set_abort) {
++                fn_set_abort(backend, cb, data);
++            }
++        }
++    };
++
+     for (int i = 0; i < wsp_ggml_backend_sched_get_n_backends(sched); ++i) {
+         wsp_ggml_backend_t backend = wsp_ggml_backend_sched_get_backend(sched, i);
+         wsp_ggml_backend_dev_t dev = wsp_ggml_backend_get_device(backend);
+@@ -203,7 +222,12 @@ static bool wsp_ggml_graph_compute_helper(
+         }
+     }
+ 
++    // Vaulto: with the callback on the CPU backend, a stop is seen between
++    // graph nodes (ggml-cpu stops all threads at the same node and returns
++    // WSP_GGML_STATUS_ABORTED), not only after the whole encoder graph.
++    set_abort(abort_callback, abort_callback_data);
+     const bool t = (wsp_ggml_backend_sched_graph_compute(sched, graph) == WSP_GGML_STATUS_SUCCESS);
++    set_abort(nullptr, nullptr);
+ 
+     if (!t || sched_reset) {
+         wsp_ggml_backend_sched_reset(sched);
+@@ -2403,7 +2427,7 @@ static bool whisper_encode_internal(
+         }
+ 
+         if (!whisper_encode_external(wstate)) {
+-            if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads)) {
++            if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
+                 return false;
+             }
+         } else {
+@@ -2428,7 +2452,7 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
+-        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads)) {
++        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
+             return false;
+         }
+     }
+@@ -2444,7 +2468,7 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
+-        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads)) {
++        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
+             return false;
+         }
+     }
+diff --git a/node_modules/whisper.rn/lib/commonjs/index.js b/node_modules/whisper.rn/lib/commonjs/index.js
+index 34ea574..287d06e 100644
+--- a/node_modules/whisper.rn/lib/commonjs/index.js
++++ b/node_modules/whisper.rn/lib/commonjs/index.js
+@@ -46,6 +46,14 @@ if (_reactNative.Platform.OS === 'ios') {
+ if (_reactNative.Platform.OS === 'android') {
+   EventEmitter = _reactNative.DeviceEventEmitter;
+ }
++// Vaulto: job ids come from a counter, not Math.random() * 10000. Native code
++// remembers a stop that arrives before its job starts; with random ids that
++// stop could hit an unrelated later job that drew the same number.
++let vaultoLastJobId = Math.floor(Math.random() * 10000);
++const vaultoNextJobId = () => {
++  vaultoLastJobId = vaultoLastJobId % 1000000000 + 1;
++  return vaultoLastJobId;
++};
+ const EVENT_ON_TRANSCRIBE_PROGRESS = '@RNWhisper_onTranscribeProgress';
+ const EVENT_ON_TRANSCRIBE_NEW_SEGMENTS = '@RNWhisper_onTranscribeNewSegments';
+ const EVENT_ON_NATIVE_LOG = '@RNWhisper_onNativeLog';
+@@ -86,7 +94,7 @@ class WhisperContext {
+   }
+   transcribeWithNativeMethod(method, data) {
+     let options = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const {
+       onProgress,
+       onNewSegments,
+@@ -203,7 +211,7 @@ class WhisperContext {
+     } = options;
+ 
+     // Generate a unique jobId for this transcription
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const jsiOptions = {
+       ...rest,
+       onProgress: onProgress || undefined,
+@@ -313,7 +321,7 @@ class WhisperContext {
+     if (_reactNative.Platform.OS === 'ios' && typeof (options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos) === 'object') {
+       prevAudioSession = options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos;
+     }
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     try {
+       await _NativeRNWhisper.default.startRealtimeTranscribe(this.id, jobId, options);
+     } catch (e) {
+diff --git a/node_modules/whisper.rn/lib/module/index.js b/node_modules/whisper.rn/lib/module/index.js
+index bd83fb0..0040f41 100644
+--- a/node_modules/whisper.rn/lib/module/index.js
++++ b/node_modules/whisper.rn/lib/module/index.js
+@@ -26,6 +26,14 @@ if (Platform.OS === 'ios') {
+ if (Platform.OS === 'android') {
+   EventEmitter = DeviceEventEmitter;
+ }
++// Vaulto: job ids come from a counter, not Math.random() * 10000. Native code
++// remembers a stop that arrives before its job starts; with random ids that
++// stop could hit an unrelated later job that drew the same number.
++let vaultoLastJobId = Math.floor(Math.random() * 10000);
++const vaultoNextJobId = () => {
++  vaultoLastJobId = vaultoLastJobId % 1000000000 + 1;
++  return vaultoLastJobId;
++};
+ const EVENT_ON_TRANSCRIBE_PROGRESS = '@RNWhisper_onTranscribeProgress';
+ const EVENT_ON_TRANSCRIBE_NEW_SEGMENTS = '@RNWhisper_onTranscribeNewSegments';
+ const EVENT_ON_NATIVE_LOG = '@RNWhisper_onNativeLog';
+@@ -66,7 +74,7 @@ export class WhisperContext {
+   }
+   transcribeWithNativeMethod(method, data) {
+     let options = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const {
+       onProgress,
+       onNewSegments,
+@@ -183,7 +191,7 @@ export class WhisperContext {
+     } = options;
+ 
+     // Generate a unique jobId for this transcription
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const jsiOptions = {
+       ...rest,
+       onProgress: onProgress || undefined,
+@@ -293,7 +301,7 @@ export class WhisperContext {
+     if (Platform.OS === 'ios' && typeof (options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos) === 'object') {
+       prevAudioSession = options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos;
+     }
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     try {
+       await RNWhisper.startRealtimeTranscribe(this.id, jobId, options);
+     } catch (e) {
+diff --git a/node_modules/whisper.rn/src/index.ts b/node_modules/whisper.rn/src/index.ts
+index c2380c6..23f2fd6 100644
+--- a/node_modules/whisper.rn/src/index.ts
++++ b/node_modules/whisper.rn/src/index.ts
+@@ -86,6 +86,15 @@ export type {
+   VadSegment,
+ }
+ 
++// Vaulto: job ids come from a counter, not Math.random() * 10000. Native code
++// remembers a stop that arrives before its job starts; with random ids that
++// stop could hit an unrelated later job that drew the same number.
++let vaultoLastJobId = Math.floor(Math.random() * 10000)
++const vaultoNextJobId = (): number => {
++  vaultoLastJobId = (vaultoLastJobId % 1000000000) + 1
++  return vaultoLastJobId
++}
++
+ const EVENT_ON_TRANSCRIBE_PROGRESS = '@RNWhisper_onTranscribeProgress'
+ const EVENT_ON_TRANSCRIBE_NEW_SEGMENTS = '@RNWhisper_onTranscribeNewSegments'
+ const EVENT_ON_NATIVE_LOG = '@RNWhisper_onNativeLog'
+@@ -285,7 +294,7 @@ export class WhisperContext {
+     stop: () => Promise<void>
+     promise: Promise<TranscribeResult>
+   } {
+-    const jobId: number = Math.floor(Math.random() * 10000)
++    const jobId: number = vaultoNextJobId()
+ 
+     const { onProgress, onNewSegments, ...rest } = options
+ 
+@@ -420,7 +429,7 @@ export class WhisperContext {
+     const { onProgress, onNewSegments, ...rest } = options
+ 
+     // Generate a unique jobId for this transcription
+-    const jobId = Math.floor(Math.random() * 10000)
++    const jobId = vaultoNextJobId()
+ 
+     const jsiOptions = {
+       ...rest,
+@@ -542,7 +551,7 @@ export class WhisperContext {
+       prevAudioSession = options?.audioSessionOnStopIos
+     }
+ 
+-    const jobId: number = Math.floor(Math.random() * 10000)
++    const jobId: number = vaultoNextJobId()
+     try {
+       await RNWhisper.startRealtimeTranscribe(this.id, jobId, options)
+     } catch (e) {

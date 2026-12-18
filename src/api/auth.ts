@@ -3,7 +3,16 @@ import client from './client';
 import { AUTH_AUDIENCE } from '../utils/env';
 import axios from 'axios';
 import { API_URL } from '../utils/env';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { integrityChallengeOf } from '../utils/guestIntegrity';
+import {
+    guestSignupCooldownUntil,
+    GuestSignupsCoolingDownError,
+    isGuestSignupCoolingDown,
+} from '../utils/guestSignupCooldown';
+
+/** Until when (ms since epoch) no new guest is asked for after a 429 (utils/guestSignupCooldown). */
+const GUEST_SIGNUP_COOLDOWN_KEY = 'vaulto_guest_signup_cooldown_until_v1';
 
 export interface AuthTokens {
     access_token: string;
@@ -74,6 +83,29 @@ export interface GoogleAuthInit {
     state: string;
     code_verifier: string;
 }
+
+const requestAnonymousSession = async (deviceKey: string, platform: string): Promise<GuestProfile> => {
+    // Anonymous sessions are owned by gateway domain service.
+    const { canAttestGuest, attestGuest } = await import('../services/guestAttestation');
+    const body = {
+        device_key: deviceKey,
+        platform: platform,
+        integrity_capable: canAttestGuest,
+    };
+    try {
+        const response = await client.post('/auth/anonymous', body);
+        return response.data;
+    } catch (error) {
+        // A device the server has not seen yet may first have to be confirmed
+        // with Google Play (428 + challenge). Whatever Play answers, the second
+        // call goes through: the server decides what the guest gets.
+        const challenge = integrityChallengeOf(error);
+        if (!challenge) throw error;
+        const attestation = await attestGuest(challenge, deviceKey);
+        const response = await client.post('/auth/anonymous', { ...body, ...attestation });
+        return response.data;
+    }
+};
 
 export const authApi = {
     register: async (params: { email: string; password: string; fullName?: string | null; termsAccepted?: boolean }): Promise<UserProfile> => {
@@ -154,25 +186,23 @@ export const authApi = {
     },
 
     anonymousAuth: async (deviceKey: string, platform: string): Promise<GuestProfile> => {
-        // Anonymous sessions are owned by gateway domain service.
-        const { canAttestGuest, attestGuest } = await import('../services/guestAttestation');
-        const body = {
-            device_key: deviceKey,
-            platform: platform,
-            integrity_capable: canAttestGuest,
-        };
+        // After "too many new guests from this network" (429) the server is not
+        // asked again for a while: every return to the app used to ask.
+        const pausedUntil = await AsyncStorage.getItem(GUEST_SIGNUP_COOLDOWN_KEY).catch(() => null);
+        if (isGuestSignupCoolingDown(pausedUntil, Date.now())) {
+            console.log('[auth] New guests refused recently; not asking again until', new Date(Number(pausedUntil)).toISOString());
+            throw new GuestSignupsCoolingDownError();
+        }
         try {
-            const response = await client.post('/auth/anonymous', body);
-            return response.data;
+            const profile = await requestAnonymousSession(deviceKey, platform);
+            if (pausedUntil) await AsyncStorage.removeItem(GUEST_SIGNUP_COOLDOWN_KEY).catch(() => undefined);
+            return profile;
         } catch (error) {
-            // A device the server has not seen yet may first have to be confirmed
-            // with Google Play (428 + challenge). Whatever Play answers, the second
-            // call goes through: the server decides what the guest gets.
-            const challenge = integrityChallengeOf(error);
-            if (!challenge) throw error;
-            const attestation = await attestGuest(challenge, deviceKey);
-            const response = await client.post('/auth/anonymous', { ...body, ...attestation });
-            return response.data;
+            const until = guestSignupCooldownUntil(error, Date.now());
+            if (until !== null) {
+                await AsyncStorage.setItem(GUEST_SIGNUP_COOLDOWN_KEY, String(until)).catch(() => undefined);
+            }
+            throw error;
         }
     },
 

@@ -9,7 +9,14 @@
     "custom": "Las funciones de IA en la nube envían grabaciones o texto de notas y solicitudes a {{provider}} para transcribir audio o procesar texto. Puedes restablecer el permiso en Ajustes.",
     "reset": "Restablecer el permiso de IA en la nube",
     "resetDone": "Permiso de IA en la nube restablecido",
-    "resetFailed": "No se pudo restablecer el permiso de IA en la nube"
+    "resetFailed": "No se pudo restablecer el permiso de IA en la nube",
+    "refused": {
+      "title": "Grabación guardada",
+      "message": "No se ha enviado nada a la nube. La grabación está guardada en este teléfono; puedes obtener su texto más tarde desde la nota.",
+      "audioOnly": "Guardar solo el audio",
+      "audioOnlyToast": "Guardado · solo audio",
+      "download": "Transcribir en este teléfono · descargar {{size}}"
+    }
   },
   "common": {
     "settings": "Ajustes",
@@ -966,7 +973,10 @@
     "micAllowText": "Vaulto necesita el micrófono para grabar",
     "micOpenSettings": "Abrir ajustes",
     "transcribing": "Transcribiendo…",
-    "liveTranscriptLabel": "Transcripción en vivo"
+    "liveTranscriptLabel": "Transcripción en vivo",
+    "bgTranscribing": "Transcribiendo la nota…",
+    "bgTranscribingProgress": "{{percent}} % completado",
+    "bgTranscribingHint": "Continúa aunque salgas de la app"
   },
   "aux": {
     "emailVerified": "¡Correo verificado!",
@@ -1590,5 +1600,27 @@
     "home": "Pantalla de inicio",
     "tile": "Ajustes rápidos",
     "later": "Ahora no"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Transcribiendo…",
+      "waitingNetwork": "Esperando conexión · audio guardado",
+      "failed": "No se pudo transcribir · audio guardado",
+      "needsModel": "Audio guardado · falta el modelo de voz",
+      "queued": "Audio guardado · ábrela para ver el texto",
+      "awaitingNote": "Texto listo · abre la nota para añadirlo",
+      "audioOnly": "Audio guardado · aún sin texto",
+      "noSpeech": "No se reconoció voz · audio guardado"
+    },
+    "note": {
+      "waitingNetwork": "Esperando conexión. La grabación está guardada en este teléfono; el texto aparecerá cuando tengas internet.",
+      "failed": "No se pudo transcribir. La grabación está guardada en este teléfono; no se ha perdido nada.",
+      "needsModel": "La grabación está guardada. Esta nota solo se transcribe en este teléfono: descarga el modelo de voz para obtener el texto.",
+      "queued": "La grabación está guardada. El texto aún no está listo.",
+      "awaitingNote": "El texto de la grabación está listo, pero aún no se ha añadido. Toca Reintentar para añadirlo.",
+      "audioOnly": "La grabación está guardada en este teléfono sin texto: no se ha enviado nada a la nube. Puedes transcribirla aquí en el teléfono o permitir la IA en la nube."
+    },
+    "retry": "Reintentar",
+    "onDevice": "Transcribir en este teléfono"
   }
 }

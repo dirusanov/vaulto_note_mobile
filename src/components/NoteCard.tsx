@@ -22,6 +22,7 @@ import { searchSnippet, splitSearchHighlights } from '../utils/noteSearch';
 import { isUnreadableNote } from '../utils/unreadableNote';
 import { appAlert } from './AppAlert';
 import { useIsRecordingSilent } from '../services/silentRecordings';
+import type { RecordingStatus } from '../utils/recordingStatus';
 
 const VOICE_WAVE = [6, 12, 8, 16, 10, 14, 6, 18, 9, 13, 7, 15, 8, 11, 5, 12, 9, 6];
 
@@ -32,6 +33,16 @@ const firstEmbeddedAudio = (content: string) => {
         if (audio) return audio;
     }
     return null;
+};
+
+const RECORDING_STATUS_ICON: Record<RecordingStatus, keyof typeof MaterialIcons.glyphMap> = {
+    transcribing: 'graphic-eq',
+    waitingNetwork: 'cloud-off',
+    failed: 'error-outline',
+    needsModel: 'smartphone',
+    awaitingNote: 'notes',
+    audioOnly: 'mic-none',
+    queued: 'schedule',
 };
 
 const formatVoiceDuration = (seconds?: number | null): string => {
@@ -48,9 +59,11 @@ interface NoteCardProps {
     isSelected?: boolean;
     /** Search words to mark in the title and preview. */
     highlightTerms?: string[];
+    /** A recording in this note still has no text: where it is (utils/recordingStatus). */
+    recordingStatus?: RecordingStatus | null;
 }
 
-export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, isSelected = false, highlightTerms }: NoteCardProps) => {
+export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, isSelected = false, highlightTerms, recordingStatus }: NoteCardProps) => {
     const { t, i18n } = useTranslation();
     // Dates follow the app language, not the device's.
     const dateLocale = i18n.language || undefined;
@@ -216,10 +229,26 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
 
     // When the text last changed, not when it was last pinned or switched.
     const dateLabel = formatDate(contentDateOf(note));
+    // Says plainly that the audio is kept, so a card without text never looks lost or stuck.
+    const recordingStatusLabel = !unreadable && recordingStatus ? {
+        transcribing: t('recordingStatus.card.transcribing', 'Transcribing…'),
+        waitingNetwork: t('recordingStatus.card.waitingNetwork', 'Waiting for network · audio saved'),
+        failed: t('recordingStatus.card.failed', 'Couldn’t transcribe · audio saved'),
+        needsModel: t('recordingStatus.card.needsModel', 'Audio saved · speech model needed'),
+        awaitingNote: t('recordingStatus.card.awaitingNote', 'Text ready · open the note to add it'),
+        audioOnly: t('recordingStatus.card.audioOnly', 'Audio saved · no text yet'),
+        queued: t('recordingStatus.card.queued', 'Audio saved · open for text'),
+    }[recordingStatus] : '';
+    // Transcribed, but nothing came back (silence, or speech nobody could make out):
+    // said on the card, so the recording does not look forgotten.
+    const noSpeechLabel = !unreadable && !recordingStatus && isSilentRecording
+        ? t('recordingStatus.card.noSpeech', 'No speech recognized · audio saved')
+        : '';
     const voiceLabel = [
         t('notes.voiceRecording'),
         voiceDuration,
-        isSilentRecording ? t('voice.noSpeechInRecording', 'No speech in this recording') : '',
+        noSpeechLabel || (isSilentRecording ? t('voice.noSpeechInRecording', 'No speech in this recording') : ''),
+        recordingStatusLabel,
     ].filter(Boolean).join(', ');
     // Read aloud without the box glyphs; a ticked item says so.
     const spokenLine = (line: string) => {
@@ -345,6 +374,24 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
                     </Text>
                 ) : null}
                 {drawingSvg && !isDrawingOnly && <DrawingThumbnail svg={drawingSvg} />}
+                {noSpeechLabel ? (
+                    <View style={styles.recordingStatus} importantForAccessibility="no-hide-descendants">
+                        <MaterialIcons name="voice-over-off" size={14} color={colors.textSecondary} />
+                        <Text style={styles.recordingStatusText} numberOfLines={2}>{noSpeechLabel}</Text>
+                    </View>
+                ) : null}
+                {recordingStatus && recordingStatusLabel ? (
+                    <View style={styles.recordingStatus} importantForAccessibility="no-hide-descendants">
+                        <MaterialIcons
+                            name={RECORDING_STATUS_ICON[recordingStatus]}
+                            size={14}
+                            color={recordingStatus === 'failed' ? colors.error : colors.textSecondary}
+                        />
+                        <Text style={[styles.recordingStatusText, recordingStatus === 'failed' && styles.recordingStatusFailed]} numberOfLines={2}>
+                            {recordingStatusLabel}
+                        </Text>
+                    </View>
+                ) : null}
             </View>
             <View style={styles.footer}>
                 <Text style={styles.date}>{dateLabel}</Text>
@@ -541,6 +588,21 @@ const styles = createStyles(() => ({
         width: 2.5,
         borderRadius: 2,
         backgroundColor: colors.textTertiary,
+    },
+    recordingStatus: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        marginTop: spacing.s,
+    },
+    recordingStatusText: {
+        flexShrink: 1,
+        fontSize: 12,
+        lineHeight: 16,
+        color: colors.textSecondary,
+    },
+    recordingStatusFailed: {
+        color: colors.error,
     },
     audioChip: {
         flexDirection: 'row',

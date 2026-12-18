@@ -9,7 +9,14 @@
     "custom": "Os recursos de IA na nuvem enviam gravações ou textos de anotações e solicitações para {{provider}} para transcrever áudio ou processar texto. Você pode redefinir a permissão em Configurações.",
     "reset": "Redefinir a permissão de IA na nuvem",
     "resetDone": "Permissão de IA na nuvem redefinida",
-    "resetFailed": "Não foi possível redefinir a permissão de IA na nuvem"
+    "resetFailed": "Não foi possível redefinir a permissão de IA na nuvem",
+    "refused": {
+      "title": "Gravação salva",
+      "message": "Nada foi enviado para a nuvem. A gravação está salva neste telefone; você pode obter o texto depois, pela nota.",
+      "audioOnly": "Manter só o áudio",
+      "audioOnlyToast": "Salvo · só áudio",
+      "download": "Transcrever neste telefone · baixar {{size}}"
+    }
   },
   "common": {
     "settings": "Configurações",
@@ -966,7 +973,10 @@
     "micAllowText": "O Vaulto precisa do microfone para gravar",
     "micOpenSettings": "Abrir configurações",
     "transcribing": "Transcrevendo…",
-    "liveTranscriptLabel": "Transcrição ao vivo"
+    "liveTranscriptLabel": "Transcrição ao vivo",
+    "bgTranscribing": "Transcrevendo a nota…",
+    "bgTranscribingProgress": "{{percent}}% concluído",
+    "bgTranscribingHint": "Continua mesmo se você sair do app"
   },
   "aux": {
     "emailVerified": "E-mail verificado!",
@@ -1590,5 +1600,27 @@
     "home": "Tela inicial",
     "tile": "Configurações rápidas",
     "later": "Agora não"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Transcrevendo…",
+      "waitingNetwork": "Aguardando rede · áudio salvo",
+      "failed": "Não foi possível transcrever · áudio salvo",
+      "needsModel": "Áudio salvo · falta o modelo de voz",
+      "queued": "Áudio salvo · abra para ver o texto",
+      "awaitingNote": "Texto pronto · abra a nota para adicioná-lo",
+      "audioOnly": "Áudio salvo · ainda sem texto",
+      "noSpeech": "Nenhuma fala reconhecida · áudio salvo"
+    },
+    "note": {
+      "waitingNetwork": "Aguardando rede. A gravação está salva neste telefone; o texto aparecerá quando você estiver online.",
+      "failed": "Não foi possível transcrever. A gravação está salva neste telefone; nada foi perdido.",
+      "needsModel": "A gravação está salva. Esta nota só é transcrita neste telefone: baixe o modelo de voz para obter o texto.",
+      "queued": "A gravação está salva. O texto ainda não está pronto.",
+      "awaitingNote": "O texto da gravação está pronto, mas ainda não foi adicionado. Toque em Tentar novamente para adicioná-lo.",
+      "audioOnly": "A gravação está salva neste telefone sem texto: nada foi enviado para a nuvem. Você pode transcrevê-la aqui no telefone ou permitir IA na nuvem."
+    },
+    "retry": "Tentar novamente",
+    "onDevice": "Transcrever neste telefone"
   }
 }

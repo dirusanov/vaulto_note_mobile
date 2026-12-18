@@ -9,7 +9,14 @@
     "custom": "Vaulto sends recordings or note text and prompts to {{provider}} when you use its cloud AI features. This lets the provider transcribe audio or process text. You can reset this permission in Settings.",
     "reset": "Reset cloud AI permission",
     "resetDone": "Cloud AI permission reset",
-    "resetFailed": "Could not reset cloud AI permission"
+    "resetFailed": "Could not reset cloud AI permission",
+    "refused": {
+      "title": "Recording saved",
+      "message": "Nothing was sent to the cloud. The recording is saved on this phone; you can get its text later from the note.",
+      "audioOnly": "Keep audio only",
+      "audioOnlyToast": "Saved · audio only",
+      "download": "Transcribe on this phone · download {{size}}"
+    }
   },
   "common": {
     "settings": "Settings",
@@ -965,7 +972,10 @@
     "micAllowText": "Vaulto needs the microphone to record",
     "micOpenSettings": "Open settings",
     "transcribing": "Transcribing…",
-    "liveTranscriptLabel": "Live transcript"
+    "liveTranscriptLabel": "Live transcript",
+    "bgTranscribing": "Transcribing note…",
+    "bgTranscribingProgress": "{{percent}}% done",
+    "bgTranscribingHint": "Keeps going if you leave the app"
   },
   "aux": {
     "emailVerified": "Email verified!",
@@ -1585,5 +1595,27 @@
     "home": "Home screen",
     "tile": "Quick Settings",
     "later": "Not now"
+  },
+  "recordingStatus": {
+    "card": {
+      "transcribing": "Transcribing…",
+      "waitingNetwork": "Waiting for network · audio saved",
+      "failed": "Couldn’t transcribe · audio saved",
+      "needsModel": "Audio saved · speech model needed",
+      "queued": "Audio saved · open for text",
+      "awaitingNote": "Text ready · open the note to add it",
+      "audioOnly": "Audio saved · no text yet",
+      "noSpeech": "No speech recognized · audio saved"
+    },
+    "note": {
+      "waitingNetwork": "Waiting for network. The recording is saved on this phone; its text will appear once you’re online.",
+      "failed": "Couldn’t transcribe. The recording is saved on this phone; nothing is lost.",
+      "needsModel": "The recording is saved. This note is transcribed only on this phone: download the speech model to get its text.",
+      "queued": "The recording is saved. Its text isn’t ready yet.",
+      "awaitingNote": "The text of the recording is ready but hasn’t been added yet. Tap Retry to add it.",
+      "audioOnly": "The recording is saved on this phone without text: nothing was sent to the cloud. You can transcribe it here on the phone or allow cloud AI."
+    },
+    "retry": "Retry",
+    "onDevice": "Transcribe on this phone"
   }
 }

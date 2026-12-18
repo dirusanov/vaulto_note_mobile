@@ -15,6 +15,7 @@ import {
     getVoiceRecordingsLocal,
     deleteVoiceRecordingLocal,
     saveVoiceRecordingLocal,
+    noteHasVoiceRecordings,
     sanitizeLocalImprovementLabels,
     saveTrashEntry,
     getTrashEntries,
@@ -35,6 +36,23 @@ import { listSearchTerms, matchesListQuery } from '../utils/noteSearch';
 import { plainVariantTitle } from '../i18n/variantLabels';
 import { sanitizeStepLabel } from '../i18n/variantLabels';
 import { nextContentUpdatedAt } from '../utils/contentDate';
+import { createKeyedQueue, updateFromLatest } from '../utils/noteWriteQueue';
+
+// Writes to one note run one at a time, whoever issues them (an editor, the
+// background transcription): each is a read-modify-write of the whole note.
+const noteWrites = createKeyedQueue();
+
+/** Nothing that a write builds on changed between two reads of a note. */
+const sameNoteState = (a: Note, b: Note): boolean => a.updated_at === b.updated_at
+    && a.title === b.title && a.content === b.content && a.transcription === b.transcription
+    && !!a.deleted === !!b.deleted && !!a.locked === !!b.locked && !!a.is_protected === !!b.is_protected
+    && a.privacy === b.privacy && a.storage_scope === b.storage_scope && a.version === b.version;
+
+/**
+ * Builds a change from the latest saved copy of a note (read inside the note's
+ * write queue); null leaves the note as it is.
+ */
+export type NoteUpdateBuilder = (latest: Note) => Partial<Note> | null | Promise<Partial<Note> | null>;
 
 /** Dates carried over when a note is recreated (restore from trash). */
 type NoteTimestamps = { created_at?: string; updated_at?: string; content_updated_at?: string };
@@ -587,13 +605,39 @@ export const useNotes = () => {
         }
     };
 
-    const updateNote = async (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }) => {
+    /**
+     * The note's list and a sync, after a write left its queue: only the
+     * read-modify-save runs inside the queue, so the next write of the note
+     * does not wait for a list reload.
+     */
+    const afterNoteWrite = async (scheduleSync = true) => {
+        await refreshFromLocal();
+        if (scheduleSync) syncService.scheduleAutoSync();
+    };
+
+    /**
+     * The note as saved right now, for a write inside its queue (the copy in
+     * memory may predate a write that just left the queue, e.g. words the
+     * background put in). Falls back to memory if the database read fails.
+     */
+    const readNoteForWrite = async (id: string): Promise<Note | null> => {
+        const fromDb = userId ? await getNoteById(userId, id) : null;
+        if (fromDb) return fromDb.deleted ? null : fromDb;
+        return notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id) || null;
+    };
+
+    /**
+     * Inside the note's write queue only (it does not queue itself): saves the
+     * update, without reloading the list or scheduling a sync (afterNoteWrite).
+     * `base`: the copy the updates were built from (updateNoteWith); otherwise the one in memory.
+     */
+    const writeNoteNow = async (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }, base?: Note) => {
         if (!userId) return Promise.reject(new Error('No user'));
 
         setLoading(true);
         setError(null);
         try {
-            let existing = notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id);
+            let existing = base || notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id);
             if (!existing && userId) {
                 const dbNote = await getNoteById(userId, id);
                 if (dbNote) existing = dbNote;
@@ -641,9 +685,15 @@ export const useNotes = () => {
             }
 
             const hasImprovements = (existing.improvements?.length ?? 0) > 0;
-            const willBeEmpty = !titleToUse.trim() && !hasMeaningfulRichContent(contentToUse) && !hasAudio;
+            // A note whose recordings are still in the database keeps its audio mark
+            // and is never deleted as empty: a caller that had not loaded them yet
+            // (a note just opened) must not erase a voice note waiting for its text.
+            const looksEmpty = !titleToUse.trim() && !hasMeaningfulRichContent(contentToUse) && !hasAudio;
+            if (looksEmpty && await noteHasVoiceRecordings(userId, id)) hasAudio = true;
+            const willBeEmpty = looksEmpty && !hasAudio;
             if (willBeEmpty && !hasImprovements) {
-                await deleteNote(id);
+                // Already inside this note's queue: the unqueued delete.
+                await deleteNoteNow(id);
                 return existing;
             }
 
@@ -690,11 +740,6 @@ export const useNotes = () => {
                 pending_server_delete: pendingServerDelete,
             };
             await saveNoteLocal(userId, updatedLocal);
-            await refreshFromLocal();
-
-            // Schedule auto-sync
-            syncService.scheduleAutoSync();
-
             return updatedLocal;
         } catch (err) {
             setError('Failed to update note');
@@ -703,6 +748,33 @@ export const useNotes = () => {
         } finally {
             setLoading(false);
         }
+    };
+
+    const updateNote = async (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }): Promise<Note> => {
+        const saved = await noteWrites.enqueue(id, () => writeNoteNow(id, updates));
+        await afterNoteWrite();
+        return saved;
+    };
+
+    /**
+     * An update built from the note as it is saved right now, not from a copy
+     * read earlier: inside the note's write queue the note is read from the
+     * database, `build` makes the change from it (and may decline with null:
+     * locked, opened, signed out meanwhile), and the note is read once more
+     * before the save; if it changed in between, `build` runs again on the
+     * newer copy. Resolves to the saved note, or null when nothing was written.
+     */
+    const updateNoteWith = async (id: string, build: NoteUpdateBuilder): Promise<Note | null> => {
+        if (!userId) throw new Error('No user');
+        const owner = userId;
+        const saved = await noteWrites.enqueue(id, () => updateFromLatest<Note, Partial<Note>, Note>({
+            read: () => getNoteById(owner, id),
+            build,
+            write: (latest, updates) => writeNoteNow(id, updates, latest),
+            same: sameNoteState,
+        }));
+        if (saved) await afterNoteWrite();
+        return saved;
     };
 
     /**
@@ -779,16 +851,23 @@ export const useNotes = () => {
         void AudioService.sweepStaleRawAudio().catch(() => undefined);
     }, [userId]);
 
-    const deleteNote = async (id: string) => {
+    /**
+     * Inside the note's write queue only (writeNoteNow deletes a note left
+     * empty this way): moves the note as saved right now to the trash and marks
+     * it deleted, without reloading the list or scheduling a sync.
+     */
+    const deleteNoteNow = async (id: string) => {
         if (!userId) return;
         setLoading(true);
         setError(null);
         try {
-            const existing = notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id);
+            const fromDb = await getNoteById(userId, id);
+            // Already deleted (a tombstone still to sync): nothing to do.
+            if (fromDb?.deleted) return;
+            const existing = fromDb || notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id);
             if (!existing) {
                 // If not in memory, try to delete from DB anyway (maybe it's hidden)
                 await deleteNoteLocal(userId, id);
-                await refreshFromLocal();
                 return;
             }
 
@@ -805,10 +884,6 @@ export const useNotes = () => {
                 updated_at: new Date().toISOString(),
             };
             await saveNoteLocal(userId, marked);
-            await refreshFromLocal();
-
-            // Schedule auto-sync
-            syncService.scheduleAutoSync();
         } catch (err) {
             setError('Failed to delete note');
             console.error(err);
@@ -816,6 +891,12 @@ export const useNotes = () => {
         } finally {
             setLoading(false);
         }
+    };
+
+    const deleteNote = async (id: string) => {
+        if (!userId) return;
+        await noteWrites.enqueue(id, () => deleteNoteNow(id));
+        await afterNoteWrite();
     };
 
     /** Every visible note, regardless of an active list search (which narrows `notes`). */
@@ -1172,36 +1253,39 @@ export const useNotes = () => {
     const updateNoteStorageScope = useCallback(
         async (id: string, storageScope: StorageScope) => {
             if (!userId) return;
-            const existing = allNotesRef.current.find((n) => n.id === id);
-            if (!existing) {
-                throw new Error('Note not found');
-            }
+            // In the note's write queue, from the note as saved right now: a
+            // copy from memory could carry text older than a write that just
+            // left the queue (words the background put in) and save it back.
+            const updated = await noteWrites.enqueue(id, async () => {
+                const existing = await readNoteForWrite(id);
+                if (!existing) {
+                    throw new Error('Note not found');
+                }
 
-            const currentPrivacy = normalizePrivacy(existing.privacy);
-            const nextScope = normalizeStorageScope(storageScope);
-            const wasSync = normalizeStorageScope(existing.storage_scope) === 'sync';
-            const hasServerVersion = (existing.synced === 1) || (existing.version ?? 0) > 0;
-            const pendingServerDelete = nextScope === 'local_only' && wasSync && hasServerVersion;
-            const nextDirty = shouldSyncNote({
-                storage_scope: nextScope,
-                privacy: currentPrivacy,
-            }) || pendingServerDelete;
+                const currentPrivacy = normalizePrivacy(existing.privacy);
+                const nextScope = normalizeStorageScope(storageScope);
+                const wasSync = normalizeStorageScope(existing.storage_scope) === 'sync';
+                const hasServerVersion = (existing.synced === 1) || (existing.version ?? 0) > 0;
+                const pendingServerDelete = nextScope === 'local_only' && wasSync && hasServerVersion;
+                const nextDirty = shouldSyncNote({
+                    storage_scope: nextScope,
+                    privacy: currentPrivacy,
+                }) || pendingServerDelete;
 
-            const updated: Note = {
-                ...existing,
-                storage_scope: nextScope,
-                privacy: currentPrivacy,
-                pending_server_delete: pendingServerDelete,
-                updated_at: new Date().toISOString(),
-                synced: 0,
-                dirty: nextDirty,
-            };
+                const updated: Note = {
+                    ...existing,
+                    storage_scope: nextScope,
+                    privacy: currentPrivacy,
+                    pending_server_delete: pendingServerDelete,
+                    updated_at: new Date().toISOString(),
+                    synced: 0,
+                    dirty: nextDirty,
+                };
 
-            await saveNoteLocal(userId, updated);
-            await refreshFromLocal();
-            if (nextDirty) {
-                syncService.scheduleAutoSync();
-            }
+                await saveNoteLocal(userId, updated);
+                return updated;
+            });
+            await afterNoteWrite(!!updated.dirty);
         },
         [normalizePrivacy, normalizeStorageScope, refreshFromLocal, shouldSyncNote, userId]
     );
@@ -1215,35 +1299,38 @@ export const useNotes = () => {
     const updateNoteProtection = useCallback(
         async (id: string, next: { isProtected: boolean; sync: boolean }) => {
             if (!userId) return;
-            const existing = allNotesRef.current.find((n) => n.id === id);
-            if (!existing) {
-                throw new Error('Note not found');
-            }
-            const candidate: Note = {
-                ...existing,
-                is_protected: next.isProtected,
-                storage_scope: next.sync ? 'sync' : 'local_only',
-            };
-            const wasSyncable = shouldSyncNote(existing);
-            const willSync = shouldSyncNote(candidate);
-            const hasServerVersion = (existing.synced === 1) || (existing.version ?? 0) > 0;
-            const pendingServerDelete = wasSyncable && !willSync && hasServerVersion;
+            // In the note's write queue, from the note as saved right now: a
+            // copy from memory could carry text older than a write that just
+            // left the queue (words the background put in) and save it back.
+            const updated = await noteWrites.enqueue(id, async () => {
+                const existing = await readNoteForWrite(id);
+                if (!existing) {
+                    throw new Error('Note not found');
+                }
+                const candidate: Note = {
+                    ...existing,
+                    is_protected: next.isProtected,
+                    storage_scope: next.sync ? 'sync' : 'local_only',
+                };
+                const wasSyncable = shouldSyncNote(existing);
+                const willSync = shouldSyncNote(candidate);
+                const hasServerVersion = (existing.synced === 1) || (existing.version ?? 0) > 0;
+                const pendingServerDelete = wasSyncable && !willSync && hasServerVersion;
 
-            const updated: Note = {
-                ...candidate,
-                privacy: normalizePrivacy(existing.privacy),
-                // Turning sync back on cancels a server delete that has not gone out yet.
-                pending_server_delete: willSync ? false : (pendingServerDelete || !!existing.pending_server_delete),
-                updated_at: new Date().toISOString(),
-                synced: 0,
-                dirty: willSync || pendingServerDelete,
-            };
+                const saved: Note = {
+                    ...candidate,
+                    privacy: normalizePrivacy(existing.privacy),
+                    // Turning sync back on cancels a server delete that has not gone out yet.
+                    pending_server_delete: willSync ? false : (pendingServerDelete || !!existing.pending_server_delete),
+                    updated_at: new Date().toISOString(),
+                    synced: 0,
+                    dirty: willSync || pendingServerDelete,
+                };
 
-            await saveNoteLocal(userId, updated);
-            await refreshFromLocal();
-            if (updated.dirty) {
-                syncService.scheduleAutoSync();
-            }
+                await saveNoteLocal(userId, saved);
+                return saved;
+            });
+            await afterNoteWrite(!!updated.dirty);
         },
         [normalizePrivacy, refreshFromLocal, shouldSyncNote, userId]
     );
@@ -1251,61 +1338,63 @@ export const useNotes = () => {
     const updateNotePrivacy = useCallback(
         async (id: string, privacy: NotePrivacy) => {
             if (!userId) return;
-            const existing = allNotesRef.current.find((n) => n.id === id);
-            if (!existing) {
-                throw new Error('Note not found');
-            }
-
-            const nextPrivacy = normalizePrivacy(privacy);
-            const currentScope = normalizeStorageScope(existing.storage_scope);
-            const nextScope: StorageScope = currentScope;
-            const hasServerVersion = (existing.synced === 1) || (existing.version ?? 0) > 0;
-            const pendingServerDelete = nextScope === 'local_only' && currentScope === 'sync' && hasServerVersion;
-
-            const nextDirty = shouldSyncNote({
-                storage_scope: nextScope,
-                privacy: nextPrivacy,
-            }) || pendingServerDelete;
-
-            const updated: Note = {
-                ...existing,
-                storage_scope: nextScope,
-                privacy: nextPrivacy,
-                pending_server_delete: pendingServerDelete,
-                updated_at: new Date().toISOString(),
-                synced: 0,
-                dirty: nextDirty,
-            };
-            await saveNoteLocal(userId, updated);
-
-            if (existing.improvements?.length) {
-                for (const imp of existing.improvements) {
-                    await saveImprovementLocal(userId, {
-                        id: imp.id,
-                        note_id: existing.id,
-                        encrypted_content: imp.encrypted_content,
-                        encrypted_title: imp.encrypted_title,
-                        content_nonce: imp.content_nonce,
-                        label: imp.label,
-                        option_id: imp.option_id,
-                        created_at: imp.created_at,
-                        updated_at: new Date().toISOString(),
-                        synced: 0,
-                        dirty: nextDirty,
-                        deleted: imp.deleted ?? false,
-                        version: imp.version ?? 0,
-                        is_active: imp.is_active ?? false,
-                        storage_scope: nextScope,
-                        privacy: nextPrivacy,
-                        pending_server_delete: pendingServerDelete,
-                    } as any);
+            // In the note's write queue, from the note as saved right now: a
+            // copy from memory could carry text older than a write that just
+            // left the queue (words the background put in) and save it back.
+            const updated = await noteWrites.enqueue(id, async () => {
+                const existing = await readNoteForWrite(id);
+                if (!existing) {
+                    throw new Error('Note not found');
                 }
-            }
 
-            await refreshFromLocal();
-            if (nextDirty) {
-                syncService.scheduleAutoSync();
-            }
+                const nextPrivacy = normalizePrivacy(privacy);
+                const currentScope = normalizeStorageScope(existing.storage_scope);
+                const nextScope: StorageScope = currentScope;
+                const hasServerVersion = (existing.synced === 1) || (existing.version ?? 0) > 0;
+                const pendingServerDelete = nextScope === 'local_only' && currentScope === 'sync' && hasServerVersion;
+
+                const nextDirty = shouldSyncNote({
+                    storage_scope: nextScope,
+                    privacy: nextPrivacy,
+                }) || pendingServerDelete;
+
+                const saved: Note = {
+                    ...existing,
+                    storage_scope: nextScope,
+                    privacy: nextPrivacy,
+                    pending_server_delete: pendingServerDelete,
+                    updated_at: new Date().toISOString(),
+                    synced: 0,
+                    dirty: nextDirty,
+                };
+                await saveNoteLocal(userId, saved);
+
+                if (existing.improvements?.length) {
+                    for (const imp of existing.improvements) {
+                        await saveImprovementLocal(userId, {
+                            id: imp.id,
+                            note_id: existing.id,
+                            encrypted_content: imp.encrypted_content,
+                            encrypted_title: imp.encrypted_title,
+                            content_nonce: imp.content_nonce,
+                            label: imp.label,
+                            option_id: imp.option_id,
+                            created_at: imp.created_at,
+                            updated_at: new Date().toISOString(),
+                            synced: 0,
+                            dirty: nextDirty,
+                            deleted: imp.deleted ?? false,
+                            version: imp.version ?? 0,
+                            is_active: imp.is_active ?? false,
+                            storage_scope: nextScope,
+                            privacy: nextPrivacy,
+                            pending_server_delete: pendingServerDelete,
+                        } as any);
+                    }
+                }
+                return saved;
+            });
+            await afterNoteWrite(!!updated.dirty);
         },
         [normalizePrivacy, normalizeStorageScope, refreshFromLocal, shouldSyncNote, userId]
     );
@@ -1378,6 +1467,7 @@ export const useNotes = () => {
         fetchNotes,
         createNote,
         updateNote,
+        updateNoteWith,
         deleteNote,
         listTrash,
         restoreFromTrash,

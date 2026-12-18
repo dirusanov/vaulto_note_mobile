@@ -1,79 +1,144 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { StackActions } from '@react-navigation/native';
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
 import { navigationRef } from '../navigation/deepLinks';
-import { Sound } from './audioPlayback';
+import { journaledIntakeSources, readAudioDuration, recordIntake, releaseIntake, takeInSharedAudio } from './recordingIntake';
 import { haptics } from '../utils/haptics';
+import { createShareDrain, planOrphanedShares, sharedAudioMimeType, type OrphanedShare } from '../utils/shareDrain';
+import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive, settleSharedAudioKeepAlive } from './transcriptionForeground';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
     | { kind: 'audio'; path: string; mimeType?: string | null; name?: string | null };
 
 const native = NativeModules.VaultoShareIntent as
-    | { takePendingShare: () => Promise<SharedPayload | null> }
+    | {
+        takePendingShare: () => Promise<SharedPayload | null>;
+        /** Older native builds lack it. */
+        takeOrphanedShares?: () => Promise<OrphanedShare[] | null>;
+    }
     | undefined;
 
-/** Length of a shared audio file in seconds (0 when it cannot be read). */
-const readDuration = async (uri: string): Promise<number> => {
+const SUBJECT_MAX = 100;
+
+type CreateNote = (data: { title?: string; content: string }) => Promise<{ id: string }>;
+
+/** The latest createNote from the screen (it is a new function on every render of the notes). */
+let createNoteForShare: CreateNote | null = null;
+
+/**
+ * Shared files an earlier run copied but never imported (the app was killed
+ * before it took them): looked up once per process, after the live queue.
+ */
+let orphans: SharedPayload[] | null = null;
+const nextOrphan = async (): Promise<SharedPayload | null> => {
+    if (!orphans) {
+        orphans = [];
+        if (native?.takeOrphanedShares) {
+            try {
+                const files = (await native.takeOrphanedShares()) || [];
+                if (files.length) {
+                    const { importPaths, removePaths } = planOrphanedShares(files, await journaledIntakeSources(), Date.now());
+                    for (const path of removePaths) await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => undefined);
+                    orphans = importPaths.map((path) => ({ kind: 'audio' as const, path, mimeType: sharedAudioMimeType(path) }));
+                    if (importPaths.length) console.log(`[ShareIntake] Importing ${importPaths.length} shared file(s) a previous run left`);
+                }
+            } catch (error) {
+                console.warn('[ShareIntake] Could not look for shared files a previous run left', error);
+            }
+        }
+    }
+    return orphans.shift() ?? null;
+};
+
+const importShare = async (payload: SharedPayload) => {
+    let heldPath: string | null = null;
+    let audioPath: string | null = null;
     try {
-        const { sound, status } = await Sound.createAsync({ uri });
-        await sound.unloadAsync();
-        return status.durationMillis ? Math.round(status.durationMillis / 1000) : 0;
-    } catch {
-        return 0;
+        if (payload.kind === 'audio') {
+            // Before anything slow: moved out of the cache and written down,
+            // so a killed app finishes the import at the next start
+            // (services/recordingIntake) instead of losing the file.
+            audioPath = await takeInSharedAudio(payload.path, payload.mimeType);
+            // Copying, converting and transcribing a shared file takes a minute or
+            // more, and users often leave right after sharing. Android lets the
+            // foreground service start only now, while Vaulto is in front.
+            heldPath = audioPath;
+            holdSharedAudioKeepAlive(audioPath);
+        }
+        // The navigator mounts a moment after the providers.
+        for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (payload.kind === 'text') {
+            if (!createNoteForShare) throw new Error('Notes are not ready');
+            const text = payload.text.trim();
+            const subject = (payload.subject || '').trim();
+            const title = subject && !text.startsWith(subject) ? subject.slice(0, SUBJECT_MAX) : undefined;
+            const note = await createNoteForShare({ title, content: text });
+            haptics.success();
+            (navigationRef.navigate as any)('NoteEdit', { noteId: note.id });
+        } else if (payload.kind === 'audio' && audioPath) {
+            const duration = await readAudioDuration(audioPath);
+            if (duration) void recordIntake({ sourceUri: audioPath, duration });
+            // A short file lets go now: no service, no notification for it.
+            settleSharedAudioKeepAlive(audioPath, duration);
+            navigationRef.dispatch(StackActions.push('NoteEdit', {
+                initialRecording: { uri: audioPath, duration, mimeType: payload.mimeType || 'audio/m4a' },
+                initialTranscribe: true,
+                initialDictateOnly: true,
+            }));
+        }
+    } catch (error) {
+        releaseSharedAudioKeepAlive(heldPath);
+        // Still written down: the next start imports it.
+        if (audioPath) releaseIntake(audioPath);
+        console.warn('[ShareIntake] Could not import shared content', error);
     }
 };
 
-const SUBJECT_MAX = 100;
+/** One share from the native queue (or a file an earlier run left); false when there is none. */
+const takeOne = async (): Promise<boolean> => {
+    if (!native?.takePendingShare) return false;
+    const payload = (await native.takePendingShare()) ?? (await nextOrphan());
+    if (!payload) return false;
+    await importShare(payload);
+    return true;
+};
+
+/**
+ * One drain for the whole app: an event (or a mount, or the app coming back)
+ * while a share is being imported makes it look again afterwards, so a share
+ * is never left in the native queue until the next one (utils/shareDrain).
+ */
+const drain = createShareDrain(takeOne);
 
 /**
  * "Share -> Vaulto": text from another app becomes a new note (its subject, if
  * any, the title); an audio file goes through the normal recording flow, so it
  * is transcribed and kept as a playable card.
+ *
+ * The listener is set up once and never re-subscribed: createNote changes on
+ * every render of the notes (constantly during a sync), and re-running the
+ * effect each time started a check beside the one the event asked for, which
+ * then gave up as "busy" and left the share in the native queue.
  */
-export const useShareIntake = (
-    createNote: (data: { title?: string; content: string }) => Promise<{ id: string }>,
-) => {
-    const busyRef = useRef(false);
+export const useShareIntake = (createNote: CreateNote) => {
+    createNoteForShare = createNote;
 
     useEffect(() => {
-        if (Platform.OS !== 'android' || !native?.takePendingShare) return;
-
-        const consume = async () => {
-            if (busyRef.current) return;
-            busyRef.current = true;
-            try {
-                const payload = await native.takePendingShare();
-                if (!payload) return;
-                // The navigator mounts a moment after the providers.
-                for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
-                    await new Promise((resolve) => setTimeout(resolve, 100));
-                }
-                if (payload.kind === 'text') {
-                    const text = payload.text.trim();
-                    const subject = (payload.subject || '').trim();
-                    const title = subject && !text.startsWith(subject) ? subject.slice(0, SUBJECT_MAX) : undefined;
-                    const note = await createNote({ title, content: text });
-                    haptics.success();
-                    (navigationRef.navigate as any)('NoteEdit', { noteId: note.id });
-                } else if (payload.kind === 'audio') {
-                    const duration = await readDuration(payload.path);
-                    navigationRef.dispatch(StackActions.push('NoteEdit', {
-                        initialRecording: { uri: payload.path, duration, mimeType: payload.mimeType || 'audio/m4a' },
-                        initialTranscribe: true,
-                        initialDictateOnly: true,
-                    }));
-                }
-            } catch (error) {
-                console.warn('[ShareIntake] Could not import shared content', error);
-            } finally {
-                busyRef.current = false;
-            }
-        };
-
-        void consume();
+        if (Platform.OS !== 'android' || !native?.takePendingShare) return undefined;
         const emitter = new NativeEventEmitter(NativeModules.VaultoShareIntent);
-        const subscription = emitter.addListener('VaultoShareReceived', () => { void consume(); });
-        return () => subscription.remove();
-    }, [createNote]);
+        const subscription = emitter.addListener('VaultoShareReceived', () => { void drain.request(); });
+        // An event sent while no listener was there (a reload, the app in the background) is not lost.
+        const appStateSub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') void drain.request();
+        });
+        void drain.request();
+        return () => {
+            subscription.remove();
+            appStateSub.remove();
+        };
+    }, []);
 };

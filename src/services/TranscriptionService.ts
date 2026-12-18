@@ -1,4 +1,4 @@
-import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, requireCloudAIConsent } from './cloudAIConsent';
+import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, hasStoredCloudAIConsent, requireCloudAIConsent } from './cloudAIConsent';
 /**
  * Transcription service for sending audio to OpenAI Whisper API.
  */
@@ -28,6 +28,7 @@ import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWith
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
 import { isDeviceOffline } from '../utils/connectivity';
 import { recordLocalTranscription } from './localSpeechSpeed';
+import { shouldKeepAliveForUpload, withTranscriptionKeepAlive } from './transcriptionForeground';
 import { getHeardLanguages, noteHeardSpeech, phoneLocaleTags } from './heardLanguages';
 import { knownLanguages, misheardLanguage, retryLanguage } from '../utils/speechLanguage';
 import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
@@ -53,6 +54,10 @@ export interface TranscriptionResult {
     error?: string;
     /** A transport failure can use a downloaded speech model without changing settings. */
     errorKind?: 'network' | 'cloudConsent';
+    /** The HTTP status of a refused request to Vaulto AI (a failed attempt only). */
+    httpStatus?: number;
+    /** The server's machine-readable reason for it (`code`), e.g. idempotency_request_in_progress. */
+    errorCode?: string;
     /**
      * When each part of the audio was said, if the transcriber told us
      * (on-device whisper always, the server when it supports timestamps).
@@ -356,28 +361,29 @@ async function fetchBackendTranscriptionWithAuth(
     );
 }
 
-async function extractResponseMessage(response: Response): Promise<string | undefined> {
+/** The refusal's text and, from the gateway, its machine-readable `code`. */
+async function readResponseError(response: Response): Promise<{ detail?: string; code?: string }> {
     const contentType = response.headers.get('content-type') ?? '';
 
     try {
         if (contentType.includes('application/json')) {
             const json = await response.json();
-            const detail = extractErrorText(json);
-            if (detail) {
-                return detail;
-            }
-        } else {
-            const text = (await response.text()).trim();
-            if (text) {
-                return text;
-            }
+            const code = json && typeof json === 'object' && typeof json.code === 'string' && json.code ? json.code : undefined;
+            return { detail: extractErrorText(json), code };
         }
+        const text = (await response.text()).trim();
+        return text ? { detail: text } : {};
     } catch {
-        return undefined;
+        return {};
     }
-
-    return undefined;
 }
+
+async function extractResponseMessage(response: Response): Promise<string | undefined> {
+    return (await readResponseError(response)).detail;
+}
+
+// Marks a key made for a request the original key no longer fits (below).
+const REKEYED = ':rekey:';
 
 const buildBackendAgentFormData = (
     transcript: string,
@@ -540,9 +546,33 @@ const formatAgentRequestError = (error: unknown): string => {
  * off, the files stay but recordings go to the server only (protected notes,
  * which never leave the phone, still use the model).
  */
-async function isLocalSpeechReady(): Promise<boolean> {
+export async function isLocalSpeechReady(): Promise<boolean> {
     if (!LOCAL_WHISPER_ENABLED || Platform.OS === 'web') return false;
     if (!(await getLocalModelsEnabled())) return false;
+    try {
+        return (await getLocalWhisperModelStatus()).isDownloaded;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * A cloud AI permission is stored for where recordings go now (Vaulto's server
+ * or the custom one), read on the phone only: no dialog, no request. False
+ * means a cloud transcription would surely be refused (services/cloudAIConsent).
+ */
+export async function hasCloudConsentForTranscription(): Promise<boolean> {
+    const provider = await getAIProvider();
+    if (provider === 'vaulto_ai') return hasStoredCloudAIConsent();
+    return hasStoredCloudAIConsent((await getOpenAIBaseUrl()) || DEFAULT_OPENAI_BASE_URL);
+}
+
+/**
+ * The speech model's file is on the phone (whether local models are switched on
+ * or not): what "Transcribe on this phone" and protected notes need.
+ */
+export async function isLocalSpeechModelDownloaded(): Promise<boolean> {
+    if (!LOCAL_WHISPER_ENABLED || Platform.OS === 'web') return false;
     try {
         return (await getLocalWhisperModelStatus()).isDownloaded;
     } catch {
@@ -608,13 +638,39 @@ export async function transcribeAudio(
 async function transcribeAudioOnce(
     audioUri: string,
     language?: string,
-    options: { onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void } = {},
+    options: {
+        onDeviceOnly?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; onMode?: (mode: 'device' | 'cloud') => void;
+        /**
+         * Never the speech model on the phone, not even as a fallback (the
+         * background retry of queued recordings: a heavy local run is the
+         * person's choice, not something to start on its own).
+         */
+        cloudOnly?: boolean;
+        /**
+         * Started by the app on its own (the background retry): the phone's
+         * model is used only when idle and gives way to anything else that
+         * wants it (the result's error is then LOCAL_WHISPER_YIELDED).
+         */
+        background?: boolean;
+        /**
+         * A run the person started but no longer watches (they left the note):
+         * while this answers true, a recording they start gives the phone's model
+         * precedence and this run stops (error LOCAL_WHISPER_YIELDED; the recording
+         * stays queued for the background retry).
+         */
+        yieldWhen?: () => boolean;
+    } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
     const local = () => {
         options.onMode?.('device');
-        return transcribeViaLocalWhisper(audioUri, selectedLanguage);
+        return transcribeViaLocalWhisper(audioUri, selectedLanguage, !!options.background, options.yieldWhen);
     };
+    const localReadyForFallback = async () => !options.cloudOnly && await isLocalSpeechReady();
+    if (options.cloudOnly && (options.onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive())) {
+        // The phone is where this goes: the caller leaves it for the note.
+        return { text: '', success: false, error: ON_DEVICE_MODEL_REQUIRED };
+    }
     if (options.onDeviceOnly || await getOnDeviceTranscription()) {
         // Privacy is a routing restriction, independent of model availability.
         // A missing model must ask for a download, never turn into an upload.
@@ -633,7 +689,7 @@ async function transcribeAudioOnce(
         options.onMode?.('cloud');
         // A downloaded model handles exhausted minutes or a lost connection.
         // Keep the cloud preference for the next request after reconnection.
-        const localReady = await isLocalSpeechReady();
+        const localReady = await localReadyForFallback();
         const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey });
         if (localReady && (cloud.error === USAGE_LIMIT_REACHED || cloud.errorKind === 'network' || cloud.errorKind === 'cloudConsent')) {
             return local();
@@ -641,6 +697,7 @@ async function transcribeAudioOnce(
         return cloud;
     }
     if (provider === 'local_whisper' || provider === 'local_llm' || provider === 'local') {
+        if (options.cloudOnly) return { text: '', success: false, error: ON_DEVICE_MODEL_REQUIRED };
         return local();
     }
     options.onMode?.('cloud');
@@ -716,7 +773,7 @@ async function transcribeAudioOnce(
             };
         } catch (error) {
             if (error instanceof CloudAIConsentRequired) {
-                if (await isLocalSpeechReady()) return local();
+                if (await localReadyForFallback()) return local();
                 return { text: '', success: false, error: error.message, errorKind: 'cloudConsent' };
             }
             lastError = error as Error;
@@ -725,7 +782,7 @@ async function transcribeAudioOnce(
             // Connectivity may disappear after the initial check (or a Wi-Fi
             // network may have no internet). Keep the stored cloud choice so
             // the next recording uses it again when the connection returns.
-            if (isNetworkRequestError(error) && await isLocalSpeechReady()) {
+            if (isNetworkRequestError(error) && await localReadyForFallback()) {
                 return local();
             }
 
@@ -770,7 +827,22 @@ async function resolvePreferredLocalWhisperLanguage(language?: string): Promise<
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_MS = 32;
 
-async function transcribeViaLocalWhisper(audioUri: string, language?: string): Promise<TranscriptionResult> {
+/**
+ * Minutes on the phone's CPU for a long recording: held in a foreground service
+ * (Android) so leaving the app does not get the work killed or frozen. Covers the
+ * conversion to WAV too, which alone takes a while on a slow phone.
+ */
+function transcribeViaLocalWhisper(audioUri: string, language?: string, background = false, yieldWhen?: () => boolean): Promise<TranscriptionResult> {
+    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress, background, yieldWhen));
+}
+
+async function transcribeViaLocalWhisperInner(
+    audioUri: string,
+    language: string | undefined,
+    onProgress: (percent: number) => void,
+    background: boolean,
+    yieldWhen?: () => boolean,
+): Promise<TranscriptionResult> {
     let preparedAudioUri: string | null = null;
     try {
         if (Platform.OS === 'web') {
@@ -796,6 +868,9 @@ async function transcribeViaLocalWhisper(audioUri: string, language?: string): P
         const { text, segments, language: heardLanguage } = await transcribeWithLocalWhisperTimed(preparedAudioUri, {
             language: resolvedLanguage,
             userLanguages: deviceSpeechLanguages(),
+            onProgress,
+            ...(background ? { background: true } : {}),
+            ...(yieldWhen && !background ? { yieldWhen } : {}),
         });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {
@@ -836,6 +911,7 @@ async function transcribeViaBackend(
     const idempotencyKey = options.idempotencyKey || await generateUUID();
 
     try {
+        let sizeBytes = 0;
         if (Platform.OS !== 'web') {
             const fileInfo = await FileSystem.getInfoAsync(audioUri);
             if (!fileInfo.exists || fileInfo.size === 0) {
@@ -845,9 +921,15 @@ async function transcribeViaBackend(
                     error: 'Audio file not found or empty',
                 };
             }
+            sizeBytes = fileInfo.size;
         }
 
-        const response = await fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
+        // A long recording's upload and the server's work take long enough for a
+        // backgrounded app to be killed meanwhile.
+        const request = () => fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
+        const response = shouldKeepAliveForUpload(sizeBytes)
+            ? await withTranscriptionKeepAlive(request)
+            : await request();
 
         if (response.status === 403) {
             if (options.announceLimit !== false) {
@@ -858,11 +940,25 @@ async function transcribeViaBackend(
                 text: '',
                 success: false,
                 error: USAGE_LIMIT_REACHED,
+                httpStatus: 403,
             };
         }
 
         if (!response.ok) {
-            const detail = await extractResponseMessage(response);
+            const { detail, code } = await readResponseError(response);
+            // The recording's key was already used with a different request (the
+            // language changed since, or its answer can no longer be read): the
+            // server never runs that key again, so the recording would stay
+            // without text for good. A key made for this request (recording +
+            // language) goes once; it is charged once and its retries replay.
+            if (response.status === 409 && code === 'idempotency_key_reused'
+                && options.idempotencyKey && !options.idempotencyKey.includes(REKEYED)) {
+                console.warn('[Transcription] idempotency key reused for another request; retrying with a key for this one');
+                return transcribeViaBackend(audioUri, language, {
+                    ...options,
+                    idempotencyKey: `${options.idempotencyKey}${REKEYED}${language || 'auto'}`,
+                });
+            }
             const error =
                 response.status === 401
                     ? 'Session expired. Please sign in again.'
@@ -876,6 +972,8 @@ async function transcribeViaBackend(
                 text: '',
                 success: false,
                 error,
+                httpStatus: response.status,
+                ...(code ? { errorCode: code } : {}),
             };
         }
 

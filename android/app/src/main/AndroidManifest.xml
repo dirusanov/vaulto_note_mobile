@@ -10,6 +10,10 @@
   <!-- Recording goes on with the screen off or the app in the background (expo-audio's recording service). -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+  <!-- On-device transcription (and a long upload) goes on with the app in the background:
+       TranscriptionForegroundService, type dataSync, with a partial wake lock. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
   <!-- Implied by a library's Wi-Fi state permission and the QR scanner's portrait
@@ -66,6 +70,10 @@
         android:name="expo.modules.audio.service.AudioRecordingService"
         android:exported="false"
         android:foregroundServiceType="microphone"/>
+    <service
+        android:name=".TranscriptionForegroundService"
+        android:exported="false"
+        android:foregroundServiceType="dataSync"/>
     <service
         android:name=".QuickRecordTileService"
         android:exported="true"

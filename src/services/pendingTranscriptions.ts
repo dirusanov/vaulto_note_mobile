@@ -1,7 +1,34 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { RecordingFailure } from '../utils/recordingStatus';
+import { createRecordingLocks } from '../utils/pendingRetryPlan';
+import type { TranscriptionResult } from './TranscriptionService';
 
-export type PendingTranscription = { noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean };
+export type PendingTranscription = {
+    noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean;
+    /** Why the last attempt gave no text; only shown to the user (utils/recordingStatus). */
+    failure?: RecordingFailure;
+    /**
+     * The transcript the background already got, left for the note
+     * (failure 'awaitingNote'): the note inserts it when opened, the audio is
+     * not sent again. Device-encrypted like a recording's own transcript
+     * (services/handedOffTranscripts); this file never sees the words.
+     */
+    transcript?: string;
+};
 const PREFIX = 'vaulto_pending_transcriptions_v1:';
+const FAILURES: ReadonlySet<unknown> = new Set<RecordingFailure>(['offline', 'network', 'limit', 'model', 'error', 'awaitingNote', 'declined', 'consent']);
+
+// The notes list and the open note show what waits for text; they follow every
+// change to the queue here instead of reading AsyncStorage on each render.
+const listeners = new Set<(userId: string, items: PendingTranscription[]) => void>();
+const publish = (userId: string, items: PendingTranscription[]) => {
+    listeners.forEach((listener) => listener(userId, items));
+};
+const write = async (userId: string, items: PendingTranscription[]) => {
+    if (items.length) await AsyncStorage.setItem(PREFIX + userId, JSON.stringify(items));
+    else await AsyncStorage.removeItem(PREFIX + userId);
+    publish(userId, items);
+};
 // A reconnect and a new recording can update the same queue concurrently.
 let writes: Promise<unknown> = Promise.resolve();
 const serialized = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -16,23 +43,63 @@ const read = async (userId: string): Promise<PendingTranscription[]> => {
     if (!Array.isArray(items)) throw new Error('Invalid pending transcription queue');
     return items.filter((item): item is PendingTranscription => !!item
         && typeof item.noteId === 'string' && typeof item.recordingId === 'string'
-        && typeof item.variantId === 'string');
+        && typeof item.variantId === 'string')
+        .map((item) => (item.failure === undefined || FAILURES.has(item.failure) ? item : { ...item, failure: undefined }))
+        .map((item) => (item.transcript === undefined || (typeof item.transcript === 'string' && item.transcript) ? item : { ...item, transcript: undefined }));
 };
 
-// Only identifiers are stored here; audio and transcript stay in encrypted storage.
+// Identifiers only, plus a transcript kept for the note, encrypted by the caller;
+// the audio itself stays in encrypted storage.
 export const enqueuePendingTranscription = (userId: string, job: PendingTranscription): Promise<void> => serialized(async () => {
     const items = await read(userId);
     const next = items.filter((item) => item.recordingId !== job.recordingId || item.noteId !== job.noteId);
-    await AsyncStorage.setItem(PREFIX + userId, JSON.stringify([...next, job]));
+    await write(userId, [...next, job]);
+});
+
+/** Remembers why a recording is still without text (no-op once it left the queue). */
+export const markPendingTranscriptionFailed = (userId: string, noteId: string, recordingId: string, failure: RecordingFailure): Promise<void> => serialized(async () => {
+    const items = await read(userId);
+    // A kept transcript stays the state to show: the note only has to insert it.
+    // The person's "no" is not turned into "permission not asked yet".
+    if (!items.some((item) => item.noteId === noteId && item.recordingId === recordingId && item.failure !== failure && !item.transcript
+        && !(item.failure === 'declined' && failure === 'consent'))) return;
+    await write(userId, items.map((item) => (item.noteId === noteId && item.recordingId === recordingId ? { ...item, failure } : item)));
+});
+
+/**
+ * The cloud AI permission was given or the phone's speech model is ready:
+ * recordings that waited only for it ('consent') may go again (their mark
+ * goes, the background takes them). Returns how many were waiting.
+ */
+export const resumeConsentWaiting = (userId: string): Promise<number> => serialized(async () => {
+    const items = await read(userId);
+    const waiting = items.filter((item) => item.failure === 'consent').length;
+    if (!waiting) return 0;
+    await write(userId, items.map((item) => (item.failure === 'consent' ? { ...item, failure: undefined } : item)));
+    return waiting;
+});
+
+/**
+ * Keeps an encrypted transcript with a queue entry for its note ('awaitingNote').
+ * False when the entry is gone (the note took the recording meanwhile).
+ */
+export const keepPendingTranscript = (userId: string, noteId: string, recordingId: string, ciphertext: string): Promise<boolean> => serialized(async () => {
+    const items = await read(userId);
+    if (!ciphertext || !items.some((item) => item.noteId === noteId && item.recordingId === recordingId)) return false;
+    await write(userId, items.map((item) => (item.noteId === noteId && item.recordingId === recordingId
+        ? { ...item, transcript: ciphertext, failure: 'awaitingNote' as const }
+        : item)));
+    return true;
 });
 
 export const getPendingTranscriptions = (userId: string, noteId?: string): Promise<PendingTranscription[]> =>
     serialized(async () => (await read(userId)).filter((item) => noteId === undefined || item.noteId === noteId));
 
 export const removePendingTranscription = (userId: string, noteId: string, recordingId: string): Promise<void> => serialized(async () => {
-    const items = (await read(userId)).filter((item) => item.noteId !== noteId || item.recordingId !== recordingId);
-    if (items.length) await AsyncStorage.setItem(PREFIX + userId, JSON.stringify(items));
-    else await AsyncStorage.removeItem(PREFIX + userId);
+    const all = await read(userId);
+    const items = all.filter((item) => item.noteId !== noteId || item.recordingId !== recordingId);
+    if (items.length === all.length) return;
+    await write(userId, items);
 });
 
 export const clearPendingTranscriptions = (userId?: string): Promise<string[]> => serialized(async () => {
@@ -43,6 +110,7 @@ export const clearPendingTranscriptions = (userId?: string): Promise<string[]> =
             if (job.segmentsEncrypted) paths.push(...(job.segments ?? []));
         }
         await AsyncStorage.removeItem(key);
+        publish(key.slice(PREFIX.length), []);
     }
     return paths;
 });
@@ -54,6 +122,125 @@ export const movePendingTranscriptions = (fromUserId: string, toUserId: string):
     if (!source.length) return;
     const target = await read(toUserId);
     const ids = new Set(target.map((item) => JSON.stringify([item.noteId, item.recordingId])));
-    await AsyncStorage.setItem(PREFIX + toUserId, JSON.stringify([...target, ...source.filter((item) => !ids.has(JSON.stringify([item.noteId, item.recordingId])))]));
-    await AsyncStorage.removeItem(PREFIX + fromUserId);
+    await write(toUserId, [...target, ...source.filter((item) => !ids.has(JSON.stringify([item.noteId, item.recordingId])))]);
+    await write(fromUserId, []);
 });
+
+// Recordings whose transcript an opened note put back into its empty text
+// (utils/pendingRetryPlan transcriptsToRestore): once only, so words the person
+// deletes afterwards stay deleted. Identifiers only.
+const RESTORED_PREFIX = 'vaulto_restored_transcripts_v1:';
+const RESTORED_MAX = 500;
+
+export const getRestoredTranscripts = async (userId: string): Promise<ReadonlySet<string>> => {
+    try {
+        const items: unknown = JSON.parse((await AsyncStorage.getItem(RESTORED_PREFIX + userId)) || '[]');
+        return new Set(Array.isArray(items) ? items.filter((id): id is string => typeof id === 'string') : []);
+    } catch {
+        return new Set();
+    }
+};
+
+export const markTranscriptRestored = (userId: string, recordingId: string): Promise<void> => serialized(async () => {
+    const ids = [...(await getRestoredTranscripts(userId))].filter((id) => id !== recordingId);
+    ids.push(recordingId);
+    await AsyncStorage.setItem(RESTORED_PREFIX + userId, JSON.stringify(ids.slice(-RESTORED_MAX)));
+});
+
+/** Follows every change to a user's queue (hooks/useRecordingStatus). */
+export const subscribePendingTranscriptions = (listener: (userId: string, items: PendingTranscription[]) => void): (() => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+};
+
+// Recordings being transcribed right now. In memory on purpose: after the app
+// is closed nothing runs, so nothing can be left looking "in progress"; the
+// queue entry stays and the note retries it when opened.
+const activeIds = new Map<string, number>();
+const activeListeners = new Set<() => void>();
+let activeSnapshot: ReadonlySet<string> = new Set();
+const publishActive = () => {
+    activeSnapshot = new Set(activeIds.keys());
+    activeListeners.forEach((listener) => listener());
+};
+
+/** Marks a recording as being transcribed; call the returned function when done. */
+export const beginTranscription = (recordingId: string): (() => void) => {
+    activeIds.set(recordingId, (activeIds.get(recordingId) ?? 0) + 1);
+    publishActive();
+    let ended = false;
+    return () => {
+        if (ended) return;
+        ended = true;
+        const left = (activeIds.get(recordingId) ?? 1) - 1;
+        if (left > 0) activeIds.set(recordingId, left);
+        else activeIds.delete(recordingId);
+        publishActive();
+    };
+};
+
+export const getActiveTranscriptions = (): ReadonlySet<string> => activeSnapshot;
+
+export const subscribeActiveTranscriptions = (listener: () => void): (() => void) => {
+    activeListeners.add(listener);
+    return () => { activeListeners.delete(listener); };
+};
+
+// Who transcribes a queued recording right now: a new recording's own flow,
+// the note's retry or the background pass (services/pendingTranscriptionRetry).
+// Only the holder sends it, so it is never uploaded or inserted twice at once.
+const recordingLocks = createRecordingLocks();
+export const tryLockRecording = recordingLocks.tryLock;
+export const isRecordingLocked = recordingLocks.isLocked;
+export const lockedRecordings = recordingLocks.locked;
+
+// Notes open in an editor: the editor retries their recordings itself, and the
+// background must not write under it.
+const openNotes = new Map<string, number>();
+/** Marks a note as open in an editor; call the returned function when it closes. */
+export const markNoteOpen = (noteId: string): (() => void) => {
+    openNotes.set(noteId, (openNotes.get(noteId) ?? 0) + 1);
+    let closed = false;
+    return () => {
+        if (closed) return;
+        closed = true;
+        const left = (openNotes.get(noteId) ?? 1) - 1;
+        if (left > 0) openNotes.set(noteId, left);
+        else openNotes.delete(noteId);
+    };
+};
+export const isNoteOpen = (noteId: string): boolean => openNotes.has(noteId);
+export const openNoteIds = (): ReadonlySet<string> => new Set(openNotes.keys());
+
+// A transcript the background got but left to the note (the note was opened
+// meanwhile, or the words sound like a request for the note's AI). This is the
+// in-memory copy that also tells an open note to pick it up; the lasting one is
+// kept encrypted with the queue entry (services/handedOffTranscripts).
+export type HandedOffTranscript = { noteId: string; result: TranscriptionResult };
+const handoffs = new Map<string, HandedOffTranscript>();
+const handoffListeners = new Set<(noteId: string) => void>();
+export const handOffTranscript = (recordingId: string, transcript: HandedOffTranscript): void => {
+    handoffs.set(recordingId, transcript);
+    handoffListeners.forEach((listener) => listener(transcript.noteId));
+};
+/** The handed-off transcript of a recording, once (it is removed). */
+export const takeHandedOffTranscript = (recordingId: string): TranscriptionResult | null => {
+    const transcript = handoffs.get(recordingId);
+    if (!transcript) return null;
+    handoffs.delete(recordingId);
+    return transcript.result;
+};
+/**
+ * Tells an open note again about a transcript still waiting for it: handed
+ * over while the background still held the recording, the note's own retry
+ * found it locked and skipped it. Called once the background lets go.
+ */
+export const repeatHandOff = (recordingId: string): void => {
+    const transcript = handoffs.get(recordingId);
+    if (transcript) handoffListeners.forEach((listener) => listener(transcript.noteId));
+};
+export const hasHandedOffTranscript = (recordingId: string): boolean => handoffs.has(recordingId);
+export const subscribeHandedOffTranscripts = (listener: (noteId: string) => void): (() => void) => {
+    handoffListeners.add(listener);
+    return () => { handoffListeners.delete(listener); };
+};

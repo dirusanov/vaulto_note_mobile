@@ -62,7 +62,7 @@ function queueStore() {
     setItem: async (key, value) => { if (failWrite) throw Error('storage full'); values.set(key, value); },
     removeItem: async (key) => { values.delete(key); }, getAllKeys: async () => [...values.keys()],
   };
-  return { values, fail: () => { failWrite = true; }, restart: () => load('src/services/pendingTranscriptions.ts', { '@react-native-async-storage/async-storage': storage }) };
+  return { values, fail: () => { failWrite = true; }, restart: () => load('src/services/pendingTranscriptions.ts', { '@react-native-async-storage/async-storage': storage, '../utils/pendingRetryPlan': load('src/utils/pendingRetryPlan.ts', { './unreadableNote': load('src/utils/unreadableNote.ts') }) }) };
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
 test('pending recordings survive cold module restart and keep their original target version', async () => {
@@ -70,6 +70,20 @@ test('pending recordings survive cold module restart and keep their original tar
   await queue.enqueuePendingTranscription('a', { noteId: 'note', recordingId: 'r', variantId: 'summary' });
   const reloaded = store.restart();
   assert.deepEqual(plain(await reloaded.getPendingTranscriptions('a', 'note')), [{ noteId: 'note', recordingId: 'r', variantId: 'summary' }]);
+});
+test('a transcript kept for the note survives a cold restart, encrypted, and is not overwritten by a later failure', async () => {
+  const store = queueStore(); const queue = store.restart();
+  await queue.enqueuePendingTranscription('a', { noteId: 'note', recordingId: 'r', variantId: 'original' });
+  assert.equal(await queue.keepPendingTranscript('a', 'note', 'gone', 'v3d.x'), false);
+  assert.equal(await queue.keepPendingTranscript('a', 'note', 'r', 'v3d.ciphertext'), true);
+  // Only the caller's ciphertext is stored; this module never sees the words.
+  assert.ok(!store.values.get('vaulto_pending_transcriptions_v1:a').includes('make a list'));
+  const reloaded = store.restart();
+  await reloaded.markPendingTranscriptionFailed('a', 'note', 'r', 'error');
+  assert.deepEqual(plain(await reloaded.getPendingTranscriptions('a', 'note')), [{ noteId: 'note', recordingId: 'r', variantId: 'original', transcript: 'v3d.ciphertext', failure: 'awaitingNote' }]);
+  // A damaged entry loses only the unreadable field.
+  store.values.set('vaulto_pending_transcriptions_v1:b', JSON.stringify([{ noteId: 'n', recordingId: 'q', variantId: 'original', transcript: 42 }]));
+  assert.deepEqual(plain(await reloaded.getPendingTranscriptions('b')), [{ noteId: 'n', recordingId: 'q', variantId: 'original' }]);
 });
 test('concurrent recording/reconnect writes do not lose jobs; acknowledgements are scoped and idempotent', async () => {
   const store = queueStore(); const queue = store.restart();
@@ -91,7 +105,7 @@ test('failed persistence rejects instead of promising a durable retry', async ()
 });
 function transcription(options = {}) {
   const state = { downloaded: false, offline: false, privateMode: false, localEnabled: true, converted: false, limited: false, networkFailure: false, status: 200, provider: 'vaulto_ai', ...options };
-  const calls = { cloud: 0, local: 0, limit: 0, keys: [], timings: [], uploads: [] };
+  const calls = { cloud: 0, local: 0, limit: 0, keys: [], timings: [], uploads: [], keepAlive: [], progress: [] };
   class CloudAIConsentRequired extends Error {}
   class CloudAIProviderUnavailable extends Error {}
   const imports = {
@@ -123,13 +137,28 @@ function transcription(options = {}) {
     './heardLanguages': { noteHeardSpeech: async () => {}, getHeardLanguages: async () => [], phoneLocaleTags: () => ['ru-RU'] },
     '../utils/speechLanguage': { knownLanguages: () => ['ru'], misheardLanguage: (text) => (state.misheard && text === 'Kupiłem kurczaka' ? 'pl' : ''), retryLanguage: () => 'ru' },
     './localSpeechSpeed': { recordLocalTranscription: async (elapsedMs, audioMs) => { calls.timings.push({ elapsedMs, audioMs }); } },
+    './transcriptionForeground': {
+      shouldKeepAliveForUpload: (size) => size >= (state.keepAliveBytes ?? 1_000_000),
+      withTranscriptionKeepAlive: async (task) => {
+        const hold = { released: false };
+        calls.keepAlive.push(hold);
+        try { return await task((percent) => calls.progress.push(percent)); } finally { hold.released = true; }
+      },
+    },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => {
         if (state.modelStatusError) throw Error('Model storage is unavailable');
         return { isDownloaded: state.downloaded };
       },
       prepareAudioForLocalWhisper: async (uri) => (state.converted ? 'file://converted.wav' : uri),
-      transcribeWithLocalWhisperTimed: async () => { calls.local++; return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] }; },
+      transcribeWithLocalWhisperTimed: async (_uri, options) => {
+        calls.local++;
+        calls.background = [...(calls.background || []), !!options?.background];
+        if (state.localYields) throw Error('local_whisper_yielded');
+        options?.onProgress?.(50);
+        if (state.localThrows) throw Error('whisper crashed');
+        return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] };
+      },
     },
   };
   const service = load('src/services/TranscriptionService.ts', imports, {
@@ -139,10 +168,10 @@ function transcription(options = {}) {
       calls.cloud++; calls.keys.push(init.headers['Idempotency-Key']);
       if (state.networkFailure === 'timeout') { const error = new Error('Aborted'); error.name = 'AbortError'; throw error; }
       if (state.networkFailure) throw new TypeError('Network request failed');
-      const status = state.limited ? 403 : state.status;
+      const status = state.limited ? 403 : (state.statuses?.length ? state.statuses.shift() : state.status);
       calls.languages = [...(calls.languages || []), calls.formLanguage];
       const misheardFirst = state.misheard && calls.cloud === 1;
-      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(state.serverSegments || {}) }) };
+      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(status === 409 && state.code ? { code: state.code } : {}), ...(state.serverSegments || {}) }) };
     },
   });
   return { service, calls, state };
@@ -162,6 +191,26 @@ test('phrase timestamps: requested opt-in, read when the server sends them, abse
   assert.equal(localResult.segmentsSource, 'device');
   assert.equal(localResult.durationSeconds, 5);
 });
+test('long work holds the background keep-alive and always lets it go', async () => {
+  const local = transcription({ downloaded: true, privateMode: true });
+  assert.equal((await local.service.transcribeAudio('file:///cache/a.m4a')).success, true);
+  assert.equal(local.calls.keepAlive.length, 1, 'on-device transcription is held');
+  assert.equal(local.calls.keepAlive[0].released, true);
+  assert.deepEqual(local.calls.progress, [50], 'Whisper progress reaches the notification');
+
+  const failed = transcription({ downloaded: true, privateMode: true, localThrows: true });
+  assert.equal((await failed.service.transcribeAudio('file:///cache/a.m4a')).success, false);
+  assert.equal(failed.calls.keepAlive[0].released, true, 'released on failure too');
+
+  const shortCloud = transcription();
+  await shortCloud.service.transcribeAudio('file:///cache/a.m4a');
+  assert.equal(shortCloud.calls.keepAlive.length, 0, 'a short upload shows no notification');
+
+  const longCloud = transcription({ keepAliveBytes: 100 });
+  assert.equal((await longCloud.service.transcribeAudio('file:///cache/a.m4a')).text, 'Cloud transcript');
+  assert.equal(longCloud.calls.keepAlive.length, 1, 'a long upload is held');
+  assert.equal(longCloud.calls.keepAlive[0].released, true);
+});
 test('a misheard language is asked for once more in the person’s language', async () => {
   const { service, calls } = transcription({ misheard: true });
   const result = await service.transcribeAudio('file:///cache/a.m4a', undefined, { idempotencyKey: 'rec-1' });
@@ -174,6 +223,29 @@ test('a misheard language is asked for once more in the person’s language', as
   const plainRun = transcription();
   await plainRun.service.transcribeAudio('file:///cache/a.m4a');
   assert.equal(plainRun.calls.cloud, 1, 'a normal transcript is sent once');
+});
+test('a recording key used for another request goes once more under a key for this one; other refusals carry their status', async () => {
+  // The language changed since the first attempt: the server answers 409
+  // idempotency_key_reused for the recording id forever. One more request
+  // under recording + language (charged once, replayed after that).
+  const reused = transcription({ statuses: [409], code: 'idempotency_key_reused' });
+  const result = await reused.service.transcribeAudio('file:///cache/a.m4a', 'ru', { idempotencyKey: 'rec-1' });
+  assert.equal(result.success, true);
+  assert.deepEqual(reused.calls.keys, ['rec-1', 'rec-1:rekey:ru']);
+  // The new key refused too: no third request, the refusal says what it was.
+  const twice = transcription({ statuses: [409, 409], code: 'idempotency_key_reused' });
+  const refused = await twice.service.transcribeAudio('file:///cache/a.m4a', 'ru', { idempotencyKey: 'rec-1' });
+  assert.equal(refused.success, false);
+  assert.equal(twice.calls.cloud, 2);
+  assert.equal(refused.httpStatus, 409);
+  assert.equal(refused.errorCode, 'idempotency_key_reused');
+  // Still running on the server: no new key, the caller tries later.
+  const running = transcription({ statuses: [409], code: 'idempotency_request_in_progress' });
+  const later = await running.service.transcribeAudio('file:///cache/a.m4a', 'ru', { idempotencyKey: 'rec-1' });
+  assert.equal(running.calls.cloud, 1);
+  assert.equal(later.errorCode, 'idempotency_request_in_progress');
+  const serverError = transcription({ status: 500 });
+  assert.equal((await serverError.service.transcribeAudio('file:///cache/a.m4a', 'ru')).httpStatus, 500);
 });
 test('transcription uploads preserve the materialized audio filename for every container', async () => {
   const { service, calls } = transcription();
@@ -199,6 +271,26 @@ test('protected audio never falls back to the cloud, including when no model is 
     assert.equal(calls.local, downloaded ? 1 : 0);
     if (!downloaded) assert.equal(result.error, service.ON_DEVICE_MODEL_REQUIRED);
   }
+});
+test('the background retry on the phone: the note\'s Whisper path, marked as background, never an upload', async () => {
+  for (const patch of [{ privateMode: true }, { provider: 'local' }, { offline: true }, {}]) {
+    const { service, calls } = transcription({ downloaded: true, ...patch });
+    const result = await service.transcribeAudio('file://fictional.m4a', undefined, { onDeviceOnly: true, background: true, allowConsentPrompt: false, idempotencyKey: 'rec-1' });
+    assert.equal(result.success, true, JSON.stringify(patch));
+    assert.equal(calls.cloud, 0);
+    assert.deepEqual(calls.background, [true]);
+    assert.equal(calls.keepAlive.length, 1, 'held like the note\'s own run');
+  }
+  // Giving the model to the person comes back as that error, not as an upload.
+  const yielded = transcription({ downloaded: true, privateMode: true, localYields: true });
+  const result = await yielded.service.transcribeAudio('file://fictional.m4a', undefined, { onDeviceOnly: true, background: true });
+  assert.equal(result.success, false);
+  assert.equal(result.error, 'local_whisper_yielded');
+  assert.equal(yielded.calls.cloud, 0);
+  // The note's own runs are not background ones.
+  const screen = transcription({ downloaded: true, privateMode: true });
+  await screen.service.transcribeAudio('file://fictional.m4a');
+  assert.deepEqual(screen.calls.background, [false]);
 });
 test('phone-only preference never uploads audio when the downloaded model becomes unavailable', async () => {
   for (const provider of ['vaulto_ai', 'openai', 'local']) {
@@ -660,6 +752,37 @@ test('custom destinations get their own grants and reset invalidates existing pe
   assert.throws(checkHost, { name: 'CloudAIConsentRequired' });
   await reset;
   await assert.rejects(consent.requireCloudAIConsent('https://example.test/api', false), { name: 'CloudAIConsentRequired' });
+});
+
+test('the stored permission is read on the phone only, and a new grant is announced', async () => {
+  const { consent, dialogs } = cloudConsentHarness('android', 'openai');
+  const granted = [];
+  const unsubscribe = consent.subscribeCloudAIConsentGranted(() => granted.push(1));
+  // Nothing stored: no dialog, no request (the harness fetch is never called by this check).
+  assert.equal(await consent.hasStoredCloudAIConsent(), false);
+  assert.equal(dialogs.length, 0);
+  // A background check that is refused announces nothing.
+  await assert.rejects(consent.requireCloudAIConsent(undefined, false, 'openai'), { name: 'CloudAIConsentRequired' });
+  assert.equal(granted.length, 0);
+
+  const asked = consent.authorizeVaultoAIRequest();
+  await flushDialogs();
+  dialogs[0][2][1].onPress();
+  await asked;
+  assert.equal(granted.length, 1, 'wherever it was given, the waiting recordings hear of it');
+  assert.equal(await consent.hasStoredCloudAIConsent(), true);
+  // A custom server needs its own grant.
+  assert.equal(await consent.hasStoredCloudAIConsent('https://example.test/api'), false);
+  const custom = consent.requireCloudAIConsent('https://example.test/api');
+  await flushDialogs();
+  dialogs[1][2][1].onPress();
+  await custom;
+  assert.equal(await consent.hasStoredCloudAIConsent('https://example.test/v2'), true);
+  assert.equal(granted.length, 2);
+
+  await consent.resetCloudAIConsent();
+  assert.equal(await consent.hasStoredCloudAIConsent(), false);
+  unsubscribe();
 });
 
 test('an unreachable provider check falls back to the downloaded speech model', async () => {

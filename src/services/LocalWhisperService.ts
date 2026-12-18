@@ -17,6 +17,15 @@ import {
 } from './modelDownload';
 
 import type { TimedSegment } from '../utils/phraseTiming';
+import {
+    awaitStoppableRun,
+    createWhisperPriority,
+    LOCAL_WHISPER_YIELDED,
+    wavSecondsFromBytes,
+    type BackgroundTicket,
+} from '../utils/whisperPriority';
+
+export { LOCAL_WHISPER_YIELDED };
 
 export type LocalWhisperModelKey = 'tiny' | 'base' | 'small' | 'large' | 'turbo';
 
@@ -49,6 +58,8 @@ type WhisperTranscriptPayload = {
     segments?: Array<{ text?: string; t0?: number; t1?: number }>;
     /** Language whisper detected (or was given). */
     language?: string;
+    /** Stopped before the end (whisper.rn abort). */
+    isAborted?: boolean;
 };
 
 type WhisperRealtimeEvent = {
@@ -62,7 +73,7 @@ type WhisperRnContext = {
     transcribe: (
         audioUri: string,
         options?: Record<string, unknown>
-    ) => { promise?: Promise<WhisperTranscriptPayload> } | Promise<WhisperTranscriptPayload>;
+    ) => { promise?: Promise<WhisperTranscriptPayload>; stop?: () => Promise<void> } | Promise<WhisperTranscriptPayload>;
     transcribeRealtime: (
         options?: Record<string, unknown>
     ) => Promise<{
@@ -334,6 +345,14 @@ export const getLocalWhisperModelStatus = async (key?: string): Promise<LocalWhi
     };
 };
 
+// Told when a speech model has finished downloading (services/pendingTranscriptionRetry:
+// recordings that waited without the cloud AI permission can go to the phone).
+const modelReadyListeners = new Set<() => void>();
+export const subscribeLocalWhisperModelDownloaded = (listener: () => void): (() => void) => {
+    modelReadyListeners.add(listener);
+    return () => { modelReadyListeners.delete(listener); };
+};
+
 export const downloadLocalWhisperModel = async (
     key: LocalWhisperModelKey,
     onProgress?: ModelDownloadProgress,
@@ -348,7 +367,11 @@ export const downloadLocalWhisperModel = async (
     downloadInProgress = true;
     cancelRequested = false;
     try {
-        return await downloadLocalWhisperModelInner(key, onProgress);
+        const status = await downloadLocalWhisperModelInner(key, onProgress);
+        modelReadyListeners.forEach((listener) => {
+            try { listener(); } catch { /* not the download's failure */ }
+        });
+        return status;
     } finally {
         downloadInProgress = false;
         cancelRequested = false;
@@ -435,18 +458,79 @@ export const transcribeWithLocalWhisper = async (
  */
 const withTranscriptionQueue = createMutex();
 
+/**
+ * Jobs the app starts on its own (`background`) take the model only when it is
+ * idle and give way to anything the person waits for (utils/whisperPriority):
+ * never two Whisper runs at once, never the person behind a background one.
+ */
+const priority = createWhisperPriority();
+
+/** The model is busy or wanted: a background job would only have to give way. */
+export const isLocalWhisperBusy = (): boolean => activeJob !== null || priority.busy();
+
+/**
+ * Other work the person waits for that needs the memory (the local AI model):
+ * stops a background transcription, keeps a new one from starting until
+ * `end()`, and resolves once the stopped one is gone.
+ */
+export const holdLocalWhisperForForeground = async (): Promise<() => void> => {
+    const end = priority.beginForeground();
+    await priority.yieldForUser();
+    return end;
+};
+
+/**
+ * The person starts recording: a background transcription, or one they left
+ * (they went back from its note), stops at once so the recording does not
+ * compete with Whisper for the CPU; none starts until `end()`. Not awaited:
+ * the recording never waits for it.
+ */
+export const claimLocalWhisperForRecording = (): (() => void) => priority.claimForUser();
+
+/**
+ * Sign-out or another account: stops the app's own background transcription
+ * (it fails with LOCAL_WHISPER_YIELDED); the person's own jobs are untouched.
+ */
+export const abortBackgroundLocalWhisper = (): Promise<void> => priority.yieldBackground();
+
+const yieldedError = () => new Error(LOCAL_WHISPER_YIELDED);
+
 /** The transcript plus whisper's segments in seconds, for "tap a phrase to hear it". */
 export const transcribeWithLocalWhisperTimed = (
     audioUri: string,
     options?: LocalTranscribeOptions
-): Promise<{ text: string; segments: TimedSegment[]; language?: string }> =>
-    withTranscriptionQueue(() => runLocalTranscription(audioUri, options));
+): Promise<{ text: string; segments: TimedSegment[]; language?: string }> => {
+    if (options?.background) {
+        const ticket = activeJob ? null : priority.beginBackground();
+        if (!ticket) return Promise.reject(yieldedError());
+        return withTranscriptionQueue(() => runLocalTranscription(audioUri, options, ticket)).finally(ticket.end);
+    }
+    if (options?.yieldWhen) {
+        const ticket = priority.beginUserJob(options.yieldWhen);
+        return withTranscriptionQueue(() => runLocalTranscription(audioUri, options, ticket)).finally(ticket.end);
+    }
+    const end = priority.beginForeground();
+    return withTranscriptionQueue(() => runLocalTranscription(audioUri, options)).finally(end);
+};
 
 type LocalTranscribeOptions = {
     /** Whisper code, or "auto" / undefined to detect. */
     language?: string;
     /** The user's languages (device locales as Whisper codes): a detected language outside them is retried. */
     userLanguages?: string[];
+    /** whisper.rn's progress, 0-100 per pass (a language retry starts again from 0). */
+    onProgress?: (percent: number) => void;
+    /**
+     * Started by the app on its own (background retry): runs only on an idle
+     * model and is stopped (LOCAL_WHISPER_YIELDED) when anything else wants it.
+     */
+    background?: boolean;
+    /**
+     * Started by the person, who may leave it (utils/whisperPriority
+     * beginUserJob): while this answers true, their next recording, dictation
+     * or local AI request stops it (LOCAL_WHISPER_YIELDED).
+     */
+    yieldWhen?: () => boolean;
 };
 
 /**
@@ -458,8 +542,12 @@ const decodingOptions = () => (Platform.OS === 'ios' ? { beamSize: 5 } : {});
 
 const runLocalTranscription = async (
     audioUri: string,
-    options?: LocalTranscribeOptions
+    options?: LocalTranscribeOptions,
+    ticket?: BackgroundTicket,
 ): Promise<{ text: string; segments: TimedSegment[]; language?: string }> => {
+    const giveWayIfAsked = () => {
+        if (ticket?.yielded()) throw yieldedError();
+    };
     if (Platform.OS === 'web') {
         throw new Error('Local Whisper is not supported in the browser');
     }
@@ -469,19 +557,38 @@ const runLocalTranscription = async (
         throw new Error(`Local Whisper model "${status.selectedModel.label}" is not downloaded`);
     }
 
+    giveWayIfAsked();
     await makeRoomForWhisper(status.fileUri);
+    giveWayIfAsked();
+    if (ticket) {
+        // How much audio is left decides whether a nearly done run finishes
+        // instead of giving way (utils/whisperPriority isNearlyDone).
+        const info = await FileSystem.getInfoAsync(audioUri).catch(() => null);
+        ticket.setAudioSeconds(info?.exists ? wavSecondsFromBytes(info.size ?? 0) : null);
+    }
     beginJob('transcribe');
     try {
         const context = await getReadyContext(status.fileUri);
+        const onProgress = ticket || options?.onProgress
+            ? (percent: number) => {
+                ticket?.setProgress(percent);
+                options?.onProgress?.(percent);
+            }
+            : undefined;
         const run = async (language?: string): Promise<WhisperTranscriptPayload> => {
+            giveWayIfAsked();
             const response = context.transcribe(audioUri, {
                 language,
                 translate: false,
                 ...decodingOptions(),
+                ...(onProgress ? { onProgress } : {}),
             });
-            return hasAsyncTranscript(response)
-                ? (await response.promise) ?? {}
-                : await response;
+            if (!hasAsyncTranscript(response)) return await response;
+            // A text that came back whole is kept even if the person started
+            // recording meanwhile; only a run Whisper really cut short gives way.
+            const payload = await awaitStoppableRun(response, ticket);
+            if (ticket?.yielded()) console.log('[LocalWhisper] Nearly done or finished before it could give way; keeping the text');
+            return payload;
         };
 
         let result = await run(options?.language);
@@ -542,8 +649,16 @@ export const startRealtimeDictation = async (
         throw new Error(`Local Whisper model "${status.selectedModel.label}" is not downloaded`);
     }
 
-    await makeRoomForWhisper(status.fileUri);
-    beginJob('dictation');
+    // A background transcription gives the model to the person, and none
+    // starts before dictation holds it.
+    const endForeground = priority.beginForeground();
+    try {
+        await priority.yieldForUser();
+        await makeRoomForWhisper(status.fileUri);
+        beginJob('dictation');
+    } finally {
+        endForeground();
+    }
 
     let finished = false;
     const finish = (error?: string) => {
