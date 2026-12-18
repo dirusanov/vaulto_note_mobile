@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react';
 import { StackActions } from '@react-navigation/native';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { navigationRef } from '../navigation/deepLinks';
-import { Sound } from './audioPlayback';
+import { readAudioDuration, recordIntake, releaseIntake, takeInSharedAudio } from './recordingIntake';
 import { haptics } from '../utils/haptics';
-import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive } from './transcriptionForeground';
+import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive, settleSharedAudioKeepAlive } from './transcriptionForeground';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
@@ -13,17 +13,6 @@ type SharedPayload =
 const native = NativeModules.VaultoShareIntent as
     | { takePendingShare: () => Promise<SharedPayload | null> }
     | undefined;
-
-/** Length of a shared audio file in seconds (0 when it cannot be read). */
-const readDuration = async (uri: string): Promise<number> => {
-    try {
-        const { sound, status } = await Sound.createAsync({ uri });
-        await sound.unloadAsync();
-        return status.durationMillis ? Math.round(status.durationMillis / 1000) : 0;
-    } catch {
-        return 0;
-    }
-};
 
 const SUBJECT_MAX = 100;
 
@@ -44,15 +33,20 @@ export const useShareIntake = (
             if (busyRef.current) return;
             busyRef.current = true;
             let heldPath: string | null = null;
+            let audioPath: string | null = null;
             try {
                 const payload = await native.takePendingShare();
                 if (!payload) return;
-                // Copying, converting and transcribing a shared file takes a minute or
-                // more, and users often leave right after sharing. Android lets the
-                // foreground service start only now, while Vaulto is in front.
                 if (payload.kind === 'audio') {
-                    heldPath = payload.path;
-                    holdSharedAudioKeepAlive(payload.path);
+                    // Before anything slow: moved out of the cache and written down,
+                    // so a killed app finishes the import at the next start
+                    // (services/recordingIntake) instead of losing the file.
+                    audioPath = await takeInSharedAudio(payload.path, payload.mimeType);
+                    // Copying, converting and transcribing a shared file takes a minute or
+                    // more, and users often leave right after sharing. Android lets the
+                    // foreground service start only now, while Vaulto is in front.
+                    heldPath = audioPath;
+                    holdSharedAudioKeepAlive(audioPath);
                 }
                 // The navigator mounts a moment after the providers.
                 for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
@@ -65,16 +59,21 @@ export const useShareIntake = (
                     const note = await createNote({ title, content: text });
                     haptics.success();
                     (navigationRef.navigate as any)('NoteEdit', { noteId: note.id });
-                } else if (payload.kind === 'audio') {
-                    const duration = await readDuration(payload.path);
+                } else if (payload.kind === 'audio' && audioPath) {
+                    const duration = await readAudioDuration(audioPath);
+                    if (duration) void recordIntake({ sourceUri: audioPath, duration });
+                    // A short file lets go now: no service, no notification for it.
+                    settleSharedAudioKeepAlive(audioPath, duration);
                     navigationRef.dispatch(StackActions.push('NoteEdit', {
-                        initialRecording: { uri: payload.path, duration, mimeType: payload.mimeType || 'audio/m4a' },
+                        initialRecording: { uri: audioPath, duration, mimeType: payload.mimeType || 'audio/m4a' },
                         initialTranscribe: true,
                         initialDictateOnly: true,
                     }));
                 }
             } catch (error) {
                 releaseSharedAudioKeepAlive(heldPath);
+                // Still written down: the next start imports it.
+                if (audioPath) releaseIntake(audioPath);
                 console.warn('[ShareIntake] Could not import shared content', error);
             } finally {
                 busyRef.current = false;

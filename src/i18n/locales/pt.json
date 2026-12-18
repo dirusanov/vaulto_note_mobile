@@ -1609,7 +1609,8 @@
       "needsModel": "Áudio salvo · falta o modelo de voz",
       "queued": "Áudio salvo · abra para ver o texto",
       "awaitingNote": "Texto pronto · abra a nota para adicioná-lo",
-      "audioOnly": "Áudio salvo · ainda sem texto"
+      "audioOnly": "Áudio salvo · ainda sem texto",
+      "noSpeech": "Nenhuma fala reconhecida · áudio salvo"
     },
     "note": {
       "waitingNetwork": "Aguardando rede. A gravação está salva neste telefone; o texto aparecerá quando você estiver online.",

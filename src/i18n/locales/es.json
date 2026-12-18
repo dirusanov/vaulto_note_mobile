@@ -1609,7 +1609,8 @@
       "needsModel": "Audio guardado · falta el modelo de voz",
       "queued": "Audio guardado · ábrela para ver el texto",
       "awaitingNote": "Texto listo · abre la nota para añadirlo",
-      "audioOnly": "Audio guardado · aún sin texto"
+      "audioOnly": "Audio guardado · aún sin texto",
+      "noSpeech": "No se reconoció voz · audio guardado"
     },
     "note": {
       "waitingNetwork": "Esperando conexión. La grabación está guardada en este teléfono; el texto aparecerá cuando tengas internet.",

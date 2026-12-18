@@ -1,6 +1,6 @@
 import i18n from 'i18next';
 import { AppState, NativeModules, Platform } from 'react-native';
-import { createTranscriptionKeepAlive, KeepAliveHold, KeepAliveNative } from '../utils/transcriptionKeepAlive';
+import { createTranscriptionKeepAlive, KeepAliveHold, KeepAliveNative, shouldKeepAliveForSharedAudio } from '../utils/transcriptionKeepAlive';
 
 /**
  * Android: a foreground service (type dataSync) with a "Transcribing note… N%"
@@ -104,6 +104,16 @@ export function releaseSharedAudioKeepAlive(key: string | undefined | null): voi
     sharedHolds.delete(key);
     clearTimeout(entry.timer);
     entry.hold.release();
+}
+
+/**
+ * The shared file's length is known: a short one (under 30 s, like a short
+ * recording) drops its hold at once, so its note screen takes none and no
+ * "Keeps going if you leave the app" notification is shown for it. An unknown
+ * length keeps the hold.
+ */
+export function settleSharedAudioKeepAlive(key: string | undefined | null, durationSeconds: number): void {
+    if (!shouldKeepAliveForSharedAudio(durationSeconds)) releaseSharedAudioKeepAlive(key);
 }
 
 export { shouldKeepAliveForRecording, shouldKeepAliveForUpload } from '../utils/transcriptionKeepAlive';

@@ -24,7 +24,7 @@ const {
     BACKGROUND_YIELD_PAUSE_MS,
     MAX_INTERRUPTED_DEVICE_ATTEMPTS,
 } = require('../.test-build/pendingRetry/pendingRetryPlan.js');
-const { createWhisperPriority } = require('../.test-build/pendingRetry/whisperPriority.js');
+const { createWhisperPriority, awaitStoppableRun, LOCAL_WHISPER_YIELDED } = require('../.test-build/pendingRetry/whisperPriority.js');
 const { createKeyedQueue, updateFromLatest, ReentrantNoteWriteError } = require('../.test-build/pendingRetry/noteWriteQueue.js');
 
 const job = (patch = {}) => ({ noteId: 'n1', recordingId: 'r1', variantId: 'original', ...patch });
@@ -181,6 +181,137 @@ test('whisper priority: asked to give way before Whisper started, the stop runs 
     ticket.end();
     end();
     assert.equal(priority.busy(), false);
+});
+
+test('whisper priority: a recording stops a transcription the person left, not one they watch', async () => {
+    const priority = createWhisperPriority();
+    let left = false;
+    const watched = priority.beginUserJob(() => false);
+    const leftBehind = priority.beginUserJob(() => left);
+    let stops = 0;
+    leftBehind.setStop(() => { stops += 1; });
+    // The person's jobs keep the app's own ones out.
+    assert.equal(priority.beginBackground(), null);
+    assert.equal(priority.busy(), true);
+    // Still in its note: a recording does not stop it.
+    const endFirst = priority.claimForUser();
+    assert.equal(leftBehind.yielded(), false);
+    assert.equal(stops, 0);
+    endFirst();
+    // Left the note: the next recording takes the model back at once.
+    left = true;
+    const endRecording = priority.claimForUser();
+    assert.equal(leftBehind.yielded(), true);
+    assert.equal(stops, 1);
+    assert.equal(watched.yielded(), false, 'a job the person watches is never stopped');
+    leftBehind.end();
+    watched.end();
+    // While the person records, nothing of the app's own starts.
+    assert.equal(priority.beginBackground(), null);
+    endRecording();
+    endRecording();
+    assert.equal(priority.busy(), false);
+    const ticket = priority.beginBackground();
+    assert.ok(ticket);
+    ticket.end();
+});
+
+test('whisper priority: a recording stops the background job too, without waiting for it', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    let stops = 0;
+    ticket.setStop(() => { stops += 1; });
+    const end = priority.claimForUser();
+    assert.equal(ticket.yielded(), true);
+    assert.equal(stops, 1);
+    // claimForUser returned at once; the job ends when Whisper stops.
+    let gone = false;
+    const waiting = priority.yieldForUser().then(() => { gone = true; });
+    await Promise.resolve();
+    assert.equal(gone, false);
+    ticket.end();
+    await waiting;
+    assert.equal(gone, true);
+    end();
+    assert.equal(priority.busy(), false);
+});
+
+test('whisper priority: a new job of the person stops one they left; a job asked before Whisper starts stops on set', () => {
+    const priority = createWhisperPriority();
+    const leftBehind = priority.beginUserJob(() => true);
+    const end = priority.beginForeground();
+    assert.equal(leftBehind.yielded(), true);
+    let stops = 0;
+    leftBehind.setStop(() => { stops += 1; });
+    assert.equal(stops, 1);
+    leftBehind.end();
+    leftBehind.end();
+    end();
+    assert.equal(priority.busy(), false);
+});
+
+const deferred = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+};
+
+test('whisper run: a recording started mid-run stops Whisper at once', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    const native = deferred();
+    let stops = 0;
+    const waiting = awaitStoppableRun({ promise: native.promise, stop: async () => { stops += 1; } }, ticket);
+    assert.equal(stops, 0);
+    const endRecording = priority.claimForUser();
+    assert.equal(stops, 1, 'the person\'s recording calls whisper.rn stop() right away');
+    // whisper.rn rejects a run it cut short (Android: "Code: -999").
+    native.reject(new Error('Failed to transcribe the file. Code: -999'));
+    await assert.rejects(waiting, new RegExp(LOCAL_WHISPER_YIELDED));
+    ticket.end();
+    // The run is over: a later recording has nothing to stop.
+    const again = priority.claimForUser();
+    assert.equal(stops, 1);
+    again();
+    endRecording();
+    assert.equal(priority.busy(), false);
+});
+
+test('whisper run: a text that came back whole is kept even though the person started recording', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    const native = deferred();
+    let stops = 0;
+    const waiting = awaitStoppableRun({ promise: native.promise, stop: () => { stops += 1; } }, ticket);
+    const endRecording = priority.claimForUser();
+    assert.equal(ticket.yielded(), true);
+    assert.equal(stops, 1);
+    // Whisper had already finished: the stop came too late to cut anything.
+    native.resolve({ result: 'the whole 4-minute text', isAborted: false });
+    assert.deepEqual(await waiting, { result: 'the whole 4-minute text', isAborted: false });
+    ticket.end();
+    endRecording();
+});
+
+test('whisper run: a run Whisper reports as cut short gives way; other failures stay what they are', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginUserJob(() => true);
+    const end = priority.claimForUser();
+    await assert.rejects(
+        awaitStoppableRun({ promise: Promise.resolve({ result: 'half', isAborted: true }), stop: () => undefined }, ticket),
+        new RegExp(LOCAL_WHISPER_YIELDED),
+    );
+    ticket.end();
+    end();
+    const watched = priority.beginUserJob(() => false);
+    await assert.rejects(
+        awaitStoppableRun({ promise: Promise.reject(new Error('Failed to transcribe the file. Code: -6')) }, watched),
+        /Code: -6/,
+    );
+    watched.end();
+    // No ticket (a foreground job): the text comes back as is.
+    assert.deepEqual(await awaitStoppableRun({ promise: Promise.resolve(null) }), {});
 });
 
 test('selection skips busy recordings, open notes, paused and skipped ones, keeps queue order', () => {

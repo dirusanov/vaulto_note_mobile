@@ -1602,7 +1602,8 @@
       "needsModel": "Audio gespeichert · Sprachmodell nötig",
       "queued": "Audio gespeichert · öffnen für Text",
       "awaitingNote": "Text bereit · Notiz öffnen, um ihn einzufügen",
-      "audioOnly": "Audio gespeichert · noch kein Text"
+      "audioOnly": "Audio gespeichert · noch kein Text",
+      "noSpeech": "Keine Sprache erkannt · Audio gespeichert"
     },
     "note": {
       "waitingNetwork": "Wartet auf Netz. Die Aufnahme ist auf diesem Telefon gespeichert; der Text erscheint, sobald du online bist.",

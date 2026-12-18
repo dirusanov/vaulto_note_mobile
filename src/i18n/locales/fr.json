@@ -1609,7 +1609,8 @@
       "needsModel": "Audio enregistré · modèle vocal requis",
       "queued": "Audio enregistré · ouvrez pour le texte",
       "awaitingNote": "Texte prêt · ouvrez la note pour l’ajouter",
-      "audioOnly": "Audio enregistré · pas encore de texte"
+      "audioOnly": "Audio enregistré · pas encore de texte",
+      "noSpeech": "Aucune parole reconnue · audio enregistré"
     },
     "note": {
       "waitingNetwork": "En attente de réseau. L’enregistrement est sauvegardé sur ce téléphone ; le texte apparaîtra dès que vous serez en ligne.",

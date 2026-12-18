@@ -1593,7 +1593,8 @@
       "needsModel": "音频已保存 · 需要语音模型",
       "queued": "音频已保存 · 打开以获取文字",
       "awaitingNote": "文字已就绪 · 打开笔记即可添加",
-      "audioOnly": "音频已保存 · 暂无文字"
+      "audioOnly": "音频已保存 · 暂无文字",
+      "noSpeech": "未识别到语音 · 音频已保存"
     },
     "note": {
       "waitingNetwork": "正在等待网络。录音已保存在本机，联网后会显示文字。",

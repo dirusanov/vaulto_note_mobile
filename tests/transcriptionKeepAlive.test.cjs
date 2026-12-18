@@ -5,6 +5,7 @@ const {
     shouldKeepAliveForUpload,
     normalizePercent,
     shouldKeepAliveForRecording,
+    shouldKeepAliveForSharedAudio,
     noteToResume,
     parseResumeMarker,
     TRANSCRIPTION_RESUME_MAX_AGE_MS,
@@ -175,6 +176,16 @@ test('recordings of 30 s or more are held from the start', () => {
     assert.equal(shouldKeepAliveForRecording(30), true);
     assert.equal(shouldKeepAliveForRecording(0), false);
     assert.equal(shouldKeepAliveForRecording(undefined), false);
+});
+
+test('shared audio: a short file lets go once its length is read, an unknown length keeps the hold', () => {
+    assert.equal(shouldKeepAliveForSharedAudio(11), false);
+    assert.equal(shouldKeepAliveForSharedAudio(29), false);
+    assert.equal(shouldKeepAliveForSharedAudio(30), true);
+    assert.equal(shouldKeepAliveForSharedAudio(257), true);
+    for (const unknown of [0, -1, NaN, Infinity, undefined, null]) {
+        assert.equal(shouldKeepAliveForSharedAudio(unknown), true, String(unknown));
+    }
 });
 
 test('resume marker: parsed defensively', () => {

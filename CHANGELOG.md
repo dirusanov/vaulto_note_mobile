@@ -12,6 +12,10 @@
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
 - Android: a long recording transcribed on the phone (or uploaded for transcription) keeps going when you leave the app; a "Transcribing note… N%" notification shows while it runs. Before, the system could kill the backgrounded app and the transcription started over. This also holds when you leave right after sharing an audio file to Vaulto; should Android still stop the work, it is picked up in the background when you come back, without opening the note.
 - A recording left without text is now also transcribed in the background on the phone ("Transcribe on this phone", a local AI provider, a protected note, or no internet with the speech model downloaded), not only in the cloud: it starts only while the app is open, one recording at a time, and steps aside the moment you record, dictate or use on-device AI. A recording meant for an improved version is transcribed too and goes in when you open the note.
+- An audio file shared to Vaulto, or a recording just saved, is no longer lost if the app is closed or killed while it is still being stored: the next start finishes saving it into a note and transcribes it in the background. A voice note whose text had not come yet could also vanish when opened and left before its recordings loaded; it is now kept.
+- Recording always starts at once: a transcription you left running on the phone (or one the app started on its own) pauses for it and finishes afterwards.
+- A recording in which nothing was recognised says so on its card ("No speech recognized · audio saved") instead of showing nothing.
+- The "Transcribing note…" notification goes away while the app waits for you to download the speech model.
 
 ## [1.0.125] - 2026-12-16
 

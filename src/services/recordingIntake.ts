@@ -1,0 +1,294 @@
+/**
+ * Audio on its way into a note, written down from the first moment, so that a
+ * killed app neither loses a shared file nor leaves a recording that nobody
+ * transcribes (utils/recordingIntake has the rules).
+ *
+ * "Share -> Vaulto" with audio: the copy Android hands us (in the cache) is
+ * moved into the app's own files and registered before anything slow starts
+ * (reading its length, the encrypted copy, the note). A recording is
+ * registered before its encrypted copy is written. The note screen records each
+ * step; once the recording is in the pending-transcription queue (or kept as
+ * audio only) the entry goes. At the next start, after the notes are loaded and
+ * the account is unlocked, whatever an entry still lacks is done here, without
+ * opening anything: the note is created, the recording saved and queued, and
+ * the background retry (services/pendingTranscriptionRetry) transcribes it.
+ */
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
+import { useAuth } from '../hooks/useAuth';
+import { useEncryption } from '../context/EncryptionContext';
+import { useNotesContext } from '../contexts/NotesContext';
+import type { Note } from '../api/notes';
+import type { NoteAudio } from '../hooks/useNotes';
+import { AudioService } from './AudioService';
+import { Sound } from './audioPlayback';
+import { findNoteIdByAudioPath, getNoteById, getVoiceRecordingsLocal, saveVoiceRecordingLocal } from './DatabaseService';
+import { enqueuePendingTranscription, getPendingTranscriptions } from './pendingTranscriptions';
+import { requestPendingTranscriptionRetry } from './pendingTranscriptionRetry';
+import { currentLocalOwner } from '../utils/localOwner';
+import { storage } from '../utils/storage';
+import {
+    intakeRecoverySteps,
+    intakesToRecover,
+    parseIntakeJournal,
+    staleIncomingFiles,
+    withIntake,
+    withoutIntake,
+    type IntakeEntry,
+} from '../utils/recordingIntake';
+
+const KEY = 'vaulto_recording_intake_v1';
+/** Raw copies the journal no longer names are kept this long, then swept. */
+const INCOMING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+let writes: Promise<unknown> = Promise.resolve();
+const serialized = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = writes.then(operation, operation);
+    writes = result.catch(() => undefined);
+    return result;
+};
+const read = async (): Promise<IntakeEntry[]> => parseIntakeJournal(await AsyncStorage.getItem(KEY));
+const write = async (entries: IntakeEntry[]) => {
+    if (entries.length) await AsyncStorage.setItem(KEY, JSON.stringify(entries));
+    else await AsyncStorage.removeItem(KEY);
+};
+
+/** Sources being handled in this process right now: the start-up recovery leaves them alone. */
+const inFlight = new Set<string>();
+
+/**
+ * Writes the entry down (or adds to it) and marks it as handled here. Awaited
+ * before the slow work: if this write fails, the caller still goes on (the
+ * file is not lost any more than before), it just has no safety net.
+ */
+export const recordIntake = (entry: Pick<IntakeEntry, 'sourceUri'> & Partial<IntakeEntry>): Promise<void> => {
+    inFlight.add(entry.sourceUri);
+    return serialized(async () => {
+        await write(withIntake(await read(), entry));
+    }).catch((error) => console.warn('[RecordingIntake] Could not write the journal', error));
+};
+
+/** The recording is safe (queued, or kept as audio only): its entry goes. */
+export const finishIntake = (sourceUri: string): Promise<void> => {
+    inFlight.delete(sourceUri);
+    return serialized(async () => {
+        await write(withoutIntake(await read(), sourceUri));
+    }).catch((error) => console.warn('[RecordingIntake] Could not update the journal', error));
+};
+
+/** Written down and being handled in this process (a shared file on its way to its note). */
+export const isIntakeInFlight = (sourceUri: string): boolean => inFlight.has(sourceUri);
+
+/** This process stops handling it (the flow failed midway): the next start may finish it. */
+export const releaseIntake = (sourceUri: string): void => {
+    inFlight.delete(sourceUri);
+};
+
+const incomingDir = (): string | null =>
+    (FileSystem.documentDirectory ? `${FileSystem.documentDirectory}incoming/` : null);
+
+/**
+ * A shared file arrived (in the cache, where Android may clear it): moved into
+ * the app's own files and written down, before its length is read or anything
+ * else is done with it. Returns where it is now.
+ */
+export const takeInSharedAudio = async (path: string, mimeType?: string | null): Promise<string> => {
+    let uri = path;
+    const dir = incomingDir();
+    if (dir && Platform.OS !== 'web') {
+        try {
+            await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => undefined);
+            const target = `${dir}${path.split('/').pop() || `shared_${Date.now()}`}`;
+            await FileSystem.moveAsync({ from: path, to: target });
+            uri = target;
+        } catch (error) {
+            // Kept where it is: still registered below.
+            console.warn('[RecordingIntake] Could not move the shared file', error);
+        }
+    }
+    await recordIntake({ sourceUri: uri, kind: 'shared', receivedAt: Date.now(), mimeType: mimeType || undefined, micMode: 'force_text', variantId: 'original', transcribe: true });
+    return uri;
+};
+
+const exists = async (uri: string | undefined): Promise<boolean> => {
+    if (!uri) return false;
+    const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+    return !!info?.exists;
+};
+
+/** Length in seconds, or 0; never waits for long (a damaged file can stall the player). */
+export const readAudioDuration = async (uri: string, timeoutMs = 10_000): Promise<number> => {
+    const load = (async () => {
+        try {
+            const { sound, status } = await Sound.createAsync({ uri });
+            await sound.unloadAsync().catch(() => undefined);
+            return status.isLoaded && status.durationMillis ? Math.round(status.durationMillis / 1000) : 0;
+        } catch {
+            return 0;
+        }
+    })();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<number>((resolve) => { timer = setTimeout(() => resolve(0), timeoutMs); });
+    try {
+        return await Promise.race([load, timeout]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+};
+
+type RecoveryContext = {
+    owner: string;
+    createNote: (data: {
+        title?: string; content: string; audio?: NoteAudio; storage_scope?: 'sync' | 'local_only'; is_protected?: boolean;
+    }) => Promise<Note>;
+    updateNote: (id: string, updates: Partial<Note>) => Promise<Note>;
+};
+
+/** Finishes one entry the last run left. True when something was queued for text. */
+const recoverOne = async (ctx: RecoveryContext, entry: IntakeEntry): Promise<boolean> => {
+    const { owner } = ctx;
+    const savedExists = await exists(entry.savedPath);
+    let noteId: string | null = null;
+    let noteDeleted = false;
+    if (entry.noteId) {
+        const note = await getNoteById(owner, entry.noteId);
+        if (note) {
+            noteId = note.id;
+            noteDeleted = !!note.deleted || !!note.pending_delete;
+        }
+    }
+    if (!noteId && entry.savedPath && savedExists) {
+        noteId = await findNoteIdByAudioPath(owner, entry.savedPath);
+    }
+    const recordingId = entry.recordingId || `${Date.now()}${Math.random().toString(36).slice(2)}`;
+    const rows = noteId ? await getVoiceRecordingsLocal(owner, noteId) : [];
+    const row = rows.find((item) => item.id === recordingId)
+        || (entry.savedPath ? rows.find((item) => item.file_path === entry.savedPath) : undefined);
+    const queued = noteId && row
+        ? (await getPendingTranscriptions(owner, noteId)).some((job) => job.recordingId === row.id)
+        : false;
+
+    // Deleted by the person meanwhile: not brought back.
+    if (noteDeleted) {
+        await finishIntake(entry.sourceUri);
+        return false;
+    }
+
+    const plan = intakeRecoverySteps(entry, {
+        currentOwner: owner,
+        sourceExists: await exists(entry.sourceUri),
+        savedExists,
+        noteId,
+        recordingExists: !!row,
+        recordingHasText: !!row?.transcription?.trim(),
+        queued,
+    });
+    if (plan.kind === 'wait') return false;
+    if (plan.kind === 'drop') {
+        if (plan.reason === 'lost') console.warn('[RecordingIntake] An interrupted recording could not be found any more');
+        await finishIntake(entry.sourceUri);
+        if (plan.reason === 'done') await FileSystem.deleteAsync(entry.sourceUri, { idempotent: true }).catch(() => undefined);
+        return false;
+    }
+
+    let savedPath = entry.savedPath;
+    let duration = entry.duration || 0;
+    let queuedNow = false;
+    for (const step of plan.steps) {
+        if (step === 'save') {
+            if (!duration) duration = await readAudioDuration(entry.sourceUri);
+            savedPath = await AudioService.saveAudioFile(entry.sourceUri, false);
+            await recordIntake({ sourceUri: entry.sourceUri, savedPath, duration: duration || undefined, owner });
+        } else if (step === 'createNote') {
+            const note = await ctx.createNote({
+                title: '',
+                content: '',
+                audio: { filePath: savedPath!, duration },
+                storage_scope: entry.storageScope,
+                is_protected: entry.isProtected,
+            });
+            noteId = note.id;
+            await recordIntake({ sourceUri: entry.sourceUri, noteId, owner });
+        } else if (step === 'saveRecording') {
+            await saveVoiceRecordingLocal(owner, {
+                id: recordingId,
+                note_id: noteId!,
+                file_path: savedPath!,
+                duration,
+                created_at: new Date(entry.receivedAt || Date.now()).toISOString(),
+            });
+            // An existing note gets the microphone mark; a new one has it already.
+            await ctx.updateNote(noteId!, { has_audio: true }).catch(() => undefined);
+        } else if (step === 'enqueue') {
+            await enqueuePendingTranscription(owner, {
+                noteId: noteId!,
+                recordingId: row?.id ?? recordingId,
+                variantId: entry.variantId || 'original',
+                micMode: entry.micMode ?? 'force_text',
+            });
+            queuedNow = true;
+        }
+    }
+    await finishIntake(entry.sourceUri);
+    // Stored encrypted now; the raw copy is not needed any more.
+    await FileSystem.deleteAsync(entry.sourceUri, { idempotent: true }).catch(() => undefined);
+    return queuedNow;
+};
+
+const sweepIncoming = async (entries: IntakeEntry[]) => {
+    const dir = incomingDir();
+    if (!dir) return;
+    const info = await FileSystem.getInfoAsync(dir).catch(() => null);
+    if (!info?.exists) return;
+    const names = await FileSystem.readDirectoryAsync(dir).catch(() => [] as string[]);
+    const files: Array<{ uri: string; modifiedMs: number }> = [];
+    for (const name of names) {
+        const stat = await FileSystem.getInfoAsync(`${dir}${name}`).catch(() => null);
+        const modifiedMs = stat && stat.exists && 'modificationTime' in stat ? (stat.modificationTime || 0) * 1000 : 0;
+        files.push({ uri: `${dir}${name}`, modifiedMs });
+    }
+    for (const uri of staleIncomingFiles(files, entries, Date.now(), INCOMING_MAX_AGE_MS)) {
+        await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+    }
+};
+
+/** Finishes every entry the last run left (exported for the start-up hook). */
+export const recoverInterruptedIntakes = async (ctx: RecoveryContext): Promise<void> => {
+    const entries = await serialized(read);
+    let queued = false;
+    for (const entry of intakesToRecover(entries, inFlight)) {
+        // Signed out or switched meanwhile: stop, the rest waits for its account.
+        if (await storage.getUserId() !== ctx.owner) return;
+        try {
+            if (await recoverOne(ctx, entry)) queued = true;
+        } catch (error) {
+            // Kept: tried again at the next start.
+            console.warn('[RecordingIntake] Could not finish an interrupted recording', error);
+        }
+    }
+    await sweepIncoming(await serialized(read)).catch(() => undefined);
+    if (queued) void requestPendingTranscriptionRetry('start');
+};
+
+let recoveredFor: string | null = null;
+
+/** Mounted once under the providers (navigation/RootNavigator): runs once per account and app start. */
+export const useRecordingIntakeRecovery = (): void => {
+    const { userId } = useAuth();
+    const { status } = useEncryption();
+    const { createNote, updateNote, isHydrated } = useNotesContext();
+    const ready = !!userId && status === 'ready' && isHydrated && Platform.OS !== 'web';
+    useEffect(() => {
+        if (!ready || !userId) return;
+        const owner = currentLocalOwner(userId);
+        if (recoveredFor === owner) return;
+        recoveredFor = owner;
+        void recoverInterruptedIntakes({ owner, createNote, updateNote }).catch((error) => {
+            console.warn('[RecordingIntake] Recovery failed', error);
+        });
+        // The functions are read when it runs; a new account runs it again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ready, userId]);
+};

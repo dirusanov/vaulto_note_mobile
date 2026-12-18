@@ -55,6 +55,7 @@ import { AudioService } from './AudioService';
 import { getNoteById, getVoiceRecordingsLocal, saveVoiceRecordingLocal } from './DatabaseService';
 import type { NoteUpdateBuilder } from '../hooks/useNotes';
 import { keepTranscriptForNote } from './handedOffTranscripts';
+import { markRecordingSilent } from './silentRecordings';
 import {
     beginTranscription,
     getPendingTranscriptions,
@@ -311,7 +312,9 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
 
         const raw = result.text.trim();
         if (!raw) {
-            // Silence: like the note, the recording stays without text and leaves the queue.
+            // Silence (or speech nobody could make out): like the note, the recording
+            // stays without text and leaves the queue; its card says so.
+            await markRecordingSilent(stillThere.file_path).catch(() => undefined);
             await removePendingTranscription(owner, job.noteId, job.recordingId);
             return 'done';
         }

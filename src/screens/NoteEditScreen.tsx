@@ -44,7 +44,9 @@ import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { VoiceRecorder } from '../components/VoiceRecorder';
-import { getAvailableLocalWhisperModels, getLocalWhisperModelStatus, startRealtimeDictation } from '../services/LocalWhisperService';
+import { getAvailableLocalWhisperModels, getLocalWhisperModelStatus, LOCAL_WHISPER_YIELDED, startRealtimeDictation } from '../services/LocalWhisperService';
+import { finishIntake, isIntakeInFlight, recordIntake, releaseIntake } from '../services/recordingIntake';
+import { requestPendingTranscriptionRetry } from '../services/pendingTranscriptionRetry';
 import { LocalWhisperDownloadModal } from '../components/LocalWhisperDownloadModal';
 import { AudioPlayer } from '../components/AudioPlayer';
 import { DeleteConfirmationDialog } from '../components/DeleteConfirmationDialog';
@@ -95,7 +97,7 @@ import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, isLoc
 import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudioKeepAlive, shouldKeepAliveForRecording } from '../services/transcriptionForeground';
 import { watchTranscriptionForResume } from '../services/transcriptionResume';
 import { getCryptoMode } from '../crypto/encryption';
-import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal } from '../services/DatabaseService';
+import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal, noteHasVoiceRecordings } from '../services/DatabaseService';
 import { getLocalLLMModelStatus, isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
 import { Note, NotePrivacy, StorageScope, VoiceRecording } from '../api/notes';
 import * as Haptics from 'expo-haptics';
@@ -1293,6 +1295,15 @@ export const NoteEditScreen = () => {
     const lastSavedContent = useRef(stripAudioEmbedsFromRichContent(existingNote?.content || ''));
     const skipAutoSaveRef = useRef(false);
     const isMounted = useRef(true);
+    /** The person no longer looks at this note (went back, or another screen is on top). */
+    const personLeftNote = useCallback(() => {
+        if (!isMounted.current) return true;
+        try {
+            return !navigation.isFocused();
+        } catch {
+            return false;
+        }
+    }, [navigation]);
     const inlineLoadId = useRef(0);
     const inlineEditorAudioRef = useRef<{
         ownedUri: string | null;
@@ -3905,8 +3916,12 @@ export const NoteEditScreen = () => {
             return;
         }
 
-        // Correct source of truth for audio presence is the current list of recordings
-        const hasAudio = voiceRecordingsRef.current.length > 0;
+        // Correct source of truth for audio presence is the current list of recordings,
+        // and the database while that list is still loading (a note just opened, or
+        // reopened after the app was killed): a voice note without text yet must
+        // never be saved as "no audio", nor deleted as an empty note.
+        let hasAudio = voiceRecordingsRef.current.length > 0;
+        if (!hasAudio && noteId && userId) hasAudio = await noteHasVoiceRecordings(userId, noteId);
         const hasImprovements = noteImprovements.length > 0;
         const isContentEmpty = !currentTitle.trim() && !hasMeaningfulRichContent(currentContent);
 
@@ -4037,7 +4052,7 @@ export const NoteEditScreen = () => {
                 setIsSaving(false);
             }
         }
-    }, [bindCreatedDraftToRoute, createNote, deleteNote, flushVisualEditorContent, handleCreatedNoteAutoScale, noteImprovements.length, privacy, saveImprovementDraft, storageScope, syncTrackedProcessingToNote, updateNote, updateRouteParamsIfCurrent]);
+    }, [bindCreatedDraftToRoute, createNote, deleteNote, flushVisualEditorContent, handleCreatedNoteAutoScale, noteImprovements.length, privacy, saveImprovementDraft, storageScope, syncTrackedProcessingToNote, updateNote, updateRouteParamsIfCurrent, userId]);
 
     // App going to the background with the drawing canvas open: Android may end
     // the app, so the drawing goes into the note and is saved right away. The
@@ -4909,12 +4924,15 @@ export const NoteEditScreen = () => {
         // A version with text keeps the note, as in saveNote: only a draft with
         // nothing anywhere is cleaned away.
         const latestImprovements = notesRef.current.find((n) => n.id === localNoteIdRef.current)?.improvements ?? noteImprovements;
+        // Its recordings may not be loaded yet: the database decides too.
+        const holdsAudio = !!existingNote?.has_audio || voiceRecordings.length > 0
+            || (!!localNoteId && !!userId && await noteHasVoiceRecordings(userId, localNoteId));
         const isEmptyDraft =
             isViewingOriginal &&
             shouldAutoCleanEmptyNote({
                 title: latestTitle,
                 originalContent: latestContent,
-                hasAudio: !!existingNote?.has_audio || voiceRecordings.length > 0,
+                hasAudio: holdsAudio,
                 variantContents: latestImprovements.map((imp) => improvementDraftsRef.current[imp.id] ?? imp.content ?? ''),
             });
 
@@ -6190,9 +6208,17 @@ export const NoteEditScreen = () => {
         const showsTranscribingEarly = transcribe;
         // Until the transcription step owns the indicator, any early exit clears it.
         let earlyTranscribingShown = showsTranscribingEarly;
-        // Held from before the recording is queued to the end of this flow: the
-        // background retry (services/pendingTranscriptionRetry) leaves it alone meanwhile.
-        let releaseRecordingLock: (() => void) | null = null;
+        // The recording's id, chosen now: the intake journal and the queue know it
+        // before anything is written.
+        const voiceId = Date.now().toString() + Math.random().toString(36).substring(2);
+        // Held from the start to the end of this flow: the background retry
+        // (services/pendingTranscriptionRetry) leaves the recording alone meanwhile,
+        // also once it is queued (which happens as soon as it is saved).
+        const releaseRecordingLock: (() => void) | null = tryLockRecording(voiceId);
+        // Meetings keep their own path (their parts are stored and queued later).
+        const intakeKey = !recording.meeting && userId ? recording.uri : null;
+        /** Set when the phone's model was taken back for the person (a recording started elsewhere). */
+        let yieldedToUser = false;
         // Run once the flow is over and the recording is free (the choices after a refused cloud).
         let afterFlow: (() => void) | null = null;
         if (showsTranscribingEarly) {
@@ -6203,7 +6229,22 @@ export const NoteEditScreen = () => {
             const targetVariantId = activeVariantIdRef.current;
             const wasNewNoteCreation = !localNoteIdRef.current;
             const targetVariantContentAtStart = resolveVariantContent(targetVariantId);
-            const voiceId = Date.now().toString() + Math.random().toString(36).substring(2);
+            const intakeDetails = intakeKey ? {
+                owner: currentLocalOwner(userId!),
+                recordingId: voiceId,
+                noteId: localNoteIdRef.current || undefined,
+                variantId: targetVariantId,
+                micMode,
+                transcribe,
+                duration: recording.duration || undefined,
+                storageScope: normalizeScope(storageScope),
+                isProtected: isProtectedRef.current,
+            } : null;
+            // A shared file is in the journal since it arrived: what it goes into is
+            // written down before the slow encrypted copy.
+            if (intakeKey && intakeDetails && isIntakeInFlight(intakeKey)) {
+                await recordIntake({ sourceUri: intakeKey, ...intakeDetails });
+            }
             // Wait for any pending creation to finish
             while (isCreatingNote.current) {
                 await new Promise(r => setTimeout(r, 100));
@@ -6216,6 +6257,11 @@ export const NoteEditScreen = () => {
                 recording.uri,
                 false
             );
+            // From here a killed app finishes the note, the row and the queue entry
+            // at the next start (services/recordingIntake).
+            if (intakeKey && intakeDetails) {
+                await recordIntake({ sourceUri: intakeKey, kind: 'recording', receivedAt: Date.now(), ...intakeDetails, savedPath });
+            }
             // A second recording may have finished encrypting while the first
             // one was creating this draft. Re-read its id after that write.
             while (isCreatingNote.current) await new Promise(r => setTimeout(r, 100));
@@ -6242,6 +6288,7 @@ export const NoteEditScreen = () => {
                     syncTrackedProcessingToNote(newNote.id);
                     bindCreatedDraftToRoute(newNote.id);
                     currentNoteId = newNote.id;
+                    if (intakeKey) await recordIntake({ sourceUri: intakeKey, noteId: newNote.id });
                     lastSavedTitle.current = currentTitleRef.current;
                     lastSavedContent.current = stripAudioEmbedsFromRichContent(currentContentRef.current);
                     await handleCreatedNoteAutoScale(newNote.id, currentContentRef.current);
@@ -6274,6 +6321,18 @@ export const NoteEditScreen = () => {
             }
             if (userId) {
                 await saveVoiceRecordingLocal(userId, voiceRecording);
+                // Queued at once, before anything else is awaited (the note's update,
+                // consent, the network check, the transcription): a killed app then
+                // transcribes it in the background at the next start. Taken out
+                // again below if it is not to be transcribed after all.
+                if (transcribe && !recording.meeting) {
+                    try {
+                        await enqueuePendingTranscription(userId, { noteId: currentNoteId, recordingId: voiceId, variantId: targetVariantId, micMode });
+                    } catch (error) {
+                        console.warn('[Transcription] Could not queue the recording yet', error);
+                    }
+                }
+                if (intakeKey) await finishIntake(intakeKey);
             } else {
                 console.warn('[NoteEditScreen] No user ID, strictly local recording might be lost on exit');
             }
@@ -6340,7 +6399,10 @@ export const NoteEditScreen = () => {
                 meetingPartsEncrypted = true;
                 for (const path of rawParts) await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => undefined);
             }
-            releaseRecordingLock = tryLockRecording(voiceId);
+            if (userId && !shouldTranscribe && !skippedOffline) {
+                // Queued above, but not to be transcribed (no consent for the cloud).
+                await removePendingTranscription(userId, currentNoteId, voiceId).catch(() => undefined);
+            }
             if (userId && (shouldTranscribe || skippedOffline)) {
                 try {
                     await enqueuePendingTranscription(userId, {
@@ -6371,10 +6433,20 @@ export const NoteEditScreen = () => {
                     endActiveTranscription = beginTranscription(voiceId);
                     transcription = recording.meeting && meetingParts && meetingParts.length > 1
                         ? await transcribeMeetingSegments(meetingParts, protectedNote, voiceId, meetingPartsEncrypted)
-                        : await transcribeAudio(recording.uri, undefined, { onDeviceOnly: protectedNote, idempotencyKey: voiceId, onMode: (mode) => setTranscribingOnDevice(mode === 'device') });
+                        : await transcribeAudio(recording.uri, undefined, {
+                            onDeviceOnly: protectedNote,
+                            idempotencyKey: voiceId,
+                            onMode: (mode) => setTranscribingOnDevice(mode === 'device'),
+                            // Left the note: the run on the phone gives way to whatever the
+                            // person starts next (a recording); the queue finishes it later.
+                            yieldWhen: personLeftNote,
+                        });
                     if (transcription.error === ON_DEVICE_MODEL_REQUIRED) {
+                        // Nothing runs while the person decides: no "Transcribing" service meanwhile.
+                        endKeepAlive();
                         promptOnDeviceModelRequired();
                     }
+                    yieldedToUser = transcription.error === LOCAL_WHISPER_YIELDED;
                 }
             } catch (err) {
                 console.error('[NoteEditScreen] Transcription unexpected error:', err);
@@ -6425,6 +6497,12 @@ export const NoteEditScreen = () => {
                 // Silence leaves the audio available for manual transcription. A refused
                 // upload stays queued as audio only: its text can still come later.
                 await removePendingTranscription(ownerId, currentNoteId, voiceId);
+            }
+            // Nothing recognised (silence, or speech the server could not make out):
+            // the card says so instead of showing a recording with no word about it.
+            if (noSpeech && !meetingParts?.length) {
+                await markRecordingSilent(savedPath);
+                setSilentMarks((count) => count + 1);
             }
 
             // Refresh profile to update balance in UI after deduction
@@ -6485,7 +6563,8 @@ export const NoteEditScreen = () => {
                 const cloudRefused = isCloudRefusal(transcription);
                 const deviceOffline = !cloudRefused && (skippedOffline || (isNetworkError(transcription.error) && await isDeviceOffline()));
                 // Kept with the queued recording, so the list and the note can say where its text is.
-                if (ownerId) {
+                // Given way to the person: not a failure, the queue takes it up after.
+                if (ownerId && !yieldedToUser) {
                     void markPendingTranscriptionFailed(ownerId, currentNoteId, voiceId, recordingFailureFor({
                         cloudRefused,
                         offline: deviceOffline,
@@ -6494,7 +6573,9 @@ export const NoteEditScreen = () => {
                         modelRequired: transcription.error === ON_DEVICE_MODEL_REQUIRED,
                     })).catch(() => undefined);
                 }
-                if (cloudRefused) {
+                if (yieldedToUser) {
+                    console.log('[Transcription] Gave the speech model to the person; the recording stays queued');
+                } else if (cloudRefused) {
                     // "Allow cloud AI?" answered with Cancel: a choice, not an error.
                     // What to do with the recording is asked once this flow is over.
                     const retryOptions: RetryTranscriptionOptions = {
@@ -6732,10 +6813,14 @@ export const NoteEditScreen = () => {
             setErrorModalVisible(true);
         } finally {
             if (earlyTranscribingShown) setTrackedIsTranscribing(false);
+            // Not finished here (an error midway): the next start finishes it from the journal.
+            if (intakeKey) releaseIntake(intakeKey);
             releaseRecordingLock?.();
             endKeepAlive();
             recordingFlowsInFlightRef.current--;
             setIsRecordingFlowActive(recordingFlowsInFlightRef.current > 0);
+            // Once unlocked: the background retry takes it up when the person's recording is done.
+            if (yieldedToUser) void requestPendingTranscriptionRetry('resume');
             afterFlow?.();
         }
     };
@@ -7690,14 +7775,20 @@ export const NoteEditScreen = () => {
             })).catch(() => undefined);
         };
         let sourceUri: string | undefined;
+        let yieldedToUser = false;
         try {
             sourceUri = options.segments?.length || handedOff ? undefined : await AudioService.readAudioFile(targetRecording.file_path, `transcription_${targetRecording.id}`);
             const transcription: MeetingTranscriptionResult | TranscriptionResult = handedOff ?? (options.segments?.length
                 ? await transcribeMeetingSegments(options.segments, onDeviceOnly, targetRecording.id, options.segmentsEncrypted, !options.silent)
-                : await transcribeAudio(sourceUri!, undefined, { onDeviceOnly, allowConsentPrompt: !options.silent, idempotencyKey: targetRecording.id, onMode: (mode) => setTranscribingOnDevice(mode === 'device') }));
+                : await transcribeAudio(sourceUri!, undefined, { onDeviceOnly, allowConsentPrompt: !options.silent, idempotencyKey: targetRecording.id, onMode: (mode) => setTranscribingOnDevice(mode === 'device'), yieldWhen: personLeftNote }));
 
             if (!transcription.success) {
                 setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
+                // Left the note and the person started a recording: it stays queued, not failed.
+                if (transcription.error === LOCAL_WHISPER_YIELDED) {
+                    yieldedToUser = true;
+                    return false;
+                }
                 const cloudRefused = isCloudRefusal(transcription);
                 await rememberFailure(transcription.error, transcription.httpStatus, cloudRefused);
                 if (cloudRefused) {
@@ -7708,6 +7799,8 @@ export const NoteEditScreen = () => {
                     }
                 } else if (!options.silent) {
                     if (transcription.error === ON_DEVICE_MODEL_REQUIRED) {
+                        // Nothing runs while the person decides: no "Transcribing" service meanwhile.
+                        keepAliveHold?.release();
                         promptOnDeviceModelRequired();
                     } else {
                         showPrettyQuotaNotification(
@@ -7725,6 +7818,11 @@ export const NoteEditScreen = () => {
             if (!text) {
                 if (userId) await removePendingTranscription(userId, targetRecording.note_id, targetRecording.id);
                 for (const segment of options.segments ?? []) await AudioService.deleteAudioFile(segment).catch(() => undefined);
+                // Said on the card too (services/silentRecordings), not only for a moment here.
+                if (!options.segments?.length) {
+                    await markRecordingSilent(targetRecording.file_path);
+                    setSilentMarks((count) => count + 1);
+                }
                 const message = t('voice.noSpeechDetected', 'No speech · recording saved');
                 setRecordingOutcomeStatus(targetRecording.id, message);
                 if (!options.silent) {
@@ -7817,6 +7915,8 @@ export const NoteEditScreen = () => {
             if (sourceUri) await FileSystem.deleteAsync(sourceUri, { idempotent: true }).catch(() => undefined);
             setTrackedIsTranscribing(false);
             setTranscribingRecordingId(null);
+            // Unlocked now: the background retry finishes it once the person's recording is done.
+            if (yieldedToUser) void requestPendingTranscriptionRetry('resume');
         }
     };
 

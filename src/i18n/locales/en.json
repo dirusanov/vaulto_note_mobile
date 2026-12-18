@@ -1604,7 +1604,8 @@
       "needsModel": "Audio saved · speech model needed",
       "queued": "Audio saved · open for text",
       "awaitingNote": "Text ready · open the note to add it",
-      "audioOnly": "Audio saved · no text yet"
+      "audioOnly": "Audio saved · no text yet",
+      "noSpeech": "No speech recognized · audio saved"
     },
     "note": {
       "waitingNetwork": "Waiting for network. The recording is saved on this phone; its text will appear once you’re online.",
