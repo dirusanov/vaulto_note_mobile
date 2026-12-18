@@ -48,6 +48,7 @@ import {
 } from 'react-native-reanimated';
 import { Synchronizable, createSynchronizable, runOnUISync } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
+import { createNativeLayerSync, NativeLayerSync } from './nativeLayerSync';
 import { ERASER_PRESSURE, InkLassoEvent, InkLiveHandle, InkLiveView, InkStrokeEvent, NATIVE_INK, takeUnfinishedInk } from '../../modules/ink-input';
 import {
     INK_TOOLS,
@@ -818,15 +819,22 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     // reach the gesture handler or this canvas until the pen lifts. It is told
     // the tool, the paper and the view's pan and zoom.
     const nativeInk = useRef<InkLiveHandle>(null);
+    // Diagnostics: finger touches in ink mode that the native layer let through to
+    // the canvas in a row (normally only the first finger of a pinch). Reset by a stroke.
+    const inkFallthroughs = useRef(0);
     const nativeExtras = useRef<{ blocked: boolean; invert: boolean; pages: number[] | null; keep: number[] | null }>({ blocked: false, invert: false, pages: null, keep: null });
-    const pushNativeConfig = useCallback(() => {
-        if (!NATIVE_INK) {
-            return;
+    // The view's pan and zoom, for the native layer to map the pen into the drawing.
+    const lastTransform = useRef<[number, number, number]>([0, PAGE_MARGIN, baseScale]);
+    const sendNativeState = useCallback((): Promise<unknown> | null => {
+        const handle = nativeInk.current;
+        if (!handle) {
+            return null;
         }
         const cfg = toolNow.current;
         const extras = nativeExtras.current;
         const spec = INK_TOOLS[cfg.tool] || INK_TOOLS.fountain;
-        nativeInk.current?.setConfig({
+        const [x, y, s] = lastTransform.current;
+        return Promise.all([handle.setConfig({
             // The select tool's lasso loop is drawn there too, under the pen.
             enabled: (cfg.mode === 'ink' || cfg.mode === 'select') && !extras.blocked,
             lasso: cfg.mode === 'select',
@@ -847,8 +855,21 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
             blend: inkBlend(cfg.tool, extras.invert),
             hoverColor: extras.invert && invertsInDark(cfg.tool) ? '#FFFFFF' : cfg.color,
             pages: extras.pages,
-        }).catch(() => undefined);
+        }), handle.setTransform(x, y, s)]);
     }, []);
+    // Sent again until the layer takes it: right after mount the native view may
+    // not exist yet, and a lost config left the layer disabled (see nativeLayerSync).
+    const nativeSyncRef = useRef<NativeLayerSync | null>(null);
+    if (!nativeSyncRef.current) {
+        nativeSyncRef.current = createNativeLayerSync(sendNativeState, { log: (message) => console.warn(message) });
+    }
+    const nativeSync = nativeSyncRef.current;
+    useEffect(() => () => nativeSync.cancel(), [nativeSync]);
+    const pushNativeConfig = useCallback(() => {
+        if (NATIVE_INK) {
+            nativeSync.push();
+        }
+    }, [nativeSync]);
     const setTool = useCallback((next: ToolConfig) => {
         toolNow.current = next;
         toolSync.setBlocking(next);
@@ -1115,6 +1136,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     // The native layer drew a stroke: the canvas takes it over, and tells the
     // layer to stop showing it once it is rendered here (see above).
     const handleInkBegin = useCallback((event: NativeSyntheticEvent<{ stylus: boolean }>) => {
+        inkFallthroughs.current = 0;
         if (event.nativeEvent.stylus && !stylusSeen.value) {
             stylusSeen.value = true;
             jsHandlersRef.current.onStylus();
@@ -1160,8 +1182,6 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         }
     );
 
-    // The view's pan and zoom, for the native layer to map the pen into the drawing.
-    const lastTransform = useRef<[number, number, number]>([0, PAGE_MARGIN, baseScale]);
     const sendTransform = useCallback((x: number, y: number, s: number) => {
         lastTransform.current = [x, y, s];
         nativeInk.current?.setTransform(x, y, s).catch(() => undefined);
@@ -1177,9 +1197,8 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
     const attachNativeInk = useCallback((handle: InkLiveHandle | null) => {
         nativeInk.current = handle;
         if (handle) {
+            // Config and transform together, retried until the view is mounted.
             pushNativeConfig();
-            const [x, y, s] = lastTransform.current;
-            handle.setTransform(x, y, s).catch(() => undefined);
         }
     }, [pushNativeConfig]);
 
@@ -1255,6 +1274,13 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
         onStylus, onErase, onEraseEnd, onTextTap, onUndo, onRedo, commitLive, finishTextDrag, setDragIndex,
         onLasso, finishMove, onBlockedTouch: () => onBlockedTouch?.(),
         onListenTap: (x: number, y: number, radius: number) => onListenTap?.(x, y, radius),
+        onInkFallthrough: () => {
+            inkFallthroughs.current += 1;
+            if (inkFallthroughs.current === 3) {
+                // Strokes are not being drawn: the native layer is missing, disabled or another view's.
+                console.warn(`[ink-native] 3 finger touches in ink mode reached the canvas without native ink (handle: ${nativeInk.current ? 'yes' : 'no'})`);
+            }
+        },
     };
     const jsHandlersRef = useRef(jsHandlers);
     jsHandlersRef.current = jsHandlers;
@@ -1336,6 +1362,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(({
                 // layer handed over for a scroll or zoom: it must not leave a dot.
                 if (NATIVE_INK && cfg.mode === 'ink' && !isStylus && !penErases) {
                     gestureMode.value = 'none';
+                    runOnJS(callJs)('onInkFallthrough');
                     return;
                 }
                 hover.value = { x: -100, y: -100, visible: false };

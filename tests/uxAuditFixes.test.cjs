@@ -244,3 +244,55 @@ test('an exactly-600dp window that arrives as 599.99997dp still counts as a tabl
     assert.strictEqual(isTabletWindow(599, 960), false);
     assert.strictEqual(isTabletWindow(411, 891), false);
 });
+
+// 2026-12-18: a drawing opened by a link while the app was on the list sometimes took
+// no strokes: the native ink layer's config was sent before its view was mounted and lost.
+test('native ink layer config is retried until the view takes it', async () => {
+    const { createNativeLayerSync } = require('../.test-build/uxAudit/drawing/nativeLayerSync.js');
+    const timers = [];
+    const logs = [];
+    let calls = 0;
+    let failUntil = 2;
+    const sync = createNativeLayerSync(() => {
+        calls += 1;
+        return calls <= failUntil ? Promise.reject(new Error('Unable to find the view')) : Promise.resolve();
+    }, { delays: [10, 20, 30], schedule: (run, ms) => { timers.push({ run, ms }); return timers.length; }, unschedule: () => undefined, log: (m) => logs.push(m) });
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    sync.push();
+    await flush();
+    assert.strictEqual(timers.length, 1);
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(timers.length, 1);
+    assert.strictEqual(timers[0].ms, 20);
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(calls, 3);
+    assert.strictEqual(timers.length, 0);
+    assert.ok(logs.some((m) => m.includes('after 2 failed')));
+
+    // A newer push supersedes a pending retry; cancel drops it.
+    calls = 0; failUntil = 99;
+    sync.push();
+    await flush();
+    const stale = timers.shift();
+    sync.push();
+    await flush();
+    stale.run();
+    assert.strictEqual(calls, 2);
+    sync.cancel();
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(calls, 2);
+
+    // Gives up after the last delay; nothing to send means nothing to retry.
+    const quiet = createNativeLayerSync(() => null, { schedule: () => assert.fail('no retry') });
+    quiet.push();
+    const doomed = createNativeLayerSync(() => Promise.reject(new Error('x')), { delays: [1], schedule: (run) => { timers.push({ run }); return 1; }, log: (m) => logs.push(m) });
+    doomed.push();
+    await flush();
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(timers.length, 0);
+    assert.ok(logs.some((m) => m.includes('gave up after 2 attempts')));
+});
