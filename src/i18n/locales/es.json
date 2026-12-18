@@ -1234,7 +1234,14 @@
     "lockedPlaceholder": "Inicia sesión o configura la IA para preguntar",
     "limitGeneric": "Se alcanzó un límite de uso, así que esta pregunta no tiene respuesta. Inténtalo más tarde.",
     "aiLimitDate": "El cupo de IA de este mes está agotado, así que esta pregunta no tiene respuesta. Se renueva el {{date}}.",
-    "aiLimit": "El cupo de IA de este mes está agotado, así que esta pregunta no tiene respuesta. Se renueva al inicio del próximo periodo."
+    "aiLimit": "El cupo de IA de este mes está agotado, así que esta pregunta no tiene respuesta. Se renueva al inicio del próximo periodo.",
+    "notFound": "Tus notas no parecen mencionar esto.",
+    "openTasksIntro": "Tareas pendientes en tus notas:",
+    "closestNotes": "Notas más cercanas",
+    "stopped": "Detenido",
+    "stop": "Detener",
+    "readingOnDevice": "Leyendo estas notas en el dispositivo…",
+    "fragmentsIntro": "Esto es lo que dicen tus notas. El modelo del dispositivo es demasiado pequeño para redactar respuestas; uno más grande sí puede."
   },
   "localAI": {
     "modelMissingTitle": "Descarga el modelo de IA",

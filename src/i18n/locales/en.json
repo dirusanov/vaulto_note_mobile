@@ -1233,7 +1233,14 @@
     "lockedPlaceholder": "Sign in or set up AI to ask",
     "limitGeneric": "A usage limit was reached, so this question was not answered. Try again later.",
     "aiLimitDate": "This month's AI allowance is used up, so this question was not answered. It resets on {{date}}.",
-    "aiLimit": "This month's AI allowance is used up, so this question was not answered. It resets at the start of your next period."
+    "aiLimit": "This month's AI allowance is used up, so this question was not answered. It resets at the start of your next period.",
+    "notFound": "Your notes don't seem to mention this.",
+    "openTasksIntro": "Open tasks in your notes:",
+    "closestNotes": "Closest notes",
+    "stopped": "Stopped",
+    "stop": "Stop",
+    "readingOnDevice": "Reading these notes on this device…",
+    "fragmentsIntro": "Here is what your notes say. The on-device model is too small to write answers; a larger one can."
   },
   "localAI": {
     "modelMissingTitle": "Download the AI model",

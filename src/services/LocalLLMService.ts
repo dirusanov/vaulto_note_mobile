@@ -49,8 +49,12 @@ type LlamaContext = {
         callback?: (data: unknown) => void
     ) => Promise<LlamaCompletionResult>;
     clearCache?: (clearData?: boolean) => Promise<void>;
+    stopCompletion?: () => Promise<void>;
     release: () => Promise<void>;
 };
+
+/** Thrown when a generation was stopped before it produced anything. */
+export const LOCAL_LLM_STOPPED = 'Local LLM generation stopped';
 
 type LlamaModule = {
     initLlama: (
@@ -358,9 +362,24 @@ export const deleteLocalLLMModel = async (key?: string): Promise<void> => {
     await FileSystem.deleteAsync(fileUri, { idempotent: true });
 };
 
+export interface LocalLLMGenerateOptions {
+    maxTokens?: number;
+    jsonSchema?: object;
+    /** Replaces the default "writing assistant" system prompt (Ask your notes has its own). */
+    systemPrompt?: string;
+    /** The text generated so far, after each token. */
+    onPartial?: (text: string) => void;
+    /**
+     * Stops the generation; the text so far is returned. Aborted while waiting for
+     * another generation, it never starts, so Improve or Find tasks waiting behind
+     * an abandoned question do not wait for it.
+     */
+    signal?: AbortSignal;
+}
+
 export const generateWithLocalLLM = async (
     prompt: string,
-    options?: { maxTokens?: number; jsonSchema?: object }
+    options?: LocalLLMGenerateOptions
 ): Promise<string> => {
     if (Platform.OS === 'web') {
         throw new Error('Local LLM is not supported in the browser');
@@ -390,13 +409,17 @@ export const generateWithLocalLLM = async (
     if (!activeContext || activeModelUri !== status.fileUri) {
         await releaseLocalWhisperContext().catch(() => undefined);
     }
+    const signal = options?.signal;
+    if (signal?.aborted) throw new Error(LOCAL_LLM_STOPPED);
     return withContextLock(async () => {
+        if (signal?.aborted) throw new Error(LOCAL_LLM_STOPPED);
         const context = await getReadyContext(status.fileUri);
         await context.clearCache?.(true).catch(() => undefined);
+        if (signal?.aborted) throw new Error(LOCAL_LLM_STOPPED);
 
         // Small models translate and embellish unless told not to, so the rules
         // that larger cloud models follow implicitly are spelled out here.
-        const systemInstruction = [
+        const systemInstruction = options?.systemPrompt ?? [
             'You are a careful writing assistant working on the user\'s private notes.',
             'Follow the instruction exactly and return only the requested output, without commentary.',
             'Write in the same language as the note; keep words in other languages as they are. Never translate unless asked.',
@@ -419,27 +442,52 @@ export const generateWithLocalLLM = async (
             ...(responseFormat ? { response_format: responseFormat } : {}),
         };
 
+        // llama.rn reports each token with the parsed text so far (`content`);
+        // the raw tokens are the fallback.
+        const onPartial = options?.onPartial;
+        let streamed = '';
+        const onToken = onPartial
+            ? (data: unknown) => {
+                const { token, content } = (data || {}) as { token?: unknown; content?: unknown };
+                if (typeof token === 'string') streamed += token;
+                const text = typeof content === 'string' && content ? content : streamed;
+                try {
+                    onPartial(text);
+                } catch {
+                    // A UI callback must not break the generation.
+                }
+            }
+            : undefined;
+        const stop = () => { void context.stopCompletion?.().catch(() => undefined); };
+        signal?.addEventListener('abort', stop);
+
         let result: LlamaCompletionResult;
         try {
-            result = await context.completion({
-                messages: [
-                    { role: 'system', content: systemInstruction },
-                    { role: 'user', content: prompt },
-                ],
-                ...sharedParams,
-                enable_thinking: false,
-            });
-        } catch (error) {
-            // Weights without a chat template (Phi-2 among them) reject the messages form.
-            result = await context.completion({
-                prompt: `${systemInstruction}\n\n${prompt}`,
-                ...sharedParams,
-            });
+            try {
+                result = await context.completion({
+                    messages: [
+                        { role: 'system', content: systemInstruction },
+                        { role: 'user', content: prompt },
+                    ],
+                    ...sharedParams,
+                    enable_thinking: false,
+                }, onToken);
+            } catch (error) {
+                if (signal?.aborted) throw new Error(LOCAL_LLM_STOPPED);
+                // Weights without a chat template (Phi-2 among them) reject the messages form.
+                streamed = '';
+                result = await context.completion({
+                    prompt: `${systemInstruction}\n\n${prompt}`,
+                    ...sharedParams,
+                }, onToken);
+            }
+        } finally {
+            signal?.removeEventListener('abort', stop);
         }
 
         const text = (result.content || result.text || '').trim();
         if (!text) {
-            throw new Error('Local LLM returned empty response');
+            throw new Error(signal?.aborted ? LOCAL_LLM_STOPPED : 'Local LLM returned empty response');
         }
 
         return text;

@@ -4,6 +4,7 @@
  * sent to the model as context. Deliberately dependency-free and language-agnostic:
  * a crude prefix stem copes with Russian/European inflection well enough.
  */
+import { crossLanguageForms, matchesForm, TermForm } from './crossLanguageTerms';
 
 export interface SearchableNote {
     id: string;
@@ -15,6 +16,8 @@ export interface SearchableNote {
 export interface RankedNote {
     id: string;
     score: number;
+    /** The share of the question's words found in the note, 0..1. */
+    coverage: number;
 }
 
 export interface NoteSource {
@@ -22,6 +25,10 @@ export interface NoteSource {
     id: string;
     title: string;
     excerpt: string;
+    /** False for a note added only because it is recent: no word of the question is in it. */
+    matched: boolean;
+    /** The share of the question's words found in the note, 0..1. */
+    coverage: number;
 }
 
 // Letters and digits of the scripts the app ships in (no \p{…}: Hermes support is not assumed).
@@ -30,31 +37,120 @@ const WORD_REGEX = /[0-9A-Za-zÀ-ɏͰ-ϿЀ-ӿ֐-׿؀-ۿऀ-ॿ぀-ヿ㐀-䶿一-
 const STOPWORDS = new Set([
     'the', 'and', 'for', 'what', 'when', 'where', 'who', 'how', 'did', 'does', 'was', 'were', 'are', 'about',
     'with', 'from', 'that', 'this', 'have', 'has', 'had', 'you', 'your', 'my', 'me', 'can', 'will', 'which', 'any', 'all',
+    'should', 'would', 'could', 'there', 'they', 'them', 'their', 'then', 'than', 'into', 'its', 'our', 'been', 'some',
     'что', 'как', 'где', 'когда', 'кто', 'это', 'для', 'про', 'или', 'мне', 'меня', 'мой', 'мои', 'моих', 'был', 'была',
     'были', 'есть', 'все', 'всё', 'какие', 'какой', 'какая', 'там', 'уже', 'еще', 'ещё', 'надо', 'нужно', 'мы', 'вы',
+    'этот', 'эта', 'эти', 'этой', 'этом', 'этого', 'этих', 'чтобы', 'если', 'будет', 'быть', 'тоже', 'также', 'моя',
+    'мою', 'моей', 'мое', 'моё', 'она', 'они', 'оно', 'него', 'нее', 'неё', 'них', 'нас', 'вас', 'чем', 'тут',
+    'why', 'whom', 'whose', 'кого', 'кому', 'чего', 'чему', 'какую', 'какое', 'каких', 'каким', 'каком', 'почему', 'зачем',
+]);
+
+// Two-letter words that carry no meaning in a question. Other two-letter words
+// are kept: abbreviations such as "ИИ", "PR", "UI" or "ДР" are often the whole point.
+const SHORT_STOPWORDS = new Set([
+    'на', 'по', 'не', 'ни', 'за', 'до', 'из', 'от', 'ну', 'же', 'ли', 'бы', 'то', 'он', 'мы', 'вы', 'ты', 'во', 'со',
+    'ко', 'об', 'их', 'им', 'ей', 'ее', 'уж', 'да', 'но', 'ок',
+    'is', 'in', 'on', 'at', 'to', 'of', 'do', 'it', 'be', 'an', 'or', 'if', 'so', 'up', 'by', 'me', 'my', 'we', 'us',
+    'am', 'as', 'no', 'he', 'go', 'oh', 'ok',
 ]);
 
 const STEM_LENGTH = 5;
 
 const stem = (word: string): string => (word.length > STEM_LENGTH + 1 ? word.slice(0, STEM_LENGTH) : word);
 
+// Endings a short word may change ("Маша"/"Маше", "банк"/"банке", "Грузия"/"Грузии",
+// "plan"/"plans"). Words longer than STEM_LENGTH + 1 are cut by `stem` instead.
+const SHORT_WORD_ENDINGS = new Set([
+    'ами', 'ями', 'ого', 'его', 'ому', 'ему', 'ыми', 'ими',
+    'ий', 'ый', 'ой', 'ей', 'ом', 'ем', 'ам', 'ям', 'ах', 'ях', 'ую', 'юю', 'ая', 'яя', 'ое', 'ые', 'ие',
+    'ов', 'ев', 'ии', 'ия', 'ию',
+    'а', 'я', 'ы', 'и', 'у', 'ю', 'е', 'о', 'ь', 'й',
+]);
+
+const wordBase = (word: string): string => {
+    if (word.length < 3 || /\d/.test(word)) return word;
+    // English: only a plural "s" ("plans" -> "plan"). Cutting "es" made "notes"
+    // match "not" and "times" match "Tim"; "bus", "gas", "class" stay whole.
+    if (/[a-z]$/.test(word)) return word.length >= 4 && /[^s]s$/.test(word) ? word.slice(0, -1) : word;
+    for (let size = 3; size >= 1; size -= 1) {
+        if (word.length - size >= 2 && SHORT_WORD_ENDINGS.has(word.slice(-size))) return word.slice(0, -size);
+    }
+    return word;
+};
+
 export const tokenize = (text: string): string[] =>
     ((text || '').toLowerCase().replace(/ё/g, 'е').match(WORD_REGEX) || []);
 
-export const queryTerms = (question: string): string[] => {
-    const terms = tokenize(question)
-        .filter((word) => word.length >= 3 || /\d/.test(word))
-        .filter((word) => !STOPWORDS.has(word))
-        .map(stem);
-    return Array.from(new Set(terms));
+interface QueryTerm {
+    term: string;
+    // Numbers and two-letter words match whole words only: "3" is not "30", "PR" not "project".
+    exact: boolean;
+    // A short word also matches its other endings (null for words cut by `stem`).
+    base: string | null;
+    // A Cyrillic word spelled in Latin letters: "Кате" finds "Kate", "менторы" finds
+    // "mentor" in a note written in English (null when there is none).
+    latin: string | null;
+    // The same concept in other words and languages: "стоматолога" also finds
+    // "dentist", "appointment" finds "приём" (see crossLanguageTerms).
+    forms: TermForm[];
+}
+
+const CYRILLIC_TO_LATIN: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
+    н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh',
+    щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
 };
 
-const countStemHits = (tokens: string[], term: string): number => {
-    let hits = 0;
-    for (const token of tokens) {
-        if (token.startsWith(term)) hits += 1;
+// Short words are left alone: "кот" spelled "kot" would only find noise, and
+// "день" spelled "den" found "dentist" (a birthday question got the dentist note).
+const latinSpelling = (term: string): string | null => {
+    if (term.length < 4 || !/^[а-я]+$/.test(term)) return null;
+    const latin = term.split('').map((letter) => CYRILLIC_TO_LATIN[letter] ?? '').join('');
+    return latin.length >= 4 ? latin : null;
+};
+
+const parseQuery = (question: string): QueryTerm[] => {
+    const terms = new Map<string, QueryTerm>();
+    for (const word of tokenize(question)) {
+        const hasDigit = /\d/.test(word);
+        if (!hasDigit && (word.length < 2 || STOPWORDS.has(word) || SHORT_STOPWORDS.has(word))) continue;
+        const term = stem(word);
+        if (terms.has(term)) continue;
+        const exact = hasDigit || word.length <= 2;
+        terms.set(term, {
+            term,
+            exact,
+            base: exact || term !== word ? null : wordBase(word),
+            latin: exact ? null : latinSpelling(term),
+            forms: exact ? [] : crossLanguageForms(word, wordBase),
+        });
     }
-    return hits;
+    return Array.from(terms.values());
+};
+
+export const queryTerms = (question: string): string[] => parseQuery(question).map((entry) => entry.term);
+
+const tokenMatches = (token: string, term: QueryTerm): boolean => {
+    if (term.exact) return token === term.term;
+    if (token.startsWith(term.term)) return true;
+    if (term.latin !== null && token.startsWith(term.latin)) return true;
+    // The cheap prefix check first: most words of a note share nothing with the question.
+    if (term.base !== null && token.startsWith(term.base) && wordBase(token) === term.base) return true;
+    for (let index = 0; index < term.forms.length; index += 1) {
+        if (matchesForm(token, term.forms[index], wordBase)) return true;
+    }
+    return false;
+};
+
+const NO_MATCH: number[] = [];
+
+/** Indexes of the query terms a word matches. */
+const termMatcher = (terms: QueryTerm[]): ((token: string) => number[]) => (token) => {
+    let matched = NO_MATCH;
+    for (let index = 0; index < terms.length; index += 1) {
+        if (tokenMatches(token, terms[index])) matched = matched === NO_MATCH ? [index] : [...matched, index];
+    }
+    return matched;
 };
 
 /**
@@ -62,47 +158,96 @@ const countStemHits = (tokens: string[], term: string): number => {
  * `limit`, so broad questions ("what did I do this week?") still get context.
  */
 export const rankNotesForQuestion = (notes: SearchableNote[], question: string, limit = 6): RankedNote[] => {
-    const terms = queryTerms(question);
+    const terms = parseQuery(question);
     const byRecency = [...notes].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     if (terms.length === 0) {
-        return byRecency.slice(0, limit).map((note) => ({ id: note.id, score: 0 }));
+        return byRecency.slice(0, limit).map((note) => ({ id: note.id, score: 0, coverage: 0 }));
     }
+    const recencyRank = new Map(byRecency.map((note, index) => [note.id, index]));
+    const matches = termMatcher(terms);
     const scored = notes.map((note) => {
-        const titleTokens = tokenize(note.title);
-        const bodyTokens = tokenize(note.text);
+        const inTitle = new Array<boolean>(terms.length).fill(false);
+        const bodyHitCounts = new Array<number>(terms.length).fill(0);
+        for (const token of tokenize(note.title)) {
+            const found = matches(token);
+            for (let i = 0; i < found.length; i += 1) inTitle[found[i]] = true;
+        }
+        for (const token of tokenize(note.text)) {
+            const found = matches(token);
+            for (let i = 0; i < found.length; i += 1) bodyHitCounts[found[i]] += 1;
+        }
         let score = 0;
         let matchedTerms = 0;
-        for (const term of terms) {
-            const titleHits = countStemHits(titleTokens, term);
-            const bodyHits = Math.min(countStemHits(bodyTokens, term), 5);
-            if (titleHits + bodyHits > 0) matchedTerms += 1;
-            score += titleHits * 3 + bodyHits;
+        for (let index = 0; index < terms.length; index += 1) {
+            const bodyHits = Math.min(bodyHitCounts[index], 4);
+            if (!inTitle[index] && bodyHits === 0) continue;
+            matchedTerms += 1;
+            // Repeats add little: a long note that says one word forty times must
+            // not outrank a short one that answers the whole question.
+            score += (inTitle[index] ? 3 : 0) + (bodyHits > 0 ? 1 + (bodyHits - 1) / 3 : 0);
         }
-        // Covering more of the question matters more than repeating one word.
-        score *= 1 + matchedTerms / terms.length;
-        return { id: note.id, score };
+        // Covering more of the question matters more than repeating one word,
+        // even in the title: "Budget log" with "budget" on every line must not
+        // beat a short note with the Lisbon trip budget.
+        const coverage = matchedTerms / terms.length;
+        score *= (1 + coverage) ** 2;
+        return { id: note.id, score, coverage };
     });
-    const matched = scored.filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score);
+    const matched = scored
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score || (recencyRank.get(a.id) ?? 0) - (recencyRank.get(b.id) ?? 0));
     // Word matching misses notes that answer without sharing a word (a grocery list
     // for "what should I buy?"), so free slots go to the most recent other notes.
     const matchedIds = new Set(matched.map((entry) => entry.id));
     const fill = byRecency
         .filter((note) => !matchedIds.has(note.id))
-        .map((note) => ({ id: note.id, score: 0 }));
+        .map((note) => ({ id: note.id, score: 0, coverage: 0 }));
     return [...matched, ...fill].slice(0, limit);
 };
 
-/** The part of a note around its first match, so long notes still contribute the relevant bit. */
+/**
+ * The part of a note that covers most of the question, so long notes still
+ * contribute the relevant bit (a meeting log mentions "budget" in every item,
+ * the decision is in the summary at the end).
+ */
 export const excerptForQuestion = (text: string, question: string, maxChars = 1500): string => {
     const clean = (text || '').replace(/\s+\n/g, '\n').trim();
     if (clean.length <= maxChars) return clean;
     const lower = clean.toLowerCase().replace(/ё/g, 'е');
-    let first = -1;
-    for (const term of queryTerms(question)) {
-        const at = lower.indexOf(term);
-        if (at >= 0 && (first < 0 || at < first)) first = at;
+    const terms = parseQuery(question);
+    const hits: { at: number; term: number }[] = [];
+    if (lower.length === clean.length && terms.length > 0) {
+        const matches = termMatcher(terms);
+        const words = new RegExp(WORD_REGEX.source, 'g');
+        let found: RegExpExecArray | null;
+        while ((found = words.exec(lower)) && hits.length < 2000) {
+            for (const term of matches(found[0])) hits.push({ at: found.index, term });
+        }
     }
-    const start = first < 0 ? 0 : Math.max(0, first - Math.floor(maxChars / 4));
+    const lead = Math.floor(maxChars / 4);
+    let start = 0;
+    let best = -1;
+    // Windows start a little before each match; the one covering the most
+    // different words wins (the earliest on a tie). Hits are in text order, so
+    // both window edges only move forward.
+    const inWindow = new Array<number>(terms.length).fill(0);
+    let covered = 0;
+    let head = 0;
+    let tail = 0;
+    for (const anchor of hits) {
+        const from = Math.max(0, anchor.at - lead);
+        const to = from + maxChars - 20;
+        for (; head < hits.length && hits[head].at < to; head += 1) {
+            if (inWindow[hits[head].term]++ === 0) covered += 1;
+        }
+        for (; tail < head && hits[tail].at < from; tail += 1) {
+            if (--inWindow[hits[tail].term] === 0) covered -= 1;
+        }
+        if (covered > best) {
+            best = covered;
+            start = from;
+        }
+    }
     const slice = clean.slice(start, start + maxChars);
     return `${start > 0 ? '… ' : ''}${slice}${start + maxChars < clean.length ? ' …' : ''}`;
 };
@@ -115,6 +260,7 @@ export const buildNoteSources = (
 ): NoteSource[] => {
     const byId = new Map(notes.map((note) => [note.id, note]));
     const sources: NoteSource[] = [];
+    const seen = new Set<string>();
     let used = 0;
     for (const ranked of rankNotesForQuestion(notes, question, limit)) {
         const note = byId.get(ranked.id);
@@ -122,8 +268,13 @@ export const buildNoteSources = (
         const budget = Math.min(perNoteChars, totalChars - used);
         if (budget < 200) break;
         const excerpt = excerptForQuestion(note.text, question, budget);
-        if (!excerpt) continue;
-        sources.push({ index: sources.length + 1, id: note.id, title: note.title, excerpt });
+        // A note may be just a title ("Call the bank about the card").
+        if (!excerpt && !note.title.trim()) continue;
+        // Copies of one note (a sync conflict, a note pasted twice) would only take up room.
+        const key = `${note.title.trim().toLowerCase()}\n${excerpt}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        sources.push({ index: sources.length + 1, id: note.id, title: note.title, excerpt, matched: ranked.score > 0, coverage: ranked.coverage });
         used += excerpt.length;
     }
     return sources;
