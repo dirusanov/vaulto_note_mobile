@@ -65,6 +65,10 @@ object ShareIntentStore {
         if (isAudioType(type)) {
             @Suppress("DEPRECATION")
             val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            // Our own "Send audio recording" offers Vaulto in the chooser too: picking
+            // it would import the recording again as a new note (and transcribe it
+            // again). A file from our own FileProvider is never a new recording.
+            if (uri?.authority?.startsWith(context.packageName + ".") == true) return
             // Copying a large file must not block the UI thread (ANR).
             Thread {
                 val path = try {
