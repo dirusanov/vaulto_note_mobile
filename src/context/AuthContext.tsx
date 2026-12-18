@@ -100,8 +100,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
                 && existingLocalUserId === provisionalUserId
                 && provisionalUserId !== guestData.user_id;
             if (adoptProvisional) {
-                await migrateGuestData(provisionalUserId as string, guestData.user_id);
+                // New writes go to the guest from now on, so none can land under
+                // the old id after the move below (a shared recording saving
+                // while the session arrives); reads fall back (getNoteById).
                 noteLocalOwnerAdopted(provisionalUserId as string, guestData.user_id);
+                await migrateGuestData(provisionalUserId as string, guestData.user_id);
             }
             if (!shouldPreserveLocalUserId || adoptProvisional) {
                 await storage.setUserId(guestData.user_id);

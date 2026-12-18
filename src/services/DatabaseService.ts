@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { currentLocalOwner } from '../utils/localOwner';
+import { currentLocalOwner, localOwnerAliases } from '../utils/localOwner';
 import * as SQLite from 'expo-sqlite';
 import { Note, NoteImprovement, VoiceRecording } from '../api/notes';
 import { decrypt, encrypt, encryptForDevice, getCryptoMode, isMasterCiphertext, isDeviceCiphertext } from '../crypto/encryption';
@@ -665,7 +665,9 @@ export const saveNoteLocal = async (
                     content_updated_at=COALESCE(?, notes.content_updated_at, excluded.content_updated_at)
                 `,
                 [
-                    note.id, userId, encryptedTitle || '', encryptedContent,
+                    // The owner as of the write, not as of the call: the guest session
+                    // may have adopted this provisional id while the note was encrypted.
+                    note.id, currentLocalOwner(userId), encryptedTitle || '', encryptedContent,
                     note.created_at || new Date().toISOString(), updatedAt,
                     note.audio_file_path || null, note.audio_duration || 0,
                     encryptedTranscription || null, note.has_audio ? 1 : 0, note.is_pinned ? 1 : 0,
@@ -1003,6 +1005,28 @@ const processNotes = async (
 
 export const getNoteById = async (userId: string, id: string): Promise<Note | null> => {
     userId = currentLocalOwner(userId);
+    const found = await readNoteById(userId, id);
+    if (found || Platform.OS === 'web') return found;
+    // A write that began under a provisional id can land there just after the
+    // guest adopted it: move it now instead of answering "Note not found".
+    for (const alias of localOwnerAliases(userId)) {
+        if (!(await countNotesById(alias, id))) continue;
+        await migrateGuestData(alias, userId);
+        return readNoteById(userId, id);
+    }
+    return null;
+};
+
+const countNotesById = async (userId: string, id: string): Promise<number> => {
+    try {
+        const rows = await withDbRetry('find note owner', (database) => database.getAllAsync<{ id: string }>(
+            'SELECT id FROM notes WHERE id = ? AND user_id = ?', [id, userId],
+        ));
+        return rows.length;
+    } catch { return 0; }
+};
+
+const readNoteById = async (userId: string, id: string): Promise<Note | null> => {
     if (Platform.OS === 'web') {
         const allNotes = await getNotesLocal(userId);
         return allNotes.find(n => n.id === id) || null;
@@ -1373,7 +1397,7 @@ export const saveVoiceRecordingLocal = async (userId: string, recording: VoiceRe
             database.runAsync(
                 `INSERT INTO voice_recordings (id, note_id, user_id, file_path, duration, transcription, created_at, iso_code, timings)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, file_path=excluded.file_path, transcription=excluded.transcription, iso_code=excluded.iso_code, timings=COALESCE(excluded.timings, voice_recordings.timings)`,
-                [recording.id, recording.note_id, userId, recording.file_path, recording.duration, transcript, recording.created_at, recording.iso_code || null, timings]
+                [recording.id, recording.note_id, currentLocalOwner(userId), recording.file_path, recording.duration, transcript, recording.created_at, recording.iso_code || null, timings]
             )
         ));
     } catch (e) { throw e; }

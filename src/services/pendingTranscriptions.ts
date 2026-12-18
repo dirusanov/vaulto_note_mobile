@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { currentLocalOwner } from '../utils/localOwner';
 
 export type PendingTranscription = { noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean };
 const PREFIX = 'vaulto_pending_transcriptions_v1:';
@@ -9,6 +10,8 @@ const serialized = <T>(operation: () => Promise<T>): Promise<T> => {
     writes = result.catch(() => undefined);
     return result;
 };
+// Each operation goes by the owner when it runs: a recording queued under a
+// provisional id while the guest session adopted it must not be left behind.
 const read = async (userId: string): Promise<PendingTranscription[]> => {
     const raw = await AsyncStorage.getItem(PREFIX + userId);
     if (!raw) return [];
@@ -21,15 +24,17 @@ const read = async (userId: string): Promise<PendingTranscription[]> => {
 
 // Only identifiers are stored here; audio and transcript stay in encrypted storage.
 export const enqueuePendingTranscription = (userId: string, job: PendingTranscription): Promise<void> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const items = await read(userId);
     const next = items.filter((item) => item.recordingId !== job.recordingId || item.noteId !== job.noteId);
     await AsyncStorage.setItem(PREFIX + userId, JSON.stringify([...next, job]));
 });
 
 export const getPendingTranscriptions = (userId: string, noteId?: string): Promise<PendingTranscription[]> =>
-    serialized(async () => (await read(userId)).filter((item) => noteId === undefined || item.noteId === noteId));
+    serialized(async () => (await read(currentLocalOwner(userId))).filter((item) => noteId === undefined || item.noteId === noteId));
 
 export const removePendingTranscription = (userId: string, noteId: string, recordingId: string): Promise<void> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const items = (await read(userId)).filter((item) => item.noteId !== noteId || item.recordingId !== recordingId);
     if (items.length) await AsyncStorage.setItem(PREFIX + userId, JSON.stringify(items));
     else await AsyncStorage.removeItem(PREFIX + userId);
