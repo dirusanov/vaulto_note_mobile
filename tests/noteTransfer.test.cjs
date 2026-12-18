@@ -46,11 +46,108 @@ test('export summary counts what goes in the ZIP and what is skipped', () => {
         { text: 'undo', pending_delete: true },
         { text: '' },
     ], hasText);
-    assert.deepStrictEqual(s, { exportable: 3, skippedProtected: 1, skippedLocked: 1, withAudio: 1, withOtherVersions: 1 });
+    assert.deepStrictEqual(s, {
+        exportable: 3, skippedProtected: 1, skippedLocked: 1, withAudio: 1, withOtherVersions: 1,
+        drawings: 0, voiceOnly: 0, skippedNoContent: 1,
+    });
 });
 
 test('all notes protected: nothing exportable, and the reason is counted (not "no notes")', () => {
     const s = f.summarizeExport([{ text: 'x', is_protected: true }, { text: 'y', is_protected: true }], (n) => !!n.text);
     assert.strictEqual(s.exportable, 0);
     assert.strictEqual(s.skippedProtected, 2);
+    assert.strictEqual(f.exportChoice(s, 0).nothing, 'unreadable');
+});
+
+// Exploratory QA 2026-12-17 (P3): only voice notes without text, or only
+// drawings, were reported as "There are no notes to export."
+const content = {
+    hasText: (n) => !!n.text,
+    drawings: (n) => n.drawings || 0,
+    hasRecording: (n) => !!n.rec,
+};
+
+test('voice notes without text are counted and offered as recordings, not "no notes"', () => {
+    const s = f.summarizeExport([{ text: '', has_audio: true, rec: true }, { text: '', has_audio: true, rec: true }], content);
+    assert.strictEqual(s.exportable, 0);
+    assert.strictEqual(s.voiceOnly, 2);
+    assert.deepStrictEqual(f.exportChoice(s, 2), { plain: false, withAudio: true, nothing: null });
+});
+
+test('a voice note whose recording is not on this device is skipped with a reason', () => {
+    const s = f.summarizeExport([{ text: '', has_audio: true, rec: false }], content);
+    assert.strictEqual(s.voiceOnly, 0);
+    assert.strictEqual(s.skippedNoContent, 1);
+    assert.deepStrictEqual(f.exportChoice(s, 0), { plain: false, withAudio: false, nothing: 'noContent' });
+});
+
+test('has_audio stands for a recording when the caller does not know the files', () => {
+    const s = f.summarizeExport([{ text: '', has_audio: true }, { text: '' }], (n) => !!n.text);
+    assert.strictEqual(s.voiceOnly, 1);
+    assert.strictEqual(s.skippedNoContent, 1);
+});
+
+test('drawings are exported as pictures, a drawing-only note too', () => {
+    const s = f.summarizeExport([
+        { text: '', drawings: 2 },
+        { text: 'with sketch', drawings: 1 },
+        { text: '', drawings: 1, is_protected: true },
+    ], content);
+    assert.strictEqual(s.exportable, 1);
+    assert.strictEqual(s.drawings, 3);
+    assert.strictEqual(s.skippedNoContent, 0);
+    assert.strictEqual(s.skippedProtected, 1);
+    assert.deepStrictEqual(f.exportChoice(s, 0), { plain: true, withAudio: false, nothing: null });
+});
+
+test('"no notes" only when there are none', () => {
+    assert.strictEqual(f.exportChoice(f.summarizeExport([], content), 0).nothing, 'empty');
+    assert.strictEqual(f.exportChoice(f.summarizeExport([{ text: 'x', deleted: true }], content), 0).nothing, 'empty');
+    assert.strictEqual(f.exportChoice(f.summarizeExport([{ text: '' }], content), 0).nothing, 'noContent');
+    // A protected note plus an empty one: the empty one is the reason to explain too.
+    assert.strictEqual(f.exportChoice(f.summarizeExport([{ text: 'x', is_protected: true }, { text: '' }], content), 0).nothing, 'noContent');
+    const mixed = f.summarizeExport([{ text: 'a' }, { text: '', rec: true }], content);
+    assert.deepStrictEqual(f.exportChoice(mixed, 1), { plain: true, withAudio: true, nothing: null });
+});
+
+test('audio file names: title and local date, safe characters, fallback', () => {
+    const noon = new Date(2026, 11, 17, 12, 0, 0).toISOString();
+    assert.strictEqual(f.audioFileBaseName('Standup: Q4 / plan?', noon), 'Standup Q4 plan 2026-12-17');
+    assert.strictEqual(f.audioFileBaseName('Встреча с Анной', noon), 'Встреча с Анной 2026-12-17');
+    assert.strictEqual(f.audioFileBaseName('  ...  ', noon), 'Vaulto recording 2026-12-17');
+    assert.strictEqual(f.audioFileBaseName('Idea', undefined), 'Idea');
+    assert.strictEqual(f.audioFileBaseName('Idea', 'not a date'), 'Idea');
+    assert.ok(f.audioFileBaseName('x'.repeat(200), noon).length <= 60 + 11);
+    assert.ok(!/[\\/:*?"<>|]/.test(f.audioFileBaseName('a\\b/c:d*e?f"g<h>i|j', noon)));
+});
+
+test('a note\'s recordings: own first, then added ones oldest first, no duplicates', () => {
+    const files = f.pickNoteAudioFiles({
+        mainPath: 'file:///data/audio/a.m4a',
+        recordings: [
+            { file_path: '/data/audio/c.m4a', created_at: '2026-12-17T10:05:00Z' },
+            { file_path: '/data/audio/b.ogg', created_at: '2026-12-17T10:01:00Z' },
+            { file_path: '/data//audio/a.m4a', created_at: '2026-12-17T10:00:00Z' },
+        ],
+        embeddedPaths: ['/data/audio/c.m4a', 'data/audio/d.m4a', null, ''],
+    });
+    assert.deepStrictEqual(files, ['file:///data/audio/a.m4a', '/data/audio/b.ogg', '/data/audio/c.m4a', 'data/audio/d.m4a']);
+    assert.deepStrictEqual(f.pickNoteAudioFiles({}), []);
+    assert.deepStrictEqual(f.pickNoteAudioFiles({ embeddedPaths: ['/x.m4a'] }), ['/x.m4a']);
+});
+
+test('audio entry names: single, numbered parts, unique across notes', () => {
+    assert.deepStrictEqual(f.audioEntryNames('Call 2026-12-17', ['m4a']), ['Call 2026-12-17.m4a']);
+    const used = new Set();
+    assert.deepStrictEqual(f.audioEntryNames('Call', ['m4a', '.OGG'], used), ['Call - 1.m4a', 'Call - 2.ogg']);
+    assert.deepStrictEqual(f.audioEntryNames('Call', ['m4a'], used), ['Call.m4a']);
+    assert.deepStrictEqual(f.audioEntryNames('call', ['m4a'], used), ['call (2).m4a']);
+});
+
+test('audio size estimate from stored size and its label', () => {
+    assert.strictEqual(f.estimatedAudioBytes(8_000_000), 3_000_000);
+    assert.strictEqual(f.estimatedAudioBytes(0), 0);
+    assert.strictEqual(f.formatApproxSize(500_000), '<1 MB');
+    assert.strictEqual(f.formatApproxSize(12 * 1024 * 1024), '12 MB');
+    assert.strictEqual(f.formatApproxSize(1.4 * 1024 * 1024 * 1024), '1.4 GB');
 });

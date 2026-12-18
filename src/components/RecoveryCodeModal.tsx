@@ -5,11 +5,11 @@ import {
     View,
     TouchableOpacity,
     ScrollView,
-    Share,
     Platform,
     Linking,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { shareText } from '../services/shareText';
 import { useTranslation } from 'react-i18next';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
@@ -58,7 +58,7 @@ export const RecoveryCodeModal: React.FC<RecoveryCodeModalProps> = ({
     const handleShare = async () => {
         if (!recoveryCode) return;
         try {
-            await Share.share({ message: recoveryCode });
+            await shareText(recoveryCode);
         } catch {
             // dismissed
         }

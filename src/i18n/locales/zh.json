@@ -876,7 +876,10 @@
       "copyMarkdown": "复制为 Markdown",
       "sendText": "发送文本…",
       "markdownFile": "以 Markdown 文件发送…",
-      "image": "以图片发送…"
+      "image": "以图片发送…",
+      "audio": "发送录音…",
+      "audioMissing": "此设备上还没有这段录音。请先打开一次以下载，然后重试。",
+      "audioFailed": "无法准备录音。"
     }
   },
   "voice": {
@@ -1369,10 +1372,16 @@
     "exportDesc": "Markdown 文件打包为 ZIP",
     "importDesc": ".md、.txt、.zip 或 Google Keep（Takeout）",
     "exportSummaryCount": "ZIP 中的笔记：{{count}} 条，为应用中当前显示版本的 Markdown 文本。",
-    "exportSummaryExcluded": "不包含：录音、手绘以及笔记的其他版本。它们仍保留在应用中。",
+    "exportSummaryExcluded": "不包含：录音以及笔记的其他版本。它们仍保留在应用中。",
     "exportSkippedProtectedCount": "已跳过受保护的笔记：{{count}} 条。它们绝不会以未加密形式离开设备。",
     "exportSkippedLockedCount": "已跳过此设备上尚未解锁的笔记：{{count}} 条。",
-    "exportNothingReadable": "没有可导出的内容：所有笔记均受保护或尚未在此设备上解锁。"
+    "exportNothingReadable": "没有可导出的内容：所有笔记均受保护或尚未在此设备上解锁。",
+    "exportAudioOption": "此设备上的录音：{{count}} 个，约 {{size}}。只有选择“包含录音”时才会加入。笔记的其他版本保留在应用中。",
+    "exportWithAudio": "包含录音（{{size}}）",
+    "exportDrawingsCount": "手绘：{{count}} 个，以 PNG 图片保存在 drawings 文件夹中。",
+    "exportVoiceOnlyCount": "没有文字的语音笔记：{{count}} 条。它们没有可写出的文字，只能通过“包含录音”导出录音。",
+    "exportSkippedNoContentCount": "已跳过此设备上没有文字、手绘或录音的笔记：{{count}} 条。",
+    "exportNothingWritable": "暂时没有可导出的内容。"
   },
   "notify": {
     "remindersChannel": "任务提醒",

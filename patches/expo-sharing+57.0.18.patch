@@ -1,0 +1,100 @@
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
+index 69ccba6..363939c 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
+@@ -1,8 +1,10 @@
+ package expo.modules.sharing
+ 
++import android.content.ComponentName
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
++import android.os.Parcelable
+ import android.net.Uri
+ import androidx.core.content.FileProvider
+ import expo.modules.core.errors.InvalidArgumentException
+@@ -17,7 +19,9 @@ import java.net.URLConnection
+ class SharingModule : Module() {
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+-  private var pendingPromise: Promise? = null
++  @Volatile private var pendingPromise: Promise? = null
++  // Vaulto: whether our activity went to the background since the chooser opened.
++  @Volatile private var leftForChooser = false
+ 
+   override fun definition() = ModuleDefinition {
+     Name("ExpoSharing")
+@@ -36,10 +40,15 @@ class SharingModule : Module() {
+         val mimeType = params.mimeType
+           ?: URLConnection.guessContentTypeFromName(fileToShare.name)
+           ?: "*/*"
+-        val intent = Intent.createChooser(
+-          createSharingIntent(contentUri, mimeType),
+-          params.dialogTitle
+-        )
++        val sharingIntent = createSharingIntent(contentUri, mimeType)
++        val intent = Intent.createChooser(sharingIntent, params.dialogTitle)
++        // Vaulto: our own app accepts shared audio and text, so the chooser offered
++        // Vaulto itself. Picking it imported the file again and left this request
++        // unresolved. Keep our own components out of the list.
++        val ownComponents = ownShareTargets(sharingIntent)
++        if (ownComponents.isNotEmpty()) {
++          intent.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, ownComponents)
++        }
+         val resInfoList = context.packageManager.queryIntentActivities(
+           intent,
+           PackageManager.MATCH_DEFAULT_ONLY
+@@ -48,6 +57,7 @@ class SharingModule : Module() {
+           val packageName = it.activityInfo.packageName
+           context.grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+         }
++        leftForChooser = false
+         pendingPromise = promise
+         appContext.throwingActivity.startActivityForResult(intent, REQUEST_CODE)
+       } catch (e: InvalidArgumentException) {
+@@ -83,6 +93,24 @@ class SharingModule : Module() {
+         pendingPromise = null
+       }
+     }
++
++    // Vaulto: Android does not always deliver the chooser's result (for example when
++    // the target is this very app, launched singleTask). Without it every later share
++    // failed with "Another share request is being processed". Once our activity is
++    // back in front after the chooser, the share is over either way: settle it.
++    OnActivityEntersBackground {
++      if (pendingPromise != null) {
++        leftForChooser = true
++      }
++    }
++
++    OnActivityEntersForeground {
++      if (leftForChooser) {
++        leftForChooser = false
++        pendingPromise?.resolve(null)
++        pendingPromise = null
++      }
++    }
+   }
+ 
+   @Throws(InvalidArgumentException::class)
+@@ -113,6 +141,20 @@ class SharingModule : Module() {
+       .contains(FilePermissionService.Permission.READ)
+   }
+ 
++  /** Vaulto: this app's own activities that would accept [sharingIntent]. */
++  private fun ownShareTargets(sharingIntent: Intent): Array<Parcelable> {
++    val ownPackage = context.packageName
++    return try {
++      context.packageManager.queryIntentActivities(sharingIntent, 0)
++        .map { it.activityInfo }
++        .filter { it.packageName == ownPackage }
++        .map { ComponentName(it.packageName, it.name) as Parcelable }
++        .toTypedArray()
++    } catch (e: Exception) {
++      emptyArray()
++    }
++  }
++
+   private fun createSharingIntent(uri: Uri, mimeType: String?) =
+     Intent(Intent.ACTION_SEND).apply {
+       putExtra(Intent.EXTRA_STREAM, uri)

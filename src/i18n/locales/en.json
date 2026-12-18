@@ -879,7 +879,10 @@
       "copyMarkdown": "Copy as Markdown",
       "sendText": "Send text…",
       "markdownFile": "Send as Markdown file…",
-      "image": "Send as image…"
+      "image": "Send as image…",
+      "audio": "Send recording…",
+      "audioMissing": "The recording is not on this device yet. Open it once to download it, then try again.",
+      "audioFailed": "Could not prepare the recording."
     }
   },
   "voice": {
@@ -1379,10 +1382,16 @@
     "exportDesc": "Markdown files in a ZIP",
     "importDesc": ".md, .txt, .zip or Google Keep (Takeout)",
     "exportSummaryCount": "Notes in the ZIP: {{count}}, as Markdown text of the version shown in the app.",
-    "exportSummaryExcluded": "Not included: recordings, drawings and other versions of notes. They stay in the app.",
+    "exportSummaryExcluded": "Not included: recordings and other versions of notes. They stay in the app.",
     "exportSkippedProtectedCount": "Protected notes skipped: {{count}}. They never leave the device unencrypted.",
     "exportSkippedLockedCount": "Notes not unlocked on this device skipped: {{count}}.",
-    "exportNothingReadable": "Nothing can be exported: every note is protected or not unlocked on this device."
+    "exportNothingReadable": "Nothing can be exported: every note is protected or not unlocked on this device.",
+    "exportAudioOption": "Recordings on this device: {{count}}, about {{size}}. They are added only with “With recordings”. Other versions of notes stay in the app.",
+    "exportWithAudio": "With recordings ({{size}})",
+    "exportDrawingsCount": "Drawings: {{count}}, as PNG pictures in the drawings folder.",
+    "exportVoiceOnlyCount": "Voice notes without text: {{count}}. They have no text to write, so only their recordings can be exported, with “With recordings”.",
+    "exportSkippedNoContentCount": "Notes with no text, drawing or recording on this device skipped: {{count}}.",
+    "exportNothingWritable": "Nothing can be exported yet."
   },
   "notify": {
     "remindersChannel": "Task reminders",

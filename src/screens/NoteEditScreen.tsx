@@ -16,7 +16,6 @@ import {
     TouchableWithoutFeedback,
     Keyboard,
     Dimensions,
-    Share,
     Animated,
     AppState,
     Linking,
@@ -27,6 +26,7 @@ import * as Sharing from 'expo-sharing';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Sound } from '../services/audioPlayback';
+import { shareText } from '../services/shareText';
 import { captureRef } from 'react-native-view-shot';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -99,6 +99,8 @@ import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudio
 import { watchTranscriptionForResume } from '../services/transcriptionResume';
 import { getCryptoMode } from '../crypto/encryption';
 import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal, getNoteById, noteHasVoiceRecordings } from '../services/DatabaseService';
+import { shareNoteAudio } from '../services/notesTransfer';
+import { pickNoteAudioFiles } from '../utils/noteTransferFormat';
 import { getLocalLLMModelStatus, isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
 import { Note, NotePrivacy, StorageScope, VoiceRecording } from '../api/notes';
 import * as Haptics from 'expo-haptics';
@@ -1187,10 +1189,7 @@ export const NoteEditScreen = () => {
 
         const fullText = `${exportTitle}\n\n${contentWithoutAudio}`;
         try {
-            await Share.share({
-                message: fullText,
-                title: exportTitle || t("notes.note", "Note"),
-            });
+            await shareText(fullText, exportTitle || t("notes.note", "Note"));
         } catch (error) {
             console.error('Error sharing note:', error);
         }
@@ -1232,6 +1231,27 @@ export const NoteEditScreen = () => {
         } catch (error) {
             console.error('Error exporting markdown:', error);
             appAlert(t("common.errorTitle"), t("edit.exportMarkdownFailed", "Failed to export markdown file"));
+        }
+    };
+
+    // The note's own recording(s) as audio files: the user's data, not locked in.
+    const noteAudioFiles = () => pickNoteAudioFiles({
+        mainPath: existingNote?.audio_file_path,
+        recordings: voiceRecordings,
+        embeddedPaths: embeddedAudioPaths,
+    });
+
+    const handleShareAudio = async () => {
+        setShowMenu(false);
+        if (!ensurePrivateShareAllowed()) return;
+        try {
+            const result = await shareNoteAudio({ title: exportTitle, createdAt: existingNote?.created_at, paths: noteAudioFiles() });
+            if (result === 'missing') {
+                appAlert(t('edit.share.audio', 'Send recording…'), t('edit.share.audioMissing', 'The recording is not on this device yet. Open it once to download it, then try again.'));
+            }
+        } catch (error) {
+            console.error('Error sharing audio:', error);
+            appAlert(t('common.errorTitle', 'Error'), t('edit.share.audioFailed', 'Could not prepare the recording.'));
         }
     };
 
@@ -9467,6 +9487,7 @@ export const NoteEditScreen = () => {
                                         { key: 'share', icon: 'share', label: t('edit.share.sendText', 'Send text…'), run: handleShareText, allowed: canShareOrExport },
                                         { key: 'md', icon: 'file-present', label: t('edit.share.markdownFile', 'Send as Markdown file…'), run: handleExportMarkdownFile, allowed: canShareOrExport },
                                         { key: 'image', icon: 'image', label: t('edit.share.image', 'Send as image…'), run: handleExportImage, allowed: canShareOrExport },
+                                        { key: 'audio', icon: 'audiotrack', label: t('edit.share.audio', 'Send recording…'), run: handleShareAudio, allowed: canShareOrExport && noteAudioFiles().length > 0 },
                                     ].filter((item) => item.allowed).map((item) => (
                                         <TouchableOpacity
                                             key={item.key}

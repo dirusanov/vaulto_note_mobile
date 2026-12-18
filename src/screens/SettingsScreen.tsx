@@ -79,7 +79,8 @@ import { haptics } from '../utils/haptics';
 import { rtlFlip } from '../i18n/direction';
 import { useNotesContext } from '../contexts/NotesContext';
 import { isWeeklyDigestEnabled, setWeeklyDigestEnabled } from '../services/notifications';
-import { exportNotesAsZip, pickNotesToImport, planNotesExport } from '../services/notesTransfer';
+import { exportNotesAsZip, pickNotesToImport, planNotesAudio, planNotesExport } from '../services/notesTransfer';
+import { exportChoice, formatApproxSize } from '../utils/noteTransferFormat';
 import { appAlert } from '../components/AppAlert';
 
 const formatSubscriptionDate = (isoDate: string | null) => {
@@ -372,11 +373,11 @@ export const SettingsScreen = () => {
         }
     };
 
-    const runExport = async () => {
+    const runExport = async (includeAudio = false) => {
         setTransferBusy('export');
         try {
-            const result = await exportNotesAsZip(getAllNotes());
-            if (result.exported === 0) {
+            const result = await exportNotesAsZip(getAllNotes(), { includeAudio, userId: userId ?? user?.id ?? null });
+            if (result.exported === 0 && !result.audioFiles && !result.drawings) {
                 appAlert(t('data.exportTitle', 'Export notes'), t('data.exportNothing', 'There are no notes to export.'));
             }
         } catch (error) {
@@ -386,10 +387,16 @@ export const SettingsScreen = () => {
         }
     };
 
-    // Before anything is shared: how many notes go into the ZIP, which are
-    // skipped and why, and that it holds text only (not a full backup).
-    const handleExport = () => {
-        const plan = planNotesExport(getAllNotes());
+    // Before anything is shared: what goes into the ZIP, which notes are
+    // left out and why (never a bare "no notes" while notes are listed).
+    const handleExport = async () => {
+        const notes = getAllNotes();
+        // Recordings are opt-in: they make the ZIP much larger.
+        setTransferBusy('export');
+        const audio = await planNotesAudio(notes, userId ?? user?.id ?? null).catch(() => ({ files: 0, bytes: 0, noteIds: [] as string[] }));
+        setTransferBusy(null);
+        const plan = planNotesExport(notes, audio.noteIds);
+        const choice = exportChoice(plan, audio.files);
         const skipped: string[] = [];
         if (plan.skippedProtected > 0) {
             skipped.push(t('data.exportSkippedProtectedCount', 'Protected notes skipped: {{count}}. They never leave the device unencrypted.', { count: plan.skippedProtected }));
@@ -397,25 +404,47 @@ export const SettingsScreen = () => {
         if (plan.skippedLocked > 0) {
             skipped.push(t('data.exportSkippedLockedCount', 'Notes not unlocked on this device skipped: {{count}}.', { count: plan.skippedLocked }));
         }
-        if (plan.exportable === 0) {
+        if (plan.skippedNoContent > 0) {
+            skipped.push(t('data.exportSkippedNoContentCount', 'Notes with no text, drawing or recording on this device skipped: {{count}}.', { count: plan.skippedNoContent }));
+        }
+        if (choice.nothing) {
+            const header = choice.nothing === 'unreadable'
+                ? t('data.exportNothingReadable', 'Nothing can be exported: every note is protected or not unlocked on this device.')
+                : t('data.exportNothingWritable', 'Nothing can be exported yet.');
             appAlert(
                 t('data.exportTitle', 'Export notes'),
-                skipped.length > 0
-                    ? [t('data.exportNothingReadable', 'Nothing can be exported: every note is protected or not unlocked on this device.'), ...skipped].join('\n\n')
-                    : t('data.exportNothing', 'There are no notes to export.'),
+                choice.nothing === 'empty'
+                    ? t('data.exportNothing', 'There are no notes to export.')
+                    : [header, ...skipped].join('\n\n'),
             );
             return;
         }
+        const audioSize = formatApproxSize(audio.bytes);
         appAlert(
             t('data.exportTitle', 'Export notes'),
             [
-                t('data.exportSummaryCount', 'Notes in the ZIP: {{count}}, as Markdown text of the version shown in the app.', { count: plan.exportable }),
-                t('data.exportSummaryExcluded', 'Not included: recordings, drawings and other versions of notes. They stay in the app.'),
+                ...(plan.exportable > 0
+                    ? [t('data.exportSummaryCount', 'Notes in the ZIP: {{count}}, as Markdown text of the version shown in the app.', { count: plan.exportable })]
+                    : []),
+                ...(plan.drawings > 0
+                    ? [t('data.exportDrawingsCount', 'Drawings: {{count}}, as PNG pictures in the drawings folder.', { count: plan.drawings })]
+                    : []),
+                ...(plan.voiceOnly > 0
+                    ? [t('data.exportVoiceOnlyCount', 'Voice notes without text: {{count}}. They have no text to write, so only their recordings can be exported, with “With recordings”.', { count: plan.voiceOnly })]
+                    : []),
+                audio.files > 0
+                    ? t('data.exportAudioOption', 'Recordings on this device: {{count}}, about {{size}}. They are added only with “With recordings”. Other versions of notes stay in the app.', { count: audio.files, size: audioSize })
+                    : t('data.exportSummaryExcluded', 'Not included: recordings and other versions of notes. They stay in the app.'),
                 ...skipped,
             ].join('\n\n'),
             [
                 { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-                { text: t('data.export', 'Export'), onPress: () => { void runExport(); } },
+                ...(choice.withAudio
+                    ? [{ text: t('data.exportWithAudio', 'With recordings ({{size}})', { size: audioSize }), onPress: () => { void runExport(true); } }]
+                    : []),
+                ...(choice.plain
+                    ? [{ text: t('data.export', 'Export'), onPress: () => { void runExport(false); } }]
+                    : []),
             ],
         );
     };
