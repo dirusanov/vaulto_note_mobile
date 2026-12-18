@@ -91,7 +91,7 @@ test('failed persistence rejects instead of promising a durable retry', async ()
 });
 function transcription(options = {}) {
   const state = { downloaded: false, offline: false, privateMode: false, localEnabled: true, converted: false, limited: false, networkFailure: false, status: 200, provider: 'vaulto_ai', ...options };
-  const calls = { cloud: 0, local: 0, limit: 0, keys: [], timings: [], uploads: [] };
+  const calls = { cloud: 0, local: 0, limit: 0, keys: [], timings: [], uploads: [], keepAlive: [], progress: [] };
   class CloudAIConsentRequired extends Error {}
   class CloudAIProviderUnavailable extends Error {}
   const imports = {
@@ -123,13 +123,26 @@ function transcription(options = {}) {
     './heardLanguages': { noteHeardSpeech: async () => {}, getHeardLanguages: async () => [], phoneLocaleTags: () => ['ru-RU'] },
     '../utils/speechLanguage': { knownLanguages: () => ['ru'], misheardLanguage: (text) => (state.misheard && text === 'Kupiłem kurczaka' ? 'pl' : ''), retryLanguage: () => 'ru' },
     './localSpeechSpeed': { recordLocalTranscription: async (elapsedMs, audioMs) => { calls.timings.push({ elapsedMs, audioMs }); } },
+    './transcriptionForeground': {
+      shouldKeepAliveForUpload: (size) => size >= (state.keepAliveBytes ?? 1_000_000),
+      withTranscriptionKeepAlive: async (task) => {
+        const hold = { released: false };
+        calls.keepAlive.push(hold);
+        try { return await task((percent) => calls.progress.push(percent)); } finally { hold.released = true; }
+      },
+    },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => {
         if (state.modelStatusError) throw Error('Model storage is unavailable');
         return { isDownloaded: state.downloaded };
       },
       prepareAudioForLocalWhisper: async (uri) => (state.converted ? 'file://converted.wav' : uri),
-      transcribeWithLocalWhisperTimed: async () => { calls.local++; return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] }; },
+      transcribeWithLocalWhisperTimed: async (_uri, options) => {
+        calls.local++;
+        options?.onProgress?.(50);
+        if (state.localThrows) throw Error('whisper crashed');
+        return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] };
+      },
     },
   };
   const service = load('src/services/TranscriptionService.ts', imports, {
@@ -161,6 +174,26 @@ test('phrase timestamps: requested opt-in, read when the server sends them, abse
   const localResult = await local.service.transcribeAudio('file:///cache/a.m4a');
   assert.equal(localResult.segmentsSource, 'device');
   assert.equal(localResult.durationSeconds, 5);
+});
+test('long work holds the background keep-alive and always lets it go', async () => {
+  const local = transcription({ downloaded: true, privateMode: true });
+  assert.equal((await local.service.transcribeAudio('file:///cache/a.m4a')).success, true);
+  assert.equal(local.calls.keepAlive.length, 1, 'on-device transcription is held');
+  assert.equal(local.calls.keepAlive[0].released, true);
+  assert.deepEqual(local.calls.progress, [50], 'Whisper progress reaches the notification');
+
+  const failed = transcription({ downloaded: true, privateMode: true, localThrows: true });
+  assert.equal((await failed.service.transcribeAudio('file:///cache/a.m4a')).success, false);
+  assert.equal(failed.calls.keepAlive[0].released, true, 'released on failure too');
+
+  const shortCloud = transcription();
+  await shortCloud.service.transcribeAudio('file:///cache/a.m4a');
+  assert.equal(shortCloud.calls.keepAlive.length, 0, 'a short upload shows no notification');
+
+  const longCloud = transcription({ keepAliveBytes: 100 });
+  assert.equal((await longCloud.service.transcribeAudio('file:///cache/a.m4a')).text, 'Cloud transcript');
+  assert.equal(longCloud.calls.keepAlive.length, 1, 'a long upload is held');
+  assert.equal(longCloud.calls.keepAlive[0].released, true);
 });
 test('a misheard language is asked for once more in the person’s language', async () => {
   const { service, calls } = transcription({ misheard: true });

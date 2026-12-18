@@ -973,7 +973,10 @@
     "micAllowText": "يحتاج Vaulto إلى الميكروفون للتسجيل",
     "micOpenSettings": "فتح الإعدادات",
     "transcribing": "جارٍ التفريغ…",
-    "liveTranscriptLabel": "نص مباشر"
+    "liveTranscriptLabel": "نص مباشر",
+    "bgTranscribing": "جارٍ تفريغ الملاحظة…",
+    "bgTranscribingProgress": "اكتمل {{percent}}٪",
+    "bgTranscribingHint": "يستمر حتى لو غادرت التطبيق"
   },
   "aux": {
     "emailVerified": "تم التحقق من البريد الإلكتروني!",

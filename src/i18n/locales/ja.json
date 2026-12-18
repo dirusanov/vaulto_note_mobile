@@ -962,7 +962,10 @@
     "micAllowText": "録音にはマイクへのアクセスが必要です",
     "micOpenSettings": "設定を開く",
     "transcribing": "文字起こし中…",
-    "liveTranscriptLabel": "リアルタイム文字起こし"
+    "liveTranscriptLabel": "リアルタイム文字起こし",
+    "bgTranscribing": "メモを文字起こし中…",
+    "bgTranscribingProgress": "{{percent}}% 完了",
+    "bgTranscribingHint": "アプリを離れても続きます"
   },
   "aux": {
     "emailVerified": "メールを確認しました！",

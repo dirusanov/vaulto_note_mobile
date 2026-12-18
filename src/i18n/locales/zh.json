@@ -962,7 +962,10 @@
     "micAllowText": "录音需要使用麦克风",
     "micOpenSettings": "打开设置",
     "transcribing": "正在转写…",
-    "liveTranscriptLabel": "实时转写"
+    "liveTranscriptLabel": "实时转写",
+    "bgTranscribing": "正在转写笔记…",
+    "bgTranscribingProgress": "已完成 {{percent}}%",
+    "bgTranscribingHint": "离开应用后也会继续"
   },
   "aux": {
     "emailVerified": "邮箱已验证！",

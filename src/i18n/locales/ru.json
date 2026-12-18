@@ -971,7 +971,10 @@
     "micAllowText": "Для записи нужен доступ к микрофону",
     "micOpenSettings": "Открыть настройки",
     "transcribing": "Распознаю…",
-    "liveTranscriptLabel": "Текст в реальном времени"
+    "liveTranscriptLabel": "Текст в реальном времени",
+    "bgTranscribing": "Расшифровка заметки…",
+    "bgTranscribingProgress": "Готово {{percent}}%",
+    "bgTranscribingHint": "Продолжится, даже если выйти из приложения"
   },
   "aux": {
     "emailVerified": "Email подтвержден!",

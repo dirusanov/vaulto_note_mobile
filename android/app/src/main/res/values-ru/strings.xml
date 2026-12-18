@@ -8,4 +8,6 @@
   <string name="recording_notification_title">Vaulto записывает</string>
   <string name="recording_notification_text">Нажмите, чтобы вернуться к записи</string>
   <string name="recording_notification_channel">Запись</string>
+  <string name="transcription_notification_channel">Расшифровка</string>
+  <string name="transcription_notification_title">Расшифровка заметки…</string>
 </resources>

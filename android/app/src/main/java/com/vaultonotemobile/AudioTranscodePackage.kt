@@ -19,6 +19,7 @@ class AudioTranscodePackage : ReactPackage {
             ModelDownloadModule(reactContext),
             KdfModule(reactContext),
             ThemePreferenceModule(reactContext),
+            TranscriptionForegroundModule(reactContext),
         )
     }
 

@@ -28,6 +28,7 @@ import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWith
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
 import { isDeviceOffline } from '../utils/connectivity';
 import { recordLocalTranscription } from './localSpeechSpeed';
+import { shouldKeepAliveForUpload, withTranscriptionKeepAlive } from './transcriptionForeground';
 import { getHeardLanguages, noteHeardSpeech, phoneLocaleTags } from './heardLanguages';
 import { knownLanguages, misheardLanguage, retryLanguage } from '../utils/speechLanguage';
 import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
@@ -770,7 +771,20 @@ async function resolvePreferredLocalWhisperLanguage(language?: string): Promise<
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_MS = 32;
 
-async function transcribeViaLocalWhisper(audioUri: string, language?: string): Promise<TranscriptionResult> {
+/**
+ * Minutes on the phone's CPU for a long recording: held in a foreground service
+ * (Android) so leaving the app does not get the work killed or frozen. Covers the
+ * conversion to WAV too, which alone takes a while on a slow phone.
+ */
+function transcribeViaLocalWhisper(audioUri: string, language?: string): Promise<TranscriptionResult> {
+    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress));
+}
+
+async function transcribeViaLocalWhisperInner(
+    audioUri: string,
+    language: string | undefined,
+    onProgress: (percent: number) => void,
+): Promise<TranscriptionResult> {
     let preparedAudioUri: string | null = null;
     try {
         if (Platform.OS === 'web') {
@@ -796,6 +810,7 @@ async function transcribeViaLocalWhisper(audioUri: string, language?: string): P
         const { text, segments, language: heardLanguage } = await transcribeWithLocalWhisperTimed(preparedAudioUri, {
             language: resolvedLanguage,
             userLanguages: deviceSpeechLanguages(),
+            onProgress,
         });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {
@@ -836,6 +851,7 @@ async function transcribeViaBackend(
     const idempotencyKey = options.idempotencyKey || await generateUUID();
 
     try {
+        let sizeBytes = 0;
         if (Platform.OS !== 'web') {
             const fileInfo = await FileSystem.getInfoAsync(audioUri);
             if (!fileInfo.exists || fileInfo.size === 0) {
@@ -845,9 +861,15 @@ async function transcribeViaBackend(
                     error: 'Audio file not found or empty',
                 };
             }
+            sizeBytes = fileInfo.size;
         }
 
-        const response = await fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
+        // A long recording's upload and the server's work take long enough for a
+        // backgrounded app to be killed meanwhile.
+        const request = () => fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
+        const response = shouldKeepAliveForUpload(sizeBytes)
+            ? await withTranscriptionKeepAlive(request)
+            : await request();
 
         if (response.status === 403) {
             if (options.announceLimit !== false) {

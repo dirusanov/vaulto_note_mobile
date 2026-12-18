@@ -63,6 +63,7 @@ function transcriptionService(state) {
     './heardLanguages': { noteHeardSpeech: async () => {}, getHeardLanguages: async () => [], phoneLocaleTags: () => [] },
     '../utils/speechLanguage': { knownLanguages: () => [], misheardLanguage: () => '', retryLanguage: () => '' },
     './localSpeechSpeed': { recordLocalTranscription: async () => {} },
+    './transcriptionForeground': { shouldKeepAliveForUpload: () => false, withTranscriptionKeepAlive: (task) => task(() => {}) },
     './LocalWhisperService': {
       getLocalWhisperModelStatus: async () => ({ isDownloaded: state.speechDownloaded }),
       prepareAudioForLocalWhisper: async (uri) => uri,
