@@ -22,6 +22,8 @@ export interface NoteSource {
     id: string;
     title: string;
     excerpt: string;
+    /** False for a note added only because it is recent: no word of the question is in it. */
+    matched: boolean;
 }
 
 // Letters and digits of the scripts the app ships in (no \p{…}: Hermes support is not assumed).
@@ -35,6 +37,7 @@ const STOPWORDS = new Set([
     'были', 'есть', 'все', 'всё', 'какие', 'какой', 'какая', 'там', 'уже', 'еще', 'ещё', 'надо', 'нужно', 'мы', 'вы',
     'этот', 'эта', 'эти', 'этой', 'этом', 'этого', 'этих', 'чтобы', 'если', 'будет', 'быть', 'тоже', 'также', 'моя',
     'мою', 'моей', 'мое', 'моё', 'она', 'они', 'оно', 'него', 'нее', 'неё', 'них', 'нас', 'вас', 'чем', 'тут',
+    'why', 'whom', 'whose', 'кого', 'кому', 'чего', 'чему', 'какую', 'какое', 'каких', 'каким', 'каком', 'почему', 'зачем',
 ]);
 
 // Two-letter words that carry no meaning in a question. Other two-letter words
@@ -79,7 +82,22 @@ interface QueryTerm {
     exact: boolean;
     // A short word also matches its other endings (null for words cut by `stem`).
     base: string | null;
+    // A Cyrillic word spelled in Latin letters: "Кате" finds "Kate", "менторы" finds
+    // "mentor" in a note written in English (null when there is none).
+    latin: string | null;
 }
+
+const CYRILLIC_TO_LATIN: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
+    н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh',
+    щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+// Short words are left alone: "кот" spelled "kot" would only find noise.
+const latinSpelling = (term: string): string | null => {
+    if (term.length < 4 || !/^[а-я]+$/.test(term)) return null;
+    return term.split('').map((letter) => CYRILLIC_TO_LATIN[letter] ?? '').join('');
+};
 
 const parseQuery = (question: string): QueryTerm[] => {
     const terms = new Map<string, QueryTerm>();
@@ -89,7 +107,12 @@ const parseQuery = (question: string): QueryTerm[] => {
         const term = stem(word);
         if (terms.has(term)) continue;
         const exact = hasDigit || word.length <= 2;
-        terms.set(term, { term, exact, base: exact || term !== word ? null : wordBase(word) });
+        terms.set(term, {
+            term,
+            exact,
+            base: exact || term !== word ? null : wordBase(word),
+            latin: exact ? null : latinSpelling(term),
+        });
     }
     return Array.from(terms.values());
 };
@@ -99,6 +122,7 @@ export const queryTerms = (question: string): string[] => parseQuery(question).m
 const tokenMatches = (token: string, term: QueryTerm): boolean => {
     if (term.exact) return token === term.term;
     if (token.startsWith(term.term)) return true;
+    if (term.latin !== null && token.startsWith(term.latin)) return true;
     // The cheap prefix check first: most words of a note share nothing with the question.
     return term.base !== null && token.startsWith(term.base) && wordBase(token) === term.base;
 };
@@ -234,7 +258,7 @@ export const buildNoteSources = (
         const key = `${note.title.trim().toLowerCase()}\n${excerpt}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        sources.push({ index: sources.length + 1, id: note.id, title: note.title, excerpt });
+        sources.push({ index: sources.length + 1, id: note.id, title: note.title, excerpt, matched: ranked.score > 0 });
         used += excerpt.length;
     }
     return sources;
