@@ -17,7 +17,13 @@ import {
 } from './modelDownload';
 
 import type { TimedSegment } from '../utils/phraseTiming';
-import { awaitStoppableRun, createWhisperPriority, LOCAL_WHISPER_YIELDED, type BackgroundTicket } from '../utils/whisperPriority';
+import {
+    awaitStoppableRun,
+    createWhisperPriority,
+    LOCAL_WHISPER_YIELDED,
+    wavSecondsFromBytes,
+    type BackgroundTicket,
+} from '../utils/whisperPriority';
 
 export { LOCAL_WHISPER_YIELDED };
 
@@ -542,22 +548,34 @@ const runLocalTranscription = async (
     giveWayIfAsked();
     await makeRoomForWhisper(status.fileUri);
     giveWayIfAsked();
+    if (ticket) {
+        // How much audio is left decides whether a nearly done run finishes
+        // instead of giving way (utils/whisperPriority isNearlyDone).
+        const info = await FileSystem.getInfoAsync(audioUri).catch(() => null);
+        ticket.setAudioSeconds(info?.exists ? wavSecondsFromBytes(info.size ?? 0) : null);
+    }
     beginJob('transcribe');
     try {
         const context = await getReadyContext(status.fileUri);
+        const onProgress = ticket || options?.onProgress
+            ? (percent: number) => {
+                ticket?.setProgress(percent);
+                options?.onProgress?.(percent);
+            }
+            : undefined;
         const run = async (language?: string): Promise<WhisperTranscriptPayload> => {
             giveWayIfAsked();
             const response = context.transcribe(audioUri, {
                 language,
                 translate: false,
                 ...decodingOptions(),
-                ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+                ...(onProgress ? { onProgress } : {}),
             });
             if (!hasAsyncTranscript(response)) return await response;
             // A text that came back whole is kept even if the person started
             // recording meanwhile; only a run Whisper really cut short gives way.
             const payload = await awaitStoppableRun(response, ticket);
-            if (ticket?.yielded()) console.log('[LocalWhisper] Finished before it could give way; keeping the text');
+            if (ticket?.yielded()) console.log('[LocalWhisper] Nearly done or finished before it could give way; keeping the text');
             return payload;
         };
 

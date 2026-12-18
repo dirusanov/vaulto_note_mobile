@@ -29,7 +29,7 @@ const {
     mayPostponeNoteRetry,
     NOTE_RETRY_MAX_POSTPONES,
 } = require('../.test-build/pendingRetry/pendingRetryPlan.js');
-const { createWhisperPriority, awaitStoppableRun, LOCAL_WHISPER_YIELDED } = require('../.test-build/pendingRetry/whisperPriority.js');
+const { createWhisperPriority, awaitStoppableRun, LOCAL_WHISPER_YIELDED, isNearlyDone, wavSecondsFromBytes } = require('../.test-build/pendingRetry/whisperPriority.js');
 const { createKeyedQueue, updateFromLatest, ReentrantNoteWriteError } = require('../.test-build/pendingRetry/noteWriteQueue.js');
 
 const job = (patch = {}) => ({ noteId: 'n1', recordingId: 'r1', variantId: 'original', ...patch });
@@ -698,4 +698,72 @@ test('a busy note postpones its quick retry only a bounded number of times', () 
     while (mayPostponeNoteRetry(postponed)) postponed += 1;
     assert.equal(postponed, NOTE_RETRY_MAX_POSTPONES);
     assert.ok(NOTE_RETRY_MAX_POSTPONES > 0 && NOTE_RETRY_MAX_POSTPONES <= 20);
+});
+
+test('whisper priority: nearly done means little audio left, or 90% of a file that is not long', () => {
+    // Unknown length: by progress alone.
+    assert.equal(isNearlyDone(89, null), false);
+    assert.equal(isNearlyDone(90, null), true);
+    assert.equal(isNearlyDone(0, null), false);
+    // A 2-minute file: 15 s left is at 87.5%; 90% leaves 12 s.
+    assert.equal(isNearlyDone(80, 120), false);
+    assert.equal(isNearlyDone(88, 120), true);
+    assert.equal(isNearlyDone(97, 120), true);
+    // A 4:17 file at 90% (26 s left) finishes; at 80% (51 s left) it gives way.
+    assert.equal(isNearlyDone(90, 257), true);
+    assert.equal(isNearlyDone(80, 257), false);
+    // An hour-long file at 95% still has 3 minutes: it gives way...
+    assert.equal(isNearlyDone(95, 3600), false);
+    // ...but not with 14 s left.
+    assert.equal(isNearlyDone(99.6, 3600), true);
+    // A short clip is nearly done from the start of its progress.
+    assert.equal(isNearlyDone(1, 10), true);
+    assert.equal(isNearlyDone(Number.NaN, 10), false);
+    // Canonical 16 kHz mono PCM16 WAV.
+    assert.equal(wavSecondsFromBytes(44 + 32000 * 120), 120);
+    assert.equal(wavSecondsFromBytes(44), null);
+    assert.equal(wavSecondsFromBytes(Number.NaN), null);
+});
+
+test('whisper run: a recording at 97% lets Whisper finish and keeps the text', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginUserJob(() => true);
+    ticket.setAudioSeconds(120);
+    const native = deferred();
+    let stops = 0;
+    const waiting = awaitStoppableRun({ promise: native.promise, stop: () => { stops += 1; } }, ticket);
+    ticket.setProgress(97);
+    const endRecording = priority.claimForUser();
+    assert.equal(ticket.yielded(), true, 'no new pass starts after it');
+    assert.equal(stops, 0, 'Whisper is not stopped this close to the end');
+    let gone = false;
+    const waitingForModel = priority.yieldForUser().then(() => { gone = true; });
+    native.resolve({ result: 'the whole text', isAborted: false });
+    assert.deepEqual(await waiting, { result: 'the whole text', isAborted: false });
+    await Promise.resolve();
+    assert.equal(gone, false, 'the model is free only once the run has ended');
+    ticket.end();
+    await waitingForModel;
+    endRecording();
+    assert.equal(priority.busy(), false);
+});
+
+test('whisper run: far from the end a recording still stops Whisper; a new run starts from 0%', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    ticket.setAudioSeconds(257);
+    let stops = 0;
+    // A finished first pass at 100%, then a language retry starts from 0.
+    ticket.setStop(() => { stops += 1; });
+    ticket.setProgress(100);
+    ticket.setStop(null);
+    const native = deferred();
+    const waiting = awaitStoppableRun({ promise: native.promise, stop: () => { stops += 1; } }, ticket);
+    ticket.setProgress(40);
+    const endRecording = priority.claimForUser();
+    assert.equal(stops, 1);
+    native.reject(new Error('Failed to transcribe the file. Code: -999'));
+    await assert.rejects(waiting, new RegExp(LOCAL_WHISPER_YIELDED));
+    ticket.end();
+    endRecording();
 });

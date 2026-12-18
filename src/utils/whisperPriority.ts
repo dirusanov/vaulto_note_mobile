@@ -15,16 +15,50 @@
  * person starts something new: a recording (`claimForUser`), dictation, the
  * local AI. The person is always first: the new thing starts at once instead
  * of competing with Whisper for the CPU.
+ *
+ * A run that is nearly done (`isNearlyDone`) is not stopped: Whisper drops a
+ * cut-short run whole, so stopping at 97% would only make the queue transcribe
+ * the whole recording again. It finishes and keeps its text; the recording has
+ * already started on its own.
  * Pure: tested under node.
  */
 
 export const LOCAL_WHISPER_YIELDED = 'local_whisper_yielded';
+
+/** Audio left (by progress) short enough to finish rather than give way. */
+export const NEARLY_DONE_SECONDS = 15;
+/** Progress from which a run finishes rather than gives way... */
+export const NEARLY_DONE_PERCENT = 90;
+/** ...unless more audio than this is still left (a long file). */
+export const NEARLY_DONE_MAX_SECONDS = 60;
+
+/**
+ * Whether a run at `percent` (whisper.rn progress, 0-100) of `audioSeconds`
+ * (null: unknown) is close enough to the end to finish instead of giving way.
+ */
+export const isNearlyDone = (percent: number, audioSeconds: number | null): boolean => {
+    if (!Number.isFinite(percent) || percent <= 0) return false;
+    const done = Math.min(100, percent);
+    if (audioSeconds === null || !Number.isFinite(audioSeconds) || audioSeconds <= 0) {
+        return done >= NEARLY_DONE_PERCENT;
+    }
+    const left = (audioSeconds * (100 - done)) / 100;
+    return left <= NEARLY_DONE_SECONDS || (done >= NEARLY_DONE_PERCENT && left <= NEARLY_DONE_MAX_SECONDS);
+};
+
+/** Seconds of audio in a canonical 16 kHz mono PCM16 WAV of `bytes` (44-byte header). */
+export const wavSecondsFromBytes = (bytes: number): number | null =>
+    Number.isFinite(bytes) && bytes > 44 ? (bytes - 44) / 32000 : null;
 
 export type BackgroundTicket = {
     /** Asked to give way: stop as soon as possible. */
     yielded: () => boolean;
     /** The running Whisper call's stop; called at once if already asked to give way. */
     setStop: (stop: (() => unknown) | null) => void;
+    /** The running Whisper call's progress, 0-100 (a new run starts from 0). */
+    setProgress: (percent: number) => void;
+    /** Length of the audio being transcribed, null if unknown. */
+    setAudioSeconds: (seconds: number | null) => void;
     /** Idempotent. */
     end: () => void;
 };
@@ -32,14 +66,18 @@ export type BackgroundTicket = {
 type Job = {
     yielded: boolean;
     stop: (() => unknown) | null;
+    progress: number;
+    audioSeconds: number | null;
     done: Promise<void>;
     finish: () => void;
 };
 
+const nearlyDone = (job: Job) => job.stop !== null && isNearlyDone(job.progress, job.audioSeconds);
+
 const newJob = (): Job => {
     let finish: () => void = () => undefined;
     const done = new Promise<void>((resolve) => { finish = resolve; });
-    return { yielded: false, stop: null, done, finish };
+    return { yielded: false, stop: null, progress: 0, audioSeconds: null, done, finish };
 };
 
 export const createWhisperPriority = () => {
@@ -58,10 +96,11 @@ export const createWhisperPriority = () => {
         }
     };
 
+    /** Resolves once the job is gone; a nearly done run is left to finish (and keeps its text). */
     const askToYield = (job: Job): Promise<void> => {
         if (!job.yielded) {
             job.yielded = true;
-            callStop(job.stop);
+            if (!nearlyDone(job)) callStop(job.stop);
         }
         return job.done;
     };
@@ -92,7 +131,14 @@ export const createWhisperPriority = () => {
         yielded: () => job.yielded,
         setStop: (stop) => {
             job.stop = stop;
+            job.progress = 0;
             if (job.yielded) callStop(stop);
+        },
+        setProgress: (percent) => {
+            if (Number.isFinite(percent)) job.progress = percent;
+        },
+        setAudioSeconds: (seconds) => {
+            job.audioSeconds = seconds;
         },
         end,
     });
