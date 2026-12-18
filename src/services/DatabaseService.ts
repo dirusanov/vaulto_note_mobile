@@ -9,6 +9,7 @@ import { AudioService } from './AudioService';
 import { sanitizeStepLabel } from '../i18n/variantLabels';
 import { compareByContentDateDesc } from '../utils/contentDate';
 import { clearPendingTranscriptions, movePendingTranscriptions } from './pendingTranscriptions';
+import { clearMeetingPartials } from './meetingPartialStore';
 
 const STORAGE_KEY_PREFIX = 'vaulto_notes_local_store_';
 
@@ -1194,10 +1195,12 @@ export const wipeLocalDatabase = async (userId?: string): Promise<void> => {
     }
     const scope = userId ? ' WHERE user_id = ?' : '';
     const params = userId ? [userId] : [];
+    let voiceIds: string[] = [];
     try {
         const audioPaths = await withDbRetry('wipe (collect)', async (database) => {
             const notes = await database.getAllAsync<{ audio_file_path: string | null }>(`SELECT audio_file_path FROM notes${scope}`, params);
-            const voice = await database.getAllAsync<{ file_path: string }>(`SELECT file_path FROM voice_recordings${scope}`, params);
+            const voice = await database.getAllAsync<{ id: string; file_path: string }>(`SELECT id, file_path FROM voice_recordings${scope}`, params);
+            voiceIds = voice.map((r) => r.id);
             // Trashed notes keep their recordings on disk: erase those too.
             const trashRows = await database.getAllAsync<{ payload: string }>(`SELECT payload FROM trash${scope}`, params);
             const trashPaths: Array<string | null | undefined> = [];
@@ -1220,6 +1223,8 @@ export const wipeLocalDatabase = async (userId?: string): Promise<void> => {
         });
         const pendingParts = await clearPendingTranscriptions(userId);
         for (const path of pendingParts) await AudioService.deleteAudioFile(path).catch(() => undefined);
+        // Text of meetings still waiting for some parts.
+        await clearMeetingPartials(userId ? voiceIds : undefined).catch(() => undefined);
     } catch (e) { throw e; }
 };
 

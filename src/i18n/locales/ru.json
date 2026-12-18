@@ -1422,7 +1422,17 @@
   "meeting": {
     "transcribing": "Распознаю встречу: часть {{part}} из {{total}}",
     "summaryFailed": "Не удалось составить протокол. Его можно сделать позже через меню ИИ → «Протокол встречи».",
-    "title": "Встреча · {{date}}"
+    "title": "Встреча · {{date}}",
+    "partMissing": "[часть {{parts}} ({{start}}–{{end}}) не расшифрована — {{reason}}]",
+    "partsMissing": "[части {{parts}} ({{start}}–{{end}}) не расшифрованы — {{reason}}]",
+    "partHeading": "Часть {{parts}} ({{start}}–{{end}})",
+    "partsHeading": "Части {{parts}} ({{start}}–{{end}})",
+    "missingReason": {
+      "limit": "нет облачных минут",
+      "network": "нет связи",
+      "model": "нет модели речи на телефоне",
+      "error": "ошибка расшифровки"
+    }
   },
   "paywall": {
     "headline": "Больше расшифровки в облаке",

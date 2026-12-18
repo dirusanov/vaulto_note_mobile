@@ -1405,7 +1405,17 @@
   "meeting": {
     "transcribing": "मीटिंग टेक्स्ट में बदली जा रही है: भाग {{part}} / {{total}}",
     "summaryFailed": "मीटिंग सारांश नहीं बन सका। बाद में AI मेनू से “मीटिंग सारांश” चलाएँ।",
-    "title": "मीटिंग · {{date}}"
+    "title": "मीटिंग · {{date}}",
+    "partMissing": "[भाग {{parts}} ({{start}}–{{end}}) टेक्स्ट में नहीं बदला — {{reason}}]",
+    "partsMissing": "[भाग {{parts}} ({{start}}–{{end}}) टेक्स्ट में नहीं बदले — {{reason}}]",
+    "partHeading": "भाग {{parts}} ({{start}}–{{end}})",
+    "partsHeading": "भाग {{parts}} ({{start}}–{{end}})",
+    "missingReason": {
+      "limit": "क्लाउड मिनट नहीं बचे",
+      "network": "कनेक्शन नहीं",
+      "model": "फ़ोन पर वाक् मॉडल नहीं",
+      "error": "बदलना विफल रहा"
+    }
   },
   "paywall": {
     "headline": "क्लाउड में और ट्रांसक्रिप्शन",

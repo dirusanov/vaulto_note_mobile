@@ -1400,7 +1400,17 @@
   "meeting": {
     "transcribing": "正在转写会议：第 {{part}} 部分，共 {{total}} 部分",
     "summaryFailed": "未能生成会议纪要，稍后可在 AI 菜单中运行“会议纪要”。",
-    "title": "会议 · {{date}}"
+    "title": "会议 · {{date}}",
+    "partMissing": "[第 {{parts}} 部分（{{start}}–{{end}}）未转写 — {{reason}}]",
+    "partsMissing": "[第 {{parts}} 部分（{{start}}–{{end}}）未转写 — {{reason}}]",
+    "partHeading": "第 {{parts}} 部分（{{start}}–{{end}}）",
+    "partsHeading": "第 {{parts}} 部分（{{start}}–{{end}}）",
+    "missingReason": {
+      "limit": "云端分钟数已用完",
+      "network": "无网络连接",
+      "model": "手机上没有语音模型",
+      "error": "转写失败"
+    }
   },
   "paywall": {
     "headline": "在云端转写更多",

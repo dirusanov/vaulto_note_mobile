@@ -1410,7 +1410,17 @@
   "meeting": {
     "transcribing": "Transcribing the meeting: part {{part}} of {{total}}",
     "summaryFailed": "Could not write the meeting notes. You can run \"Meeting notes\" from the AI menu later.",
-    "title": "Meeting · {{date}}"
+    "title": "Meeting · {{date}}",
+    "partMissing": "[Part {{parts}} ({{start}}–{{end}}) not transcribed — {{reason}}]",
+    "partsMissing": "[Parts {{parts}} ({{start}}–{{end}}) not transcribed — {{reason}}]",
+    "partHeading": "Part {{parts}} ({{start}}–{{end}})",
+    "partsHeading": "Parts {{parts}} ({{start}}–{{end}})",
+    "missingReason": {
+      "limit": "no cloud minutes",
+      "network": "no connection",
+      "model": "no speech model on the phone",
+      "error": "transcription failed"
+    }
   },
   "paywall": {
     "headline": "Transcribe more in the cloud",

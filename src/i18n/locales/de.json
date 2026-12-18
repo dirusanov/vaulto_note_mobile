@@ -1405,7 +1405,17 @@
   "meeting": {
     "transcribing": "Meeting wird transkribiert: Teil {{part}} von {{total}}",
     "summaryFailed": "Das Protokoll konnte nicht erstellt werden. Du kannst später „Meeting-Protokoll“ im KI-Menü starten.",
-    "title": "Meeting · {{date}}"
+    "title": "Meeting · {{date}}",
+    "partMissing": "[Teil {{parts}} ({{start}}–{{end}}) nicht transkribiert – {{reason}}]",
+    "partsMissing": "[Teile {{parts}} ({{start}}–{{end}}) nicht transkribiert – {{reason}}]",
+    "partHeading": "Teil {{parts}} ({{start}}–{{end}})",
+    "partsHeading": "Teile {{parts}} ({{start}}–{{end}})",
+    "missingReason": {
+      "limit": "keine Cloud-Minuten",
+      "network": "keine Verbindung",
+      "model": "kein Sprachmodell auf dem Handy",
+      "error": "Transkription fehlgeschlagen"
+    }
   },
   "paywall": {
     "headline": "Mehr Transkription in der Cloud",

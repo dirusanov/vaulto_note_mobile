@@ -1421,7 +1421,17 @@
   "meeting": {
     "transcribing": "جارٍ تفريغ الاجتماع: الجزء {{part}} من {{total}}",
     "summaryFailed": "تعذّر كتابة المحضر. يمكنك تشغيل «محضر الاجتماع» من قائمة الذكاء الاصطناعي لاحقًا.",
-    "title": "اجتماع · {{date}}"
+    "title": "اجتماع · {{date}}",
+    "partMissing": "[الجزء {{parts}} ({{start}}–{{end}}) لم يُفرَّغ — {{reason}}]",
+    "partsMissing": "[الأجزاء {{parts}} ({{start}}–{{end}}) لم تُفرَّغ — {{reason}}]",
+    "partHeading": "الجزء {{parts}} ({{start}}–{{end}})",
+    "partsHeading": "الأجزاء {{parts}} ({{start}}–{{end}})",
+    "missingReason": {
+      "limit": "لا توجد دقائق سحابية",
+      "network": "لا يوجد اتصال",
+      "model": "لا يوجد نموذج كلام على الهاتف",
+      "error": "فشل التفريغ"
+    }
   },
   "paywall": {
     "headline": "تفريغ صوتي أكثر في السحابة",
