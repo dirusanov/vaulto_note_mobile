@@ -73,6 +73,12 @@ test('short phrases opening with an instruction read as requests', () => {
   assert.equal(looksLikeVoiceCommand('Please make a checklist'), true);
   assert.equal(looksLikeVoiceCommand('rename the note to Budget'), true);
   assert.equal(looksLikeVoiceCommand('Назови заметку Отпуск'), true);
+  // Whisper keeps hesitations and splits "-ка" off.
+  assert.equal(looksLikeVoiceCommand('Э-э, сделай из этого список покупок'), true);
+  assert.equal(looksLikeVoiceCommand('Ну, эм, сделай чек лист'), true);
+  assert.equal(looksLikeVoiceCommand('Uh, make this a shopping list'), true);
+  assert.equal(looksLikeVoiceCommand('Ну-ка, сделай список'), true);
+  assert.equal(voiceRequestKind('Сделай из этого чек лист'), 'checklist');
 });
 
 test('dictation is not mistaken for a request', () => {
@@ -81,6 +87,34 @@ test('dictation is not mistaken for a request', () => {
   assert.equal(looksLikeVoiceCommand('Добавь'), false, 'one word is not enough');
   assert.equal(looksLikeVoiceCommand(`Add ${'word '.repeat(30)}`), false, 'long text is dictation');
   assert.equal(looksLikeVoiceCommand(''), false);
+});
+
+test('a hesitation before an everyday instruction is dictation, not a request (review 2026-12-17, 2.1)', () => {
+  for (const phrase of [
+    'So, put the chicken in the oven for an hour',
+    'So turn left at the gas station',
+    'Um, add salt to taste and stir',
+    'Э-э, добавь соль по вкусу и перемешай',
+    'Так, добавь соль',
+    'Ну, поставь чайник',
+    'And then remove the lid',
+  ]) {
+    assert.equal(looksLikeVoiceCommand(phrase), false, phrase);
+  }
+  // Addressed to the note or its list, it is still a request.
+  for (const phrase of [
+    'Um, add milk to the list',
+    'So, add an item: call the bank',
+    'Э-э, добавь в список молоко',
+    'Так, добавь пункт купить хлеб',
+    'Ну, переименуй заметку в Отпуск',
+    'So, rename it to Budget',
+    'Эм, сделай из этой заметки чеклист',
+    'Please add milk',
+    'Пожалуйста, добавь молоко',
+  ]) {
+    assert.equal(looksLikeVoiceCommand(phrase), true, phrase);
+  }
 });
 
 test('a guest dictating a request gets the AI hint once', () => {

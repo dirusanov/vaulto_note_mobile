@@ -57,3 +57,10 @@ test('with the setting off the words go in exactly as heard', () => {
         kind: 'text', noteText: 'ну, я купил помидоры', agentText: 'ну, я купил помидоры', list: null,
     });
 });
+
+test('a tick with a hesitation or an amount said as words is still instant', () => {
+    assert.deepEqual(instantVoicePass('Э-э, я купил два кило помидоров.', NOTE, ON), {
+        kind: 'tick',
+        content: 'Покупки:\n- [x] Купить помидоры\n- [ ] хлеб',
+    });
+});

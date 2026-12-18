@@ -10,10 +10,12 @@
 /** Requests are short; anything longer is dictation. */
 const MAX_COMMAND_WORDS = 20;
 
-/** Filler a request may start with ("please add…", "а теперь сделай…"). */
+/** Filler a request may start with ("please add…", "а теперь сделай…", Whisper's "Э-э, сделай…"). */
 const LEADING_FILLER = new Set([
-    'please', 'ok', 'okay', 'now', 'and', 'then', 'also', 'hey', 'vaulto',
+    'please', 'ok', 'okay', 'now', 'and', 'then', 'also', 'hey', 'vaulto', 'so',
+    'uh', 'um', 'umm', 'uhm', 'er', 'erm', 'hmm', 'mm',
     'пожалуйста', 'а', 'и', 'ну', 'теперь', 'так', 'ещё', 'еще', 'давай', 'слушай', 'окей',
+    'э', 'ээ', 'эээ', 'э-э', 'э-э-э', 'эм', 'м', 'мм', 'хм',
     'bitte', 'jetzt', 'und', 'por', 'favor', 'ahora', 'y', 's\'il', 'te', 'plaît', 'maintenant', 'et', 'agora', 'e',
 ]);
 
@@ -37,15 +39,58 @@ const COMMAND_VERBS = new Set([
     'adiciona', 'acrescenta', 'faz', 'faça', 'cria', 'crie', 'apaga', 'remove', 'marque', 'renomeia', 'traduz', 'substitui',
 ]);
 
+/**
+ * Lowercase, with what Whisper writes in two pieces put back together:
+ * "сделай-ка"/"ну-ка" lose the particle, "чек лист" is "чеклист".
+ */
+const normalizeRequestText = (text: string): string =>
+    (text || '')
+        .toLowerCase()
+        .replace(/(\p{L})-ка(?!\p{L})/gu, '$1')
+        .replace(/(^|[^\p{L}])чек[\s,.]+лист/gu, '$1чеклист');
+
 const words = (text: string): string[] =>
-    text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+    normalizeRequestText(text).match(/[\p{L}\p{N}']+/gu) ?? [];
+
+/**
+ * Openings that speak to the app ("please…", "Vaulto, …"): the request after
+ * them is read as on its own. Any other filler is a hesitation or a linking
+ * word ("So, put the chicken in…", "Э-э, добавь соль по вкусу…", "Так, добавь
+ * соль"), which dictated instructions start with as often as requests do.
+ */
+const ADDRESS_OPENINGS = new Set([
+    'please', 'hey', 'vaulto', 'пожалуйста', 'bitte', 'por', 'favor', 's\'il', 'te', 'plaît',
+]);
+
+/** Words that name the note itself as what the request is about. */
+const NOTE_STEMS = ['note', 'заметк', 'notiz', 'nota'];
+
+/**
+ * Whether the request names what in the note it changes: a list, an item, the
+ * title, the note ("add milk to the list", "добавь пункт…", "переименуй
+ * заметку…"). "Add salt to taste" and "turn left" name nothing of the kind.
+ */
+const addressesNote = (transcript: string, verb: string, rest: string[]): boolean => {
+    if (RENAME_VERBS.has(verb)) return true;
+    if (NAMING_VERBS.has(verb) && NOTE_OBJECTS.has(rest[0] ?? '')) return true;
+    const tokens = normalizeRequestText(transcript).match(/[\p{L}\p{N}'’-]+/gu) ?? [];
+    return hasStem(tokens, TARGET_STEMS) || hasStem(tokens, NOTE_STEMS);
+};
 
 export const looksLikeVoiceCommand = (transcript: string): boolean => {
     const all = words(transcript || '');
     if (all.length < 2 || all.length > MAX_COMMAND_WORDS) return false;
     let index = 0;
-    while (index < all.length && index < 3 && LEADING_FILLER.has(all[index])) index += 1;
-    return COMMAND_VERBS.has(all[index] ?? '');
+    let hesitant = false;
+    while (index < all.length && index < 3 && LEADING_FILLER.has(all[index])) {
+        if (!ADDRESS_OPENINGS.has(all[index])) hesitant = true;
+        index += 1;
+    }
+    const verb = all[index] ?? '';
+    if (!COMMAND_VERBS.has(verb)) return false;
+    // After a hesitation only a request about the note or its list counts: a
+    // dictated instruction must not be taken for one and kept out of the note.
+    return !hesitant || addressesNote(transcript, verb, all.slice(index + 1));
 };
 
 // ─── On-device request gate ──────────────────────────────────────────────────
@@ -62,7 +107,7 @@ export const DEVICE_COMMAND_MAX_WORDS = 40;
 /** Polite openings before the verb ("can you make…", "можешь сделать…"). */
 const POLITE_OPENING = new Set([
     'can', 'could', 'would', 'will', 'you', 'pls', 'kindly',
-    'можешь', 'можете', 'можно', 'мне', 'нам', 'быстро',
+    'можешь', 'можете', 'можно', 'мне', 'нам', 'быстро', 'ты', 'вы',
     'kannst', 'du', 'puedes', 'peux', 'tu', 'podes', 'pode', 'você',
 ]);
 
@@ -102,7 +147,7 @@ const DEVICE_VERBS = new Set([
 /**
  * Russian asks politely with an infinitive ("можешь сделать список"); on its
  * own an infinitive is a to-do line ("Составить список вещей"), so it counts
- * only right after "можешь/можете/можно".
+ * only after "можешь/можете/можно" in the opening.
  */
 const POLITE_INFINITIVES = new Set([
     'сделать', 'создать', 'составить', 'превратить', 'оформить', 'добавить', 'дописать', 'вписать',
@@ -150,7 +195,7 @@ export type DeviceCommandGate =
  * note it needs a list there to add to.
  */
 export const deviceCommandGate = (transcript: string, currentContent?: string): DeviceCommandGate => {
-    const all = (transcript || '').toLowerCase().match(/[\p{L}\p{N}'’-]+/gu)?.map((w) => w.replace(/’/g, "'")) ?? [];
+    const all = normalizeRequestText(transcript).match(/[\p{L}\p{N}'’-]+/gu)?.map((w) => w.replace(/’/g, "'")) ?? [];
     if (all.length < DEVICE_COMMAND_MIN_WORDS || all.length > DEVICE_COMMAND_MAX_WORDS) return 'length';
     let index = 0;
     // The request opens the phrase: a few filler or polite words at most.
@@ -160,7 +205,8 @@ export const deviceCommandGate = (transcript: string, currentContent?: string): 
     const verb = all[index] ?? '';
     if (NEGATIONS.has(verb) || NEGATIONS.has(all[index + 1] ?? '')) return 'negated';
     if (all.slice(0, index).some((w) => NEGATIONS.has(w))) return 'negated';
-    const politeInfinitive = POLITE_INFINITIVES.has(verb) && POLITE_MODALS.has(all[index - 1] ?? '');
+    // "можешь сделать", also with "пожалуйста" in between ("можешь, пожалуйста, сделать").
+    const politeInfinitive = POLITE_INFINITIVES.has(verb) && all.slice(0, index).some((w) => POLITE_MODALS.has(w));
     if (!DEVICE_VERBS.has(verb) && !politeInfinitive) return 'no_request';
     const rest = all.slice(index + 1);
     if (NOT_A_REQUEST_AFTER[verb]?.has(rest[0] ?? '')) return 'no_request';
@@ -219,7 +265,7 @@ const hasStem = (all: string[], stems: string[]): boolean =>
  * with it: a title, a checklist, or another change to the note.
  */
 export const voiceRequestKind = (transcript: string): VoiceRequestKind => {
-    const all = (transcript || '').toLowerCase().match(/[\p{L}\p{N}'-]+/gu) ?? [];
+    const all = normalizeRequestText(transcript).match(/[\p{L}\p{N}'-]+/gu) ?? [];
     if (hasStem(all, TITLE_STEMS)) return 'title';
     if (hasStem(all, CHECKLIST_STEMS)) return 'checklist';
     return 'edit';
