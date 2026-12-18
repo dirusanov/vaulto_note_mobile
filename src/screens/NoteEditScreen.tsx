@@ -139,7 +139,7 @@ import { clearAuthReturn, rememberAuthReturn } from '../utils/authReturn';
 import { looksLikeVoiceCommand, shouldHintAiForRequest, voiceRequestKind } from '../utils/voiceCommand';
 import { ErrorModal } from '../components/ErrorModal';
 import { SignInRequiredModal } from '../components/SignInRequiredModal';
-import { getErrorMessage, isNetworkError } from '../utils/errorMessage';
+import { getErrorMessage } from '../utils/errorMessage';
 import { isGuestSessionUnavailable } from '../utils/guestSession';
 import { DRAWING_ENABLED, LOCAL_MODELS_ENABLED, LOCAL_WHISPER_ENABLED } from '../utils/featureFlags';
 import { DrawingEditor } from '../drawing/DrawingEditor';
@@ -216,6 +216,7 @@ import { getEffectiveAIProvider } from '../services/effectiveProvider';
 import { getAIProvider, getDictationCleanupEnabledCached, storage } from '../utils/storage';
 import { getOfflineStatus } from '../services/offlineMode';
 import { isDeviceOffline } from '../utils/connectivity';
+import { isTranscriptionTransportFailure } from '../utils/transportFailure';
 import { contentDateOf } from '../utils/contentDate';
 import { takeSlowTranscriptionHint } from '../services/localSpeechSpeed';
 import NetInfo from '@react-native-community/netinfo';
@@ -6394,7 +6395,10 @@ export const NoteEditScreen = () => {
                     // Protected note without the on-device model: its own prompt explains.
                     transcription.error === ON_DEVICE_MODEL_REQUIRED;
 
-                const deviceOffline = skippedOffline || (isNetworkError(transcription.error) && await isDeviceOffline());
+                // By errorKind, not the message: "Could not verify the cloud AI
+                // provider" on Wi-Fi without internet is a network failure too.
+                const transportFailure = isTranscriptionTransportFailure(transcription);
+                const deviceOffline = skippedOffline || (transportFailure && await isDeviceOffline());
                 if (deviceOffline) {
                     // Not an error from the user's point of view: the audio is kept,
                     // and transcribed when the network is back.
@@ -6402,7 +6406,7 @@ export const NoteEditScreen = () => {
                         offlineOfferPendingRef.current = true;
                     }
                     showToast(t('voice.savedOffline', 'Saved · text once online'), 4500);
-                } else if (isNetworkError(transcription.error) || isGuestSessionUnavailable(transcription.error)) {
+                } else if (transportFailure || isGuestSessionUnavailable(transcription.error)) {
                     // Online, yet the request broke on the way (a dropped connection,
                     // a weak signal): not "no internet". The recording waits as a
                     // pending transcription and is tried again shortly, a few times.

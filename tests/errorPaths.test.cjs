@@ -333,3 +333,39 @@ test('time left comes from how fast the bar really moved', () => {
     assert.deepEqual(roundTimeLeft(42), { unit: 'seconds', value: 50 });
     assert.deepEqual(roundTimeLeft(3), { unit: 'almost' });
 });
+
+// --- a network failure is known by what it is, not by its words ---------------------
+
+const { isTransportFailure, isTranscriptionTransportFailure } = require(`${build}/transportFailure.js`);
+
+test('axios transport failures are recognised by code, whatever the message says', () => {
+    assert.equal(isTransportFailure({ code: 'ECONNABORTED', message: 'Zeitüberschreitung', request: {} }), true);
+    assert.equal(isTransportFailure({ code: 'ERR_NETWORK', message: 'something odd' }), true);
+    assert.equal(isTransportFailure({ code: 'ETIMEDOUT', message: '' }), true);
+    assert.equal(isTransportFailure({ request: {}, code: 'ERR_BAD_OPTION_VALUE_X' }), true, 'sent, and nothing came back');
+    assert.equal(isTransportFailure(Object.assign(new Error('Aborted'), { name: 'AbortError' })), true);
+    assert.equal(isTransportFailure(new TypeError('Network request failed')), true);
+    assert.equal(isTransportFailure('Transcription request timed out. Please try again.'), true);
+    assert.equal(isTransportFailure('timeout of 6000ms exceeded'), true);
+});
+
+test('an answer from the server, a cancel or a plain bug is not a network failure', () => {
+    assert.equal(isTransportFailure({ code: 'ECONNABORTED', response: { status: 504 } }), false);
+    assert.equal(isTransportFailure({ request: {}, response: { status: 500 }, message: 'Network Error' }), false);
+    assert.equal(isTransportFailure({ request: {}, code: 'ERR_CANCELED', message: 'canceled' }), false);
+    assert.equal(isTransportFailure(new Error('Cannot read properties of undefined')), false);
+    assert.equal(isTransportFailure('Transcription request failed (422)'), false);
+    assert.equal(isTransportFailure(undefined), false);
+});
+
+test('"Could not verify the cloud AI provider" offline follows errorKind into the retry path', () => {
+    // Wi-Fi without internet: /ai/provider cannot be asked. The text matches no
+    // network pattern (and is translated), the kind says what happened.
+    const providerUnavailable = { success: false, text: '', error: 'Could not verify the cloud AI provider. Try again later.', errorKind: 'network' };
+    assert.equal(isTranscriptionTransportFailure(providerUnavailable), true);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Не удалось проверить облачный ИИ.', errorKind: 'network' }), true);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Network request failed' }), true);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Cloud AI permission required.', errorKind: 'cloudConsent' }), false);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Transcription disabled' }), false);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'insufficient_quota' }), false);
+});
