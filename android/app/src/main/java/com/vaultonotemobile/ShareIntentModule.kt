@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -36,8 +37,26 @@ object ShareIntentStore {
         "ogg" to setOf("oga", "opus"),
     )
 
-    @Volatile private var pending: Map<String, String?>? = null
+    /**
+     * Shares JS has not taken yet, oldest first. A queue, not one slot: a second
+     * share used to replace a first one JS had not taken, whose copy then stayed
+     * in cache/shared for good.
+     */
+    private val pending = ArrayDeque<Map<String, String?>>()
+    /** Copies made by this process (also while still being written): never "orphans". */
+    private val produced = HashSet<String>()
+    @Volatile private var orphansTaken = false
     var reactContext: ReactApplicationContext? = null
+
+    @Synchronized
+    private fun enqueue(payload: Map<String, String?>) {
+        pending.addLast(payload)
+    }
+
+    @Synchronized
+    private fun markProduced(file: File) {
+        produced.add(file.absolutePath)
+    }
 
     fun capture(context: Context, intent: Intent?) {
         if (intent == null || intent.action != Intent.ACTION_SEND) return
@@ -53,7 +72,7 @@ object ShareIntentStore {
             // Copying a large file must not block the UI thread (ANR).
             Thread {
                 val path = copyToCache(context, uri, type) ?: return@Thread
-                pending = mapOf("kind" to "audio", "path" to path, "mimeType" to type, "name" to displayName(context, uri))
+                enqueue(mapOf("kind" to "audio", "path" to path, "mimeType" to type, "name" to displayName(context, uri)))
                 emit()
             }.start()
             return
@@ -70,15 +89,27 @@ object ShareIntentStore {
             else -> null
         }
         if (payload == null) return
-        pending = payload
+        enqueue(payload)
         emit()
     }
 
     @Synchronized
-    fun take(): Map<String, String?>? {
-        val value = pending
-        pending = null
-        return value
+    fun take(): Map<String, String?>? = pending.removeFirstOrNull()
+
+    /**
+     * Copies in cache/shared that an earlier process made and JS never took (the
+     * app was killed between the copy and the import): handed out once per process.
+     * Files this process copied (queued, taken or still being written) are not included.
+     */
+    @Synchronized
+    fun takeOrphans(context: Context): List<Pair<String, Long>> {
+        if (orphansTaken) return emptyList()
+        orphansTaken = true
+        val queued = pending.mapNotNull { it["path"] }.toSet()
+        val files = File(context.cacheDir, "shared").listFiles() ?: return emptyList()
+        return files
+            .filter { it.isFile && it.absolutePath !in produced && "file://${it.absolutePath}" !in queued }
+            .map { "file://${it.absolutePath}" to it.lastModified() }
     }
 
     private fun emit() {
@@ -135,6 +166,7 @@ object ShareIntentStore {
                 ?: "m4a"
             val stamp = System.currentTimeMillis()
             var target = File(dir, "shared_$stamp.$hinted")
+            markProduced(target)
             context.contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             } ?: return null
@@ -143,6 +175,7 @@ object ShareIntentStore {
             val actual = sniffAudioExtension(if (read > 0) head.copyOf(read) else ByteArray(0))
             if (actual != null && actual != hinted && hinted !in (SAME_CONTAINER[actual] ?: emptySet())) {
                 val renamed = File(dir, "shared_$stamp.$actual")
+                markProduced(renamed)
                 if (target.renameTo(renamed)) target = renamed
             }
             "file://${target.absolutePath}"
@@ -173,6 +206,23 @@ class ShareIntentModule(private val reactContext: ReactApplicationContext) :
         val map: WritableMap = Arguments.createMap()
         payload.forEach { (key, value) -> if (value != null) map.putString(key, value) else map.putNull(key) }
         promise.resolve(map)
+    }
+
+    /** Shared copies an earlier run left behind (once per process): [{ path, modifiedMs }]. */
+    @ReactMethod
+    fun takeOrphanedShares(promise: Promise) {
+        try {
+            val list: WritableArray = Arguments.createArray()
+            for ((path, modified) in ShareIntentStore.takeOrphans(reactContext)) {
+                val item = Arguments.createMap()
+                item.putString("path", path)
+                item.putDouble("modifiedMs", modified.toDouble())
+                list.pushMap(item)
+            }
+            promise.resolve(list)
+        } catch (error: Exception) {
+            promise.reject("share_orphans", error)
+        }
     }
 
     // Required by NativeEventEmitter on the JS side.

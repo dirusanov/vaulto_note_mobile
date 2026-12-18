@@ -78,6 +78,10 @@ export const finishIntake = (sourceUri: string): Promise<void> => {
     }).catch((error) => console.warn('[RecordingIntake] Could not update the journal', error));
 };
 
+/** Every source the journal names (a file it names is finished by the start-up recovery). */
+export const journaledIntakeSources = async (): Promise<Set<string>> =>
+    new Set((await serialized(read)).map((entry) => entry.sourceUri));
+
 /** Written down and being handled in this process (a shared file on its way to its note). */
 export const isIntakeInFlight = (sourceUri: string): boolean => inFlight.has(sourceUri);
 
