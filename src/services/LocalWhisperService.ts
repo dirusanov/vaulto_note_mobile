@@ -461,6 +461,12 @@ export const holdLocalWhisperForForeground = async (): Promise<() => void> => {
     return end;
 };
 
+/**
+ * Sign-out or another account: stops the app's own background transcription
+ * (it fails with LOCAL_WHISPER_YIELDED); the person's own jobs are untouched.
+ */
+export const abortBackgroundLocalWhisper = (): Promise<void> => priority.yieldBackground();
+
 const yieldedError = () => new Error(LOCAL_WHISPER_YIELDED);
 
 /** The transcript plus whisper's segments in seconds, for "tap a phrase to hear it". */

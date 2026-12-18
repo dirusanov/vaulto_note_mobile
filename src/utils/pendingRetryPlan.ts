@@ -80,15 +80,59 @@ export const backgroundTranscriptionRoute = (state: {
 };
 
 /**
- * Background runs on the phone that ended with the app (killed with it, or
- * what killed it: a phone short of memory) before the recording is left for
- * the person: never a crash at every launch.
+ * Background runs on the phone that ended with the app while it was on screen
+ * (what killed it: a phone short of memory, a crash in the model) before the
+ * recording is left for the person: never a crash at every launch. Runs the
+ * app left the screen during are not counted (createDeviceRunCounter).
  */
 export const MAX_INTERRUPTED_DEVICE_ATTEMPTS = 2;
 
 /** A background run on the phone may start for a recording interrupted this many times. */
 export const deviceAttemptAllowed = (interrupted: number | undefined): boolean =>
     (interrupted ?? 0) < MAX_INTERRUPTED_DEVICE_ATTEMPTS;
+
+/**
+ * Which running phone runs count as "the app may die of this one". A run is
+ * counted (`change(id, +1)`, kept on disk) while the app is in front and
+ * uncounted (`-1`) as soon as it goes to the background: from there the person
+ * may swipe the app away or the system may reclaim it, and neither is a reason
+ * to give up on the recording. Back in front it is counted again; `end` takes
+ * off what is still counted. What is left on disk after a restart are runs the
+ * app died during while on screen (out of memory, a crash in the model).
+ * Background passes never start a run on the phone from the background.
+ */
+export const createDeviceRunCounter = (change: (recordingId: string, delta: 1 | -1) => unknown) => {
+    const counted = new Map<string, boolean>();
+    let away = false;
+    return {
+        /** Resolves once the count is stored (before the model starts). */
+        begin: (recordingId: string): Promise<unknown> => {
+            counted.set(recordingId, !away);
+            return Promise.resolve(away ? undefined : change(recordingId, 1));
+        },
+        end: (recordingId: string): Promise<unknown> => {
+            const wasCounted = counted.get(recordingId) === true;
+            counted.delete(recordingId);
+            return Promise.resolve(wasCounted ? change(recordingId, -1) : undefined);
+        },
+        /** React Native's AppState: 'background' uncounts, 'active' counts again. */
+        appState: (state: string): void => {
+            const nextAway = state === 'background';
+            if (state !== 'active' && !nextAway) return;
+            if (nextAway === away) return;
+            away = nextAway;
+            for (const [recordingId, isCounted] of [...counted]) {
+                if (away && isCounted) {
+                    counted.set(recordingId, false);
+                    void Promise.resolve(change(recordingId, -1)).catch(() => undefined);
+                } else if (!away && !isCounted) {
+                    counted.set(recordingId, true);
+                    void Promise.resolve(change(recordingId, 1)).catch(() => undefined);
+                }
+            }
+        },
+    };
+};
 
 /** The pause after giving the phone's model to the person (not a failure: no growing pause). */
 export const BACKGROUND_YIELD_PAUSE_MS = 60_000;

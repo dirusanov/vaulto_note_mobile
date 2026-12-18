@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Keeps the process alive while a recording is turned into text on the phone
@@ -26,38 +27,63 @@ import android.util.Log
  */
 class TranscriptionForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel(this)
-        val notification = buildNotification(
-            this,
-            intent?.getStringExtra(EXTRA_TITLE),
-            intent?.getStringExtra(EXTRA_TEXT),
-            intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1,
-        )
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+        lastStartId = startId
+        // Every start came through startForegroundService (Android 8+): startForeground
+        // must be called now, whatever happens next. A service stopped without it
+        // crashes the whole app ("did not then call startForeground()").
+        val foreground = enterForeground(intent)
+        if (foreground) {
             running = true
             acquireWakeLock()
-        } catch (error: Exception) {
-            // Not allowed now (e.g. the daily dataSync time is used up): the
-            // transcription still runs, only without the protection.
-            Log.w(TAG, "Could not start the transcription foreground service", error)
-            stopSelf()
         }
+        val pending = pendingStarts.updateAndGet { (it - 1).coerceAtLeast(0) }
+        // JS said stop before this start got here (a short job that ended at once),
+        // or the start was not allowed (the daily dataSync time is used up: the
+        // transcription still runs, only without the protection). A newer start
+        // still on its way keeps the service: stopSelf(startId) ignores older ids.
+        if (!foreground || (stopRequested && pending == 0)) stopSelf(startId)
         return START_NOT_STICKY
+    }
+
+    /** startForeground with the full notification, then with a bare one; false if neither was allowed. */
+    private fun enterForeground(intent: Intent?): Boolean {
+        val attempts = listOf<() -> Notification>(
+            {
+                buildNotification(
+                    this,
+                    intent?.getStringExtra(EXTRA_TITLE),
+                    intent?.getStringExtra(EXTRA_TEXT),
+                    intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1,
+                )
+            },
+            { buildNotification(this, null, null, -1) },
+        )
+        for (build in attempts) {
+            try {
+                ensureChannel(this)
+                val notification = build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                return true
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not start the transcription foreground service", error)
+            }
+        }
+        return false
     }
 
     /** Android 15+: the daily dataSync budget ran out. Must stop within seconds. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(TAG, "Transcription foreground service timed out")
-        stopSelf()
+        stopSelf(lastStartId)
     }
 
     override fun onDestroy() {
@@ -97,6 +123,39 @@ class TranscriptionForegroundService : Service() {
         @Volatile
         var running = false
             private set
+
+        /**
+         * startForegroundService calls whose onStartCommand has not run yet. While
+         * one is on its way the service must not be stopped from outside: it would
+         * die before calling startForeground, and Android crashes the app for that.
+         */
+        private val pendingStarts = AtomicInteger(0)
+
+        /** JS released the service; the next onStartCommand stops it right after startForeground. */
+        @Volatile
+        private var stopRequested = false
+
+        /** Before startForegroundService; undo with [startFailed] if that throws. */
+        fun startRequested() {
+            stopRequested = false
+            pendingStarts.incrementAndGet()
+        }
+
+        /** startForegroundService threw (refused from the background): no onStartCommand will come. */
+        fun startFailed() {
+            pendingStarts.updateAndGet { (it - 1).coerceAtLeast(0) }
+        }
+
+        /**
+         * Stops the service now if that is safe, otherwise leaves it to the
+         * pending onStartCommand (startForeground first, then stopSelf).
+         */
+        fun requestStop(context: Context) {
+            stopRequested = true
+            if (pendingStarts.get() == 0) {
+                context.stopService(Intent(context, TranscriptionForegroundService::class.java))
+            }
+        }
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

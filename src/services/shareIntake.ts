@@ -43,13 +43,17 @@ export const useShareIntake = (
         const consume = async () => {
             if (busyRef.current) return;
             busyRef.current = true;
+            let heldPath: string | null = null;
             try {
                 const payload = await native.takePendingShare();
                 if (!payload) return;
                 // Copying, converting and transcribing a shared file takes a minute or
                 // more, and users often leave right after sharing. Android lets the
                 // foreground service start only now, while Vaulto is in front.
-                if (payload.kind === 'audio') holdSharedAudioKeepAlive();
+                if (payload.kind === 'audio') {
+                    heldPath = payload.path;
+                    holdSharedAudioKeepAlive(payload.path);
+                }
                 // The navigator mounts a moment after the providers.
                 for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
                     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -70,7 +74,7 @@ export const useShareIntake = (
                     }));
                 }
             } catch (error) {
-                releaseSharedAudioKeepAlive();
+                releaseSharedAudioKeepAlive(heldPath);
                 console.warn('[ShareIntake] Could not import shared content', error);
             } finally {
                 busyRef.current = false;

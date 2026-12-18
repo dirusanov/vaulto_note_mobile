@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
+import { currentLocalOwner } from '../utils/localOwner';
 import { storage } from '../utils/storage';
 import { noteToResume, parseResumeMarker } from '../utils/transcriptionKeepAlive';
 import { getPendingTranscriptions, isNoteOpen } from './pendingTranscriptions';
@@ -47,7 +48,8 @@ export const watchTranscriptionForResume = (userId: string, noteId: string): (()
     let finished = false;
     flowsInFlight += 1;
     const unsubscribe = onTranscriptionKeepAliveRefused(() => {
-        if (!finished) void mark(userId, noteId).catch(() => undefined);
+        // The owner as of now: a first-launch provisional id may already have moved to the guest.
+        if (!finished) void mark(currentLocalOwner(userId), noteId).catch(() => undefined);
     });
     return () => {
         if (finished) return;
@@ -82,8 +84,10 @@ export const useTranscriptionResume = (
             try {
                 const workInFlight = flowsInFlight > 0 || isTranscriptionKeepAliveHeld();
                 if (workInFlight) return;
-                const marker = parseResumeMarker(await AsyncStorage.getItem(KEY));
-                if (!marker) return;
+                const stored = parseResumeMarker(await AsyncStorage.getItem(KEY));
+                if (!stored) return;
+                // Marked under a provisional first-launch id that has since moved to the guest.
+                const marker = { ...stored, userId: currentLocalOwner(stored.userId) };
                 const userId = await storage.getUserId();
                 const hasPendingJob = userId === marker.userId
                     && (await getPendingTranscriptions(marker.userId, marker.noteId)).length > 0;

@@ -30,10 +30,16 @@ class TranscriptionForegroundModule(private val reactContext: ReactApplicationCo
                 .putExtra(TranscriptionForegroundService.EXTRA_TITLE, title)
                 .putExtra(TranscriptionForegroundService.EXTRA_TEXT, text)
                 .putExtra(TranscriptionForegroundService.EXTRA_PROGRESS, progress.toInt())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                reactContext.startForegroundService(intent)
-            } else {
-                reactContext.startService(intent)
+            TranscriptionForegroundService.startRequested()
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    reactContext.startForegroundService(intent)
+                } else {
+                    reactContext.startService(intent)
+                }
+            } catch (error: Exception) {
+                TranscriptionForegroundService.startFailed()
+                throw error
             }
             promise.resolve(true)
         } catch (error: Exception) {
@@ -61,10 +67,14 @@ class TranscriptionForegroundModule(private val reactContext: ReactApplicationCo
         }
     }
 
+    /**
+     * Never a plain stopService: a start may still be on its way, and a service
+     * stopped before its startForeground crashes the app. The service stops itself then.
+     */
     @ReactMethod
     fun stop(promise: Promise) {
         try {
-            reactContext.stopService(serviceIntent())
+            TranscriptionForegroundService.requestStop(reactContext)
             promise.resolve(true)
         } catch (error: Exception) {
             promise.resolve(false)
@@ -74,7 +84,7 @@ class TranscriptionForegroundModule(private val reactContext: ReactApplicationCo
     /** A JS reload (or the bridge going away) must not leave the service and its wake lock behind. */
     override fun invalidate() {
         try {
-            reactContext.stopService(serviceIntent())
+            TranscriptionForegroundService.requestStop(reactContext)
         } catch (_: Exception) {
         }
         super.invalidate()

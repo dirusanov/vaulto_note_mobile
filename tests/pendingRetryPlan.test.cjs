@@ -18,6 +18,7 @@ const {
     backgroundInsertsDirectly,
     backgroundTranscriptionRoute,
     deviceAttemptAllowed,
+    createDeviceRunCounter,
     yieldedBackoff,
     BACKGROUND_RETRY_DELAYS_MS,
     BACKGROUND_YIELD_PAUSE_MS,
@@ -87,6 +88,41 @@ test('a run on the phone that died with the app is tried again a limited number 
     assert.equal(deviceAttemptAllowed(0), true);
     assert.equal(deviceAttemptAllowed(MAX_INTERRUPTED_DEVICE_ATTEMPTS - 1), true);
     assert.equal(deviceAttemptAllowed(MAX_INTERRUPTED_DEVICE_ATTEMPTS), false);
+});
+
+test('leaving the app during a run on the phone is not counted as the app dying of it', async () => {
+    const stored = new Map();
+    const counter = createDeviceRunCounter((id, delta) => { stored.set(id, (stored.get(id) ?? 0) + delta); });
+    counter.appState('active');
+    await counter.begin('r1');
+    assert.equal(stored.get('r1'), 1);
+    // The person leaves (and may swipe the app away): nothing is left counted.
+    counter.appState('background');
+    assert.equal(stored.get('r1'), 0);
+    counter.appState('background');
+    assert.equal(stored.get('r1'), 0);
+    // Back on screen while it still runs: counted again.
+    counter.appState('active');
+    assert.equal(stored.get('r1'), 1);
+    counter.appState('unknown');
+    assert.equal(stored.get('r1'), 1);
+    await counter.end('r1');
+    assert.equal(stored.get('r1'), 0);
+
+    // Ended while away: nothing more to take off.
+    await counter.begin('r2');
+    counter.appState('background');
+    await counter.end('r2');
+    assert.equal(stored.get('r2'), 0);
+    counter.appState('active');
+    assert.equal(stored.get('r2'), 0);
+
+    // Started while away (should not happen): never counted.
+    counter.appState('background');
+    await counter.begin('r3');
+    assert.equal(stored.get('r3'), undefined);
+    await counter.end('r3');
+    assert.equal(stored.get('r3'), undefined);
 });
 
 test('giving the model to the person is a short pause, not a growing one', () => {

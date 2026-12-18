@@ -6118,7 +6118,7 @@ export const NoteEditScreen = () => {
         const keepAliveHold = transcribe && (options.adoptSharedHold || shouldKeepAliveForRecording(recording.duration))
             ? holdTranscriptionKeepAlive()
             : null;
-        if (options.adoptSharedHold) releaseSharedAudioKeepAlive();
+        if (options.adoptSharedHold) releaseSharedAudioKeepAlive(recording.uri);
         // Set once the recording is queued: a refused service start then marks the
         // note to be reopened (and transcribed again) should the process die.
         let stopResumeWatch: (() => void) | null = null;
@@ -7479,7 +7479,7 @@ export const NoteEditScreen = () => {
                 : 'agent';
             // Shared audio: the service held since the share is handed over.
             handleRecordingFinish(route.params.initialRecording, route.params.initialTranscribe ?? true, micMode, {
-                adoptSharedHold: hasSharedAudioKeepAlive(),
+                adoptSharedHold: hasSharedAudioKeepAlive(route.params.initialRecording.uri),
             });
             // Clear the params to prevent double execution (e.g. from StrictMode or navigation updates)
             updateRouteParamsIfCurrent({ initialRecording: undefined, initialTranscribe: undefined, initialDictateOnly: undefined });

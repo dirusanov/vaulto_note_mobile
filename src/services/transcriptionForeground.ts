@@ -78,27 +78,32 @@ if (Platform.OS === 'android') {
 }
 
 /**
- * "Share -> Vaulto" with audio: the shared file is held from the moment it is
- * taken until the note screen takes over (`adoptSharedAudioKeepAlive`), or two
- * minutes at most should it never get there.
+ * "Share -> Vaulto" with audio: each shared file (keyed by its path) is held
+ * from the moment it is taken until its note screen takes over
+ * (`releaseSharedAudioKeepAlive(path)` after taking its own hold), or two
+ * minutes at most should it never get there. Keyed, so two files shared one
+ * after the other each keep their own hold until their own note has it.
  */
-let sharedHold: { hold: KeepAliveHold; timer: ReturnType<typeof setTimeout> } | null = null;
+const sharedHolds = new Map<string, { hold: KeepAliveHold; timer: ReturnType<typeof setTimeout> }>();
 const SHARED_HOLD_MAX_MS = 2 * 60 * 1000;
 
-export const holdSharedAudioKeepAlive = (): void => {
-    releaseSharedAudioKeepAlive();
+export const holdSharedAudioKeepAlive = (key: string): void => {
+    releaseSharedAudioKeepAlive(key);
     const hold = keepAlive.acquire();
-    sharedHold = { hold, timer: setTimeout(releaseSharedAudioKeepAlive, SHARED_HOLD_MAX_MS) };
+    sharedHolds.set(key, { hold, timer: setTimeout(() => releaseSharedAudioKeepAlive(key), SHARED_HOLD_MAX_MS) });
 };
 
-export const hasSharedAudioKeepAlive = (): boolean => sharedHold !== null;
+export const hasSharedAudioKeepAlive = (key: string | undefined | null): boolean =>
+    !!key && sharedHolds.has(key);
 
 /** Call after the note screen took its own hold: the service keeps running. */
-export function releaseSharedAudioKeepAlive(): void {
-    if (!sharedHold) return;
-    clearTimeout(sharedHold.timer);
-    sharedHold.hold.release();
-    sharedHold = null;
+export function releaseSharedAudioKeepAlive(key: string | undefined | null): void {
+    if (!key) return;
+    const entry = sharedHolds.get(key);
+    if (!entry) return;
+    sharedHolds.delete(key);
+    clearTimeout(entry.timer);
+    entry.hold.release();
 }
 
 export { shouldKeepAliveForRecording, shouldKeepAliveForUpload } from '../utils/transcriptionKeepAlive';

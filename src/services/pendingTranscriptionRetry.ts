@@ -68,7 +68,7 @@ import {
     type PendingTranscription,
 } from './pendingTranscriptions';
 import { isLocalSpeechModelDownloaded, isLocalSpeechReady, ON_DEVICE_MODEL_REQUIRED, transcribeAudio } from './TranscriptionService';
-import { isLocalWhisperBusy, LOCAL_WHISPER_YIELDED } from './LocalWhisperService';
+import { abortBackgroundLocalWhisper, isLocalWhisperBusy, LOCAL_WHISPER_YIELDED } from './LocalWhisperService';
 import { holdTranscriptionKeepAlive, shouldKeepAliveForRecording } from './transcriptionForeground';
 import { watchTranscriptionForResume } from './transcriptionResume';
 import { resolveVoiceAgentRoute } from './voiceAgent';
@@ -93,6 +93,7 @@ import {
     classifyAttempt,
     clearOfflineBackoff,
     commitTranscript,
+    createDeviceRunCounter,
     createSingleFlight,
     isLimitOrAuthFailure,
     isRateLimited,
@@ -179,15 +180,22 @@ const interruptedDeviceRuns = async (recordingId: string): Promise<number> => {
         return 0;
     }
 };
-const beginDeviceRun = (recordingId: string) => updateDeviceAttempts((runs) => {
+const countDeviceRun = (recordingId: string) => updateDeviceAttempts((runs) => {
     runs[recordingId] = (typeof runs[recordingId] === 'number' ? runs[recordingId] : 0) + 1;
 });
-/** The run ended in the process (whatever the outcome): it was not interrupted. */
-const endDeviceRun = (recordingId: string, forget = false) => updateDeviceAttempts((runs) => {
+const uncountDeviceRun = (recordingId: string, forget = false) => updateDeviceAttempts((runs) => {
     const left = (typeof runs[recordingId] === 'number' ? runs[recordingId] : 1) - 1;
     if (forget || left <= 0) delete runs[recordingId];
     else runs[recordingId] = left;
 });
+/**
+ * Counted only while the app is on screen: leaving the app (and then swiping it
+ * away) during a run is not a crash (utils/pendingRetryPlan createDeviceRunCounter).
+ */
+const deviceRuns = createDeviceRunCounter((recordingId, delta) =>
+    (delta > 0 ? countDeviceRun(recordingId) : uncountDeviceRun(recordingId)));
+deviceRuns.appState(AppState.currentState);
+AppState.addEventListener('change', (state) => deviceRuns.appState(state));
 
 /** Still the account the pass started for (no sign-out or switch meanwhile). */
 const sameAccount = async (ctx: Context): Promise<boolean> =>
@@ -239,7 +247,7 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
             // Ended with the app more than once: left for the person.
             if (!deviceAttemptAllowed(await interruptedDeviceRuns(job.recordingId))) {
                 await markPendingTranscriptionFailed(owner, job.noteId, job.recordingId, 'error').catch(() => undefined);
-                await endDeviceRun(job.recordingId, true).catch(() => undefined);
+                await uncountDeviceRun(job.recordingId, true).catch(() => undefined);
                 return 'skip';
             }
         }
@@ -257,15 +265,19 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
         }
         endActive = beginTranscription(job.recordingId);
         if (route === 'device') {
-            await beginDeviceRun(job.recordingId);
             deviceRunStarted = true;
+            await deviceRuns.begin(job.recordingId);
         }
         sourceUri = await AudioService.readAudioFile(recording.file_path, `transcription_${recording.id}`);
+        // Signed out or another account meanwhile: not worth minutes of Whisper.
+        if (context !== ctx) return 'stop';
         const result = await transcribeAudio(sourceUri, undefined, route === 'device'
             // The note's own path (conversion, Whisper), never an upload.
             ? { onDeviceOnly: true, background: true, allowConsentPrompt: false, idempotencyKey: recording.id }
             : { cloudOnly: true, allowConsentPrompt: false, idempotencyKey: recording.id });
         if (result.error === LOCAL_WHISPER_YIELDED) {
+            // Stopped by a sign-out or account switch: nothing to remember.
+            if (context !== ctx) return 'stop';
             // The person took the model: not a failure, a short pause.
             backoff.set(job.recordingId, yieldedBackoff(backoff.get(job.recordingId), Date.now()));
             return 'stop';
@@ -347,7 +359,7 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
         backoff.set(job.recordingId, nextBackoff(backoff.get(job.recordingId), Date.now()));
         return 'skip';
     } finally {
-        if (deviceRunStarted) await endDeviceRun(job.recordingId).catch(() => undefined);
+        if (deviceRunStarted) await deviceRuns.end(job.recordingId).catch(() => undefined);
         endActive?.();
         endKeepAlive?.();
         release();
@@ -429,8 +441,13 @@ export const usePendingTranscriptionRetry = (): void => {
 
     // The current user and the latest functions, without restarting the listeners below.
     useEffect(() => {
+        const previous = context;
         if (!ready || !userId) {
             context = null;
+            // Signed out (or the notes are gone for now): a run on the phone for
+            // that account would be thrown away, so it stops now and lets the
+            // foreground service go (retryOne's finally).
+            if (previous) void abortBackgroundLocalWhisper();
             return;
         }
         if (context?.userId === userId) {
@@ -438,6 +455,8 @@ export const usePendingTranscriptionRetry = (): void => {
             Object.assign(context, { signedIn, updateNoteWith, refreshProfile });
             return;
         }
+        // Another account (guest -> account, a switch): its run stops the same way.
+        if (previous && currentLocalOwner(previous.userId) !== userId) void abortBackgroundLocalWhisper();
         backoff.clear();
         skipped.clear();
         context = { userId, signedIn, updateNoteWith, refreshProfile };
