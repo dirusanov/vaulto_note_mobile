@@ -35,6 +35,23 @@ import { listSearchTerms, matchesListQuery } from '../utils/noteSearch';
 import { plainVariantTitle } from '../i18n/variantLabels';
 import { sanitizeStepLabel } from '../i18n/variantLabels';
 import { nextContentUpdatedAt } from '../utils/contentDate';
+import { createKeyedQueue, updateFromLatest } from '../utils/noteWriteQueue';
+
+// Writes to one note run one at a time, whoever issues them (an editor, the
+// background transcription): each is a read-modify-write of the whole note.
+const noteWrites = createKeyedQueue();
+
+/** Nothing that a write builds on changed between two reads of a note. */
+const sameNoteState = (a: Note, b: Note): boolean => a.updated_at === b.updated_at
+    && a.title === b.title && a.content === b.content && a.transcription === b.transcription
+    && !!a.deleted === !!b.deleted && !!a.locked === !!b.locked && !!a.is_protected === !!b.is_protected
+    && a.privacy === b.privacy && a.storage_scope === b.storage_scope && a.version === b.version;
+
+/**
+ * Builds a change from the latest saved copy of a note (read inside the note's
+ * write queue); null leaves the note as it is.
+ */
+export type NoteUpdateBuilder = (latest: Note) => Partial<Note> | null | Promise<Partial<Note> | null>;
 
 /** Dates carried over when a note is recreated (restore from trash). */
 type NoteTimestamps = { created_at?: string; updated_at?: string; content_updated_at?: string };
@@ -587,13 +604,14 @@ export const useNotes = () => {
         }
     };
 
-    const updateNote = async (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }) => {
+    /** `base`: the copy the updates were built from (updateNoteWith); otherwise the one in memory. */
+    const writeNoteNow = async (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }, base?: Note) => {
         if (!userId) return Promise.reject(new Error('No user'));
 
         setLoading(true);
         setError(null);
         try {
-            let existing = notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id);
+            let existing = base || notesRef.current.find(n => n.id === id) || allNotesRef.current.find(n => n.id === id);
             if (!existing && userId) {
                 const dbNote = await getNoteById(userId, id);
                 if (dbNote) existing = dbNote;
@@ -703,6 +721,28 @@ export const useNotes = () => {
         } finally {
             setLoading(false);
         }
+    };
+
+    const updateNote = (id: string, updates: Partial<Note> & { audio?: NoteAudio | null }): Promise<Note> =>
+        noteWrites.enqueue(id, () => writeNoteNow(id, updates));
+
+    /**
+     * An update built from the note as it is saved right now, not from a copy
+     * read earlier: inside the note's write queue the note is read from the
+     * database, `build` makes the change from it (and may decline with null:
+     * locked, opened, signed out meanwhile), and the note is read once more
+     * before the save; if it changed in between, `build` runs again on the
+     * newer copy. Resolves to the saved note, or null when nothing was written.
+     */
+    const updateNoteWith = (id: string, build: NoteUpdateBuilder): Promise<Note | null> => {
+        if (!userId) return Promise.reject(new Error('No user'));
+        const owner = userId;
+        return noteWrites.enqueue(id, () => updateFromLatest<Note, Partial<Note>, Note>({
+            read: () => getNoteById(owner, id),
+            build,
+            write: (latest, updates) => writeNoteNow(id, updates, latest),
+            same: sameNoteState,
+        }));
     };
 
     /**
@@ -1378,6 +1418,7 @@ export const useNotes = () => {
         fetchNotes,
         createNote,
         updateNote,
+        updateNoteWith,
         deleteNote,
         listTrash,
         restoreFromTrash,

@@ -40,6 +40,7 @@ const RECORDING_STATUS_ICON: Record<RecordingStatus, keyof typeof MaterialIcons.
     waitingNetwork: 'cloud-off',
     failed: 'error-outline',
     needsModel: 'smartphone',
+    awaitingNote: 'notes',
     queued: 'schedule',
 };
 
@@ -233,6 +234,7 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
         waitingNetwork: t('recordingStatus.card.waitingNetwork', 'Waiting for network · audio saved'),
         failed: t('recordingStatus.card.failed', 'Couldn’t transcribe · audio saved'),
         needsModel: t('recordingStatus.card.needsModel', 'Audio saved · speech model needed'),
+        awaitingNote: t('recordingStatus.card.awaitingNote', 'Text ready · open the note to add it'),
         queued: t('recordingStatus.card.queued', 'Audio saved · open for text'),
     }[recordingStatus] : '';
     const voiceLabel = [

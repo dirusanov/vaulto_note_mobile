@@ -84,7 +84,9 @@ import { notesPendingDelete } from '../utils/notesPendingDelete';
 import { AudioService, AudioRecording } from '../services/AudioService';
 import { forgetSilentRecording, markRecordingSilent, silentRecordingPaths } from '../services/silentRecordings';
 import { currentLocalOwner } from '../utils/localOwner';
-import { beginTranscription, enqueuePendingTranscription, getPendingTranscriptions, handOffTranscript, hasHandedOffTranscript, isRecordingLocked, markNoteOpen, markPendingTranscriptionFailed, removePendingTranscription, subscribeHandedOffTranscripts, takeHandedOffTranscript, tryLockRecording } from '../services/pendingTranscriptions';
+import { beginTranscription, enqueuePendingTranscription, getPendingTranscriptions, handOffTranscript, hasHandedOffTranscript, isRecordingLocked, markNoteOpen, markPendingTranscriptionFailed, removePendingTranscription, subscribeHandedOffTranscripts, tryLockRecording } from '../services/pendingTranscriptions';
+import { takeTranscriptForNote } from '../services/handedOffTranscripts';
+import { isLimitOrAuthFailure } from '../utils/pendingRetryPlan';
 import { usePendingTranscriptions } from '../hooks/useRecordingStatus';
 import { noteRecordingStatuses, recordingFailureFor } from '../utils/recordingStatus';
 import { useSettledVisibility } from '../components/statusPill';
@@ -7547,8 +7549,11 @@ export const NoteEditScreen = () => {
             if (!options.silent) showToast(t('recordingStatus.card.transcribing', 'Transcribing…'));
             return false;
         }
-        // Transcribed by the background retry and left for this note: no new upload.
-        const handedOff = options.segments?.length || options.onDevice ? null : takeHandedOffTranscript(targetRecording.id);
+        // Transcribed by the background retry and left for this note (kept
+        // encrypted with its queue entry, also across restarts): no new upload.
+        const handedOff = options.segments?.length || options.onDevice
+            ? null
+            : await takeTranscriptForNote(userId ? currentLocalOwner(userId) : null, targetRecording.id);
         // `onDevice`: "Transcribe on this phone" for this one recording.
         const onDeviceOnly = !!options.onDevice || isProtectedRef.current || await getOnDeviceTranscription();
         setTranscribingOnDevice(onDeviceOnly || await isOnDeviceTranscriptionActive());
@@ -7566,13 +7571,13 @@ export const NoteEditScreen = () => {
         setRecordingOutcomeStatus(targetRecording.id, 'Transcribing...');
         const endActiveTranscription = beginTranscription(targetRecording.id);
         const failureOwner = userId ? currentLocalOwner(userId) : null;
-        const rememberFailure = async (error?: string) => {
+        const rememberFailure = async (error?: string, httpStatus?: number) => {
             if (!failureOwner) return;
             const networkError = isNetworkError(error);
             await markPendingTranscriptionFailed(failureOwner, targetRecording.note_id, targetRecording.id, recordingFailureFor({
                 offline: networkError && await isDeviceOffline(),
                 networkError,
-                limitOrAuth: /quota|limit|trial|credit|403|sign in|auth/i.test(error || ''),
+                limitOrAuth: isLimitOrAuthFailure({ error, httpStatus }),
                 modelRequired: error === ON_DEVICE_MODEL_REQUIRED,
             })).catch(() => undefined);
         };
@@ -7585,7 +7590,7 @@ export const NoteEditScreen = () => {
 
             if (!transcription.success) {
                 setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
-                await rememberFailure(transcription.error);
+                await rememberFailure(transcription.error, transcription.httpStatus);
                 if (!options.silent) {
                     if (transcription.error === ON_DEVICE_MODEL_REQUIRED) {
                         promptOnDeviceModelRequired();
@@ -7707,7 +7712,7 @@ export const NoteEditScreen = () => {
             // Offline only a transcript the background retry already got can go in.
             const offlineNow = (await isDeviceOffline()) && !(await isOnDeviceTranscriptionActive());
             const jobs = (await getPendingTranscriptions(userId, localNoteId))
-                .filter((job) => !offlineNow || hasHandedOffTranscript(job.recordingId));
+                .filter((job) => !offlineNow || !!job.transcript || hasHandedOffTranscript(job.recordingId));
             if (!jobs.length) return;
             const recordings = await getVoiceRecordingsLocal(userId, localNoteId);
             for (const job of jobs) {
@@ -8117,14 +8122,15 @@ export const NoteEditScreen = () => {
         },
     };
     const pendingBanner = pendingBannerStatus ? {
-        icon: ({ waitingNetwork: 'cloud-off', failed: 'error-outline', needsModel: 'smartphone', queued: 'schedule' } as const)[pendingBannerStatus],
+        icon: ({ waitingNetwork: 'cloud-off', failed: 'error-outline', needsModel: 'smartphone', awaitingNote: 'notes', queued: 'schedule' } as const)[pendingBannerStatus],
         text: {
             waitingNetwork: t('recordingStatus.note.waitingNetwork', 'Waiting for network. The recording is saved on this phone; its text will appear once you’re online.'),
             failed: t('recordingStatus.note.failed', 'Couldn’t transcribe. The recording is saved on this phone; nothing is lost.'),
             needsModel: t('recordingStatus.note.needsModel', 'The recording is saved. This note is transcribed only on this phone: download the speech model to get its text.'),
             queued: t('recordingStatus.note.queued', 'The recording is saved. Its text isn’t ready yet.'),
+            awaitingNote: t('recordingStatus.note.awaitingNote', 'The text of the recording is ready but hasn’t been added yet. Tap Retry to add it.'),
         }[pendingBannerStatus],
-        retry: pendingBannerStatus === 'failed' || pendingBannerStatus === 'queued',
+        retry: pendingBannerStatus === 'failed' || pendingBannerStatus === 'queued' || pendingBannerStatus === 'awaitingNote',
         // The cloud failed, the phone can do it: offered unless it already tried there.
         onDevice: LOCAL_WHISPER_ENABLED && pendingBannerStatus === 'failed' && speechModel.ready && !speechModel.activeNow && !onDeviceOnlyHere,
         download: LOCAL_WHISPER_ENABLED && pendingBannerStatus === 'needsModel' && !editorOffline,

@@ -82,3 +82,15 @@ test('only known failures are accepted from storage', () => {
     for (const value of ['offline', 'network', 'limit', 'model', 'error']) assert.equal(isRecordingFailure(value), true);
     for (const value of [undefined, null, '', 'processing', 1]) assert.equal(isRecordingFailure(value), false);
 });
+
+test('a transcript kept for the note says the text is ready, online or not', () => {
+    assert.equal(recordingStatusOf(job({ failure: 'awaitingNote' }), env()), 'awaitingNote');
+    assert.equal(recordingStatusOf(job({ failure: 'awaitingNote' }), env({ offline: true })), 'awaitingNote');
+    assert.equal(recordingStatusOf(job({ failure: 'awaitingNote' }), env({ activeRecordingIds: new Set(['r1']) })), 'transcribing');
+    assert.equal(isRecordingFailure('awaitingNote'), true);
+    // A failed recording in the same note is the more useful thing to say.
+    const statuses = noteRecordingStatuses({ pending: [job({ failure: 'awaitingNote' }), job({ recordingId: 'r2', failure: 'error' })], ...env() });
+    assert.equal(statuses.get('n1'), 'failed');
+    const ready = noteRecordingStatuses({ pending: [job({ failure: 'awaitingNote' }), job({ recordingId: 'r2' })], ...env() });
+    assert.equal(ready.get('n1'), 'awaitingNote');
+});

@@ -1597,13 +1597,15 @@
       "waitingNetwork": "Aguardando rede · áudio salvo",
       "failed": "Não foi possível transcrever · áudio salvo",
       "needsModel": "Áudio salvo · falta o modelo de voz",
-      "queued": "Áudio salvo · abra para ver o texto"
+      "queued": "Áudio salvo · abra para ver o texto",
+      "awaitingNote": "Texto pronto · abra a nota para adicioná-lo"
     },
     "note": {
       "waitingNetwork": "Aguardando rede. A gravação está salva neste telefone; o texto aparecerá quando você estiver online.",
       "failed": "Não foi possível transcrever. A gravação está salva neste telefone; nada foi perdido.",
       "needsModel": "A gravação está salva. Esta nota só é transcrita neste telefone: baixe o modelo de voz para obter o texto.",
-      "queued": "A gravação está salva. O texto ainda não está pronto."
+      "queued": "A gravação está salva. O texto ainda não está pronto.",
+      "awaitingNote": "O texto da gravação está pronto, mas ainda não foi adicionado. Toque em Tentar novamente para adicioná-lo."
     },
     "retry": "Tentar novamente",
     "onDevice": "Transcrever neste telefone"

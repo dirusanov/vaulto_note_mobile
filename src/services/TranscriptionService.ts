@@ -53,6 +53,10 @@ export interface TranscriptionResult {
     error?: string;
     /** A transport failure can use a downloaded speech model without changing settings. */
     errorKind?: 'network' | 'cloudConsent';
+    /** The HTTP status of a refused request to Vaulto AI (a failed attempt only). */
+    httpStatus?: number;
+    /** The server's machine-readable reason for it (`code`), e.g. idempotency_request_in_progress. */
+    errorCode?: string;
     /**
      * When each part of the audio was said, if the transcriber told us
      * (on-device whisper always, the server when it supports timestamps).
@@ -356,28 +360,29 @@ async function fetchBackendTranscriptionWithAuth(
     );
 }
 
-async function extractResponseMessage(response: Response): Promise<string | undefined> {
+/** The refusal's text and, from the gateway, its machine-readable `code`. */
+async function readResponseError(response: Response): Promise<{ detail?: string; code?: string }> {
     const contentType = response.headers.get('content-type') ?? '';
 
     try {
         if (contentType.includes('application/json')) {
             const json = await response.json();
-            const detail = extractErrorText(json);
-            if (detail) {
-                return detail;
-            }
-        } else {
-            const text = (await response.text()).trim();
-            if (text) {
-                return text;
-            }
+            const code = json && typeof json === 'object' && typeof json.code === 'string' && json.code ? json.code : undefined;
+            return { detail: extractErrorText(json), code };
         }
+        const text = (await response.text()).trim();
+        return text ? { detail: text } : {};
     } catch {
-        return undefined;
+        return {};
     }
-
-    return undefined;
 }
+
+async function extractResponseMessage(response: Response): Promise<string | undefined> {
+    return (await readResponseError(response)).detail;
+}
+
+// Marks a key made for a request the original key no longer fits (below).
+const REKEYED = ':rekey:';
 
 const buildBackendAgentFormData = (
     transcript: string,
@@ -872,11 +877,25 @@ async function transcribeViaBackend(
                 text: '',
                 success: false,
                 error: USAGE_LIMIT_REACHED,
+                httpStatus: 403,
             };
         }
 
         if (!response.ok) {
-            const detail = await extractResponseMessage(response);
+            const { detail, code } = await readResponseError(response);
+            // The recording's key was already used with a different request (the
+            // language changed since, or its answer can no longer be read): the
+            // server never runs that key again, so the recording would stay
+            // without text for good. A key made for this request (recording +
+            // language) goes once; it is charged once and its retries replay.
+            if (response.status === 409 && code === 'idempotency_key_reused'
+                && options.idempotencyKey && !options.idempotencyKey.includes(REKEYED)) {
+                console.warn('[Transcription] idempotency key reused for another request; retrying with a key for this one');
+                return transcribeViaBackend(audioUri, language, {
+                    ...options,
+                    idempotencyKey: `${options.idempotencyKey}${REKEYED}${language || 'auto'}`,
+                });
+            }
             const error =
                 response.status === 401
                     ? 'Session expired. Please sign in again.'
@@ -890,6 +909,8 @@ async function transcribeViaBackend(
                 text: '',
                 success: false,
                 error,
+                httpStatus: response.status,
+                ...(code ? { errorCode: code } : {}),
             };
         }
 

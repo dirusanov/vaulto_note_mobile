@@ -11,12 +11,20 @@
  * stay for the note. Used-up minutes and a missing model wait for the person.
  *
  * The words go into the note as the note's own plain-text retry puts them
- * (cleaned, at the end of the original, a title from them if it had none).
+ * (cleaned, at the end of the original, a title from them if it had none),
+ * through useNotes.updateNoteWith: built from the note as saved right then,
+ * after every check from the start of the pass is made again (deleted, locked,
+ * protected, hidden, private without "allow AI", the account). They are saved
+ * with the recording first, so a crash never inserts them twice
+ * (utils/pendingRetryPlan commitTranscript).
+ *
  * Words that sound like a request for the AI ("make a list of…") are not
- * pasted: the transcript waits in memory and the note runs them through its AI
- * when opened, without sending the audio again. A note open in an editor is
- * left to that editor; one opened while its recording was being transcribed
- * gets the transcript handed over the same way.
+ * pasted: the transcript is kept, encrypted, with the queue entry
+ * ('awaitingNote', services/handedOffTranscripts) and the note runs it through
+ * its AI when opened, without sending the audio again - also after a restart;
+ * the background never sends such a recording again. A note open in an editor
+ * is left to that editor; one opened (or locked…) while its recording was being
+ * transcribed gets the transcript kept the same way.
  */
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
@@ -28,10 +36,11 @@ import { useNotesContext } from '../contexts/NotesContext';
 import type { Note } from '../api/notes';
 import { AudioService } from './AudioService';
 import { getNoteById, getVoiceRecordingsLocal, saveVoiceRecordingLocal } from './DatabaseService';
+import type { NoteUpdateBuilder } from '../hooks/useNotes';
+import { keepTranscriptForNote } from './handedOffTranscripts';
 import {
     beginTranscription,
     getPendingTranscriptions,
-    handOffTranscript,
     lockedRecordings,
     markPendingTranscriptionFailed,
     isNoteOpen,
@@ -56,9 +65,13 @@ import {
     BACKGROUND_RETRY_GAP_MS,
     classifyAttempt,
     clearOfflineBackoff,
+    commitTranscript,
     createSingleFlight,
+    isLimitOrAuthFailure,
+    isRateLimited,
     nextBackoff,
     nextWakeDelay,
+    pendingEntryAction,
     selectBackgroundRetryJobs,
     type RetryBackoff,
 } from '../utils/pendingRetryPlan';
@@ -66,7 +79,7 @@ import {
 type Context = {
     userId: string;
     signedIn: boolean;
-    updateNote: (id: string, updates: Partial<Note>) => Promise<Note>;
+    updateNoteWith: (id: string, build: NoteUpdateBuilder) => Promise<Note | null>;
     refreshProfile: () => Promise<unknown>;
 };
 
@@ -80,8 +93,6 @@ let wakeTimer: ReturnType<typeof setTimeout> | null = null;
 const inBackground = (): boolean => AppState.currentState === 'background';
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const LIMIT_OR_AUTH = /quota|limit|trial|credit|403|401|sign in|auth|session expired/i;
-
 /** The settings allow a cloud upload made by the app on its own. */
 const cloudAllowed = async (): Promise<boolean> => {
     if (await getOnDeviceTranscription()) return false;
@@ -91,15 +102,22 @@ const cloudAllowed = async (): Promise<boolean> => {
 
 type JobResult = 'done' | 'skip' | 'stop';
 
+/** The background may put words into this note (the same checks at the start and right before the write). */
+const mayWriteNote = async (note: Note | null): Promise<boolean> =>
+    !!note && !note.deleted && !note.locked && !note.is_protected && note.privacy !== 'hidden'
+    && !(note.storage_scope === 'local_only' && !(await getPrivateAIAllowed()));
+
+/** Still the account the pass started for (no sign-out or switch meanwhile). */
+const sameAccount = async (ctx: Context): Promise<boolean> =>
+    context === ctx && await storage.getUserId() === currentLocalOwner(ctx.userId);
+
 const retryOne = async (ctx: Context, owner: string, job: PendingTranscription): Promise<JobResult> => {
     const release = tryLockRecording(job.recordingId);
     if (!release) return 'skip';
     let endActive: (() => void) | null = null;
     let sourceUri: string | undefined;
     try {
-        const note = await getNoteById(owner, job.noteId);
-        if (!note || note.deleted || note.locked || note.is_protected || note.privacy === 'hidden'
-            || (note.storage_scope === 'local_only' && !(await getPrivateAIAllowed()))) {
+        if (!(await mayWriteNote(await getNoteById(owner, job.noteId)))) {
             skipped.add(job.recordingId);
             return 'skip';
         }
@@ -108,11 +126,17 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
             skipped.add(job.recordingId);
             return 'skip';
         }
-        // Text already saved with the recording (a crash after it): the note's
-        // retry drops such an entry too, without sending or inserting again.
-        if (recording.transcription?.trim()) {
+        const action = pendingEntryAction({ recordingHasText: !!recording.transcription?.trim(), transcriptKept: !!job.transcript });
+        // Text already saved with the recording (it is saved before the note is
+        // written): the entry goes, nothing is sent or inserted again.
+        if (action === 'drop') {
             await removePendingTranscription(owner, job.noteId, job.recordingId);
             return 'done';
+        }
+        // The transcript waits for the note: never sent again.
+        if (action === 'leaveForNote') {
+            skipped.add(job.recordingId);
+            return 'skip';
         }
         if (isNoteOpen(job.noteId)) return 'skip';
 
@@ -133,7 +157,9 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
             cloudConsentMissing: result.errorKind === 'cloudConsent',
             networkError,
             offline: !result.success && networkError && await isDeviceOffline(),
-            limitOrAuth: LIMIT_OR_AUTH.test(result.error || ''),
+            limitOrAuth: !result.success && isLimitOrAuthFailure(result),
+            // The same request still runs on the server (an earlier attempt): later.
+            rateLimited: !result.success && (isRateLimited(result) || result.errorCode === 'idempotency_request_in_progress'),
         });
         if (outcome.kind === 'noConsent') return 'stop';
         if (outcome.kind !== 'done') {
@@ -144,10 +170,9 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
         backoff.delete(job.recordingId);
 
         // Signed out (or another account) meanwhile: nothing is written.
-        if (context !== ctx || await storage.getUserId() !== currentLocalOwner(ctx.userId)) return 'stop';
-        const fresh = await getNoteById(owner, job.noteId);
+        if (!(await sameAccount(ctx))) return 'stop';
         const stillThere = (await getVoiceRecordingsLocal(owner, job.noteId)).find((item) => item.id === job.recordingId);
-        if (!fresh || fresh.deleted || !stillThere) return 'skip';
+        if (!stillThere) return 'skip';
 
         const raw = result.text.trim();
         if (!raw) {
@@ -155,31 +180,42 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
             await removePendingTranscription(owner, job.noteId, job.recordingId);
             return 'done';
         }
+        // From here the words exist: whatever happens, they are not sent again.
+        const keepForNote = async () => {
+            await keepTranscriptForNote(owner, job, result);
+            skipped.add(job.recordingId);
+        };
         // The note was opened meanwhile, or the words look like a request its AI
-        // should carry out: the note takes the transcript from here.
+        // should carry out: the note takes the transcript from its queue entry.
         const agentRoute = job.micMode === 'force_text'
             ? null
             : await resolveVoiceAgentRoute({ signedIn: ctx.signedIn, protectedNote: false }).catch(() => null);
         if (isNoteOpen(job.noteId) || (agentRoute && looksLikeVoiceCommand(raw))) {
-            handOffTranscript(job.recordingId, { noteId: job.noteId, result });
-            skipped.add(job.recordingId);
+            await keepForNote();
             return 'done';
         }
 
         const words = (await getDictationCleanupEnabled()) ? cleanDictation(raw) : raw;
-        const untitled = !(fresh.title || '').trim();
-        const title = untitled ? sanitizeDisplayLabel(deriveTitleFromTranscript(words)) : '';
-        await ctx.updateNote(job.noteId, {
-            content: contentWithDictation(fresh.content || '', words),
-            encrypted_transcription: raw,
-            ...(title ? { title } : {}),
+        const timings = timingsFromTranscription(raw, result);
+        // Runs inside the note's write queue on the copy about to be replaced:
+        // every check from the start again, the text built from that copy.
+        const build: NoteUpdateBuilder = async (latest) => {
+            if (!(await sameAccount(ctx)) || isNoteOpen(job.noteId) || !(await mayWriteNote(latest))) return null;
+            const untitled = !(latest.title || '').trim();
+            const title = untitled ? sanitizeDisplayLabel(deriveTitleFromTranscript(words)) : '';
+            return {
+                content: contentWithDictation(latest.content || '', words),
+                encrypted_transcription: raw,
+                ...(title ? { title } : {}),
+            };
+        };
+        await commitTranscript({
+            markTranscribed: () => saveVoiceRecordingLocal(owner, { ...stillThere, transcription: raw, timings }),
+            insert: async () => !!(await ctx.updateNoteWith(job.noteId, build)),
+            keepForNote,
+            unmarkTranscribed: () => saveVoiceRecordingLocal(owner, { ...stillThere, transcription: undefined, timings: undefined }),
+            dequeue: () => removePendingTranscription(owner, job.noteId, job.recordingId),
         });
-        await saveVoiceRecordingLocal(owner, {
-            ...stillThere,
-            transcription: raw,
-            timings: timingsFromTranscription(raw, result),
-        });
-        await removePendingTranscription(owner, job.noteId, job.recordingId);
         void ctx.refreshProfile().catch(() => undefined);
         return 'done';
     } catch (error) {
@@ -245,7 +281,7 @@ export const requestPendingTranscriptionRetry = async (reason: 'start' | 'online
 export const usePendingTranscriptionRetry = (): void => {
     const { userId, isAuthenticated, isGuest, refreshProfile } = useAuth();
     const { status } = useEncryption();
-    const { updateNote, isHydrated } = useNotesContext();
+    const { updateNoteWith, isHydrated } = useNotesContext();
     const ready = !!userId && status === 'ready' && isHydrated;
     const signedIn = isAuthenticated && !isGuest;
 
@@ -257,12 +293,12 @@ export const usePendingTranscriptionRetry = (): void => {
         }
         if (context?.userId === userId) {
             // Same object: a pass that started for this user keeps going.
-            Object.assign(context, { signedIn, updateNote, refreshProfile });
+            Object.assign(context, { signedIn, updateNoteWith, refreshProfile });
             return;
         }
         backoff.clear();
         skipped.clear();
-        context = { userId, signedIn, updateNote, refreshProfile };
+        context = { userId, signedIn, updateNoteWith, refreshProfile };
     });
 
     useEffect(() => {

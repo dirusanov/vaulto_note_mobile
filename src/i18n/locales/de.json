@@ -1590,13 +1590,15 @@
       "waitingNetwork": "Wartet auf Netz · Audio gespeichert",
       "failed": "Transkription fehlgeschlagen · Audio gespeichert",
       "needsModel": "Audio gespeichert · Sprachmodell nötig",
-      "queued": "Audio gespeichert · öffnen für Text"
+      "queued": "Audio gespeichert · öffnen für Text",
+      "awaitingNote": "Text bereit · Notiz öffnen, um ihn einzufügen"
     },
     "note": {
       "waitingNetwork": "Wartet auf Netz. Die Aufnahme ist auf diesem Telefon gespeichert; der Text erscheint, sobald du online bist.",
       "failed": "Transkription fehlgeschlagen. Die Aufnahme ist auf diesem Telefon gespeichert; nichts ist verloren.",
       "needsModel": "Die Aufnahme ist gespeichert. Diese Notiz wird nur auf diesem Telefon transkribiert: Lade das Sprachmodell, um den Text zu erhalten.",
-      "queued": "Die Aufnahme ist gespeichert. Der Text ist noch nicht fertig."
+      "queued": "Die Aufnahme ist gespeichert. Der Text ist noch nicht fertig.",
+      "awaitingNote": "Der Text der Aufnahme ist fertig, aber noch nicht eingefügt. Tippe auf „Erneut versuchen“, um ihn einzufügen."
     },
     "retry": "Erneut versuchen",
     "onDevice": "Auf diesem Telefon transkribieren"

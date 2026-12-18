@@ -1592,13 +1592,15 @@
       "waitingNetwork": "Waiting for network · audio saved",
       "failed": "Couldn’t transcribe · audio saved",
       "needsModel": "Audio saved · speech model needed",
-      "queued": "Audio saved · open for text"
+      "queued": "Audio saved · open for text",
+      "awaitingNote": "Text ready · open the note to add it"
     },
     "note": {
       "waitingNetwork": "Waiting for network. The recording is saved on this phone; its text will appear once you’re online.",
       "failed": "Couldn’t transcribe. The recording is saved on this phone; nothing is lost.",
       "needsModel": "The recording is saved. This note is transcribed only on this phone: download the speech model to get its text.",
-      "queued": "The recording is saved. Its text isn’t ready yet."
+      "queued": "The recording is saved. Its text isn’t ready yet.",
+      "awaitingNote": "The text of the recording is ready but hasn’t been added yet. Tap Retry to add it."
     },
     "retry": "Retry",
     "onDevice": "Transcribe on this phone"

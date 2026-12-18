@@ -7,9 +7,16 @@ export type PendingTranscription = {
     noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean;
     /** Why the last attempt gave no text; only shown to the user (utils/recordingStatus). */
     failure?: RecordingFailure;
+    /**
+     * The transcript the background already got, left for the note
+     * (failure 'awaitingNote'): the note inserts it when opened, the audio is
+     * not sent again. Device-encrypted like a recording's own transcript
+     * (services/handedOffTranscripts); this file never sees the words.
+     */
+    transcript?: string;
 };
 const PREFIX = 'vaulto_pending_transcriptions_v1:';
-const FAILURES: ReadonlySet<unknown> = new Set<RecordingFailure>(['offline', 'network', 'limit', 'model', 'error']);
+const FAILURES: ReadonlySet<unknown> = new Set<RecordingFailure>(['offline', 'network', 'limit', 'model', 'error', 'awaitingNote']);
 
 // The notes list and the open note show what waits for text; they follow every
 // change to the queue here instead of reading AsyncStorage on each render.
@@ -37,10 +44,12 @@ const read = async (userId: string): Promise<PendingTranscription[]> => {
     return items.filter((item): item is PendingTranscription => !!item
         && typeof item.noteId === 'string' && typeof item.recordingId === 'string'
         && typeof item.variantId === 'string')
-        .map((item) => (item.failure === undefined || FAILURES.has(item.failure) ? item : { ...item, failure: undefined }));
+        .map((item) => (item.failure === undefined || FAILURES.has(item.failure) ? item : { ...item, failure: undefined }))
+        .map((item) => (item.transcript === undefined || (typeof item.transcript === 'string' && item.transcript) ? item : { ...item, transcript: undefined }));
 };
 
-// Only identifiers are stored here; audio and transcript stay in encrypted storage.
+// Identifiers only, plus a transcript kept for the note, encrypted by the caller;
+// the audio itself stays in encrypted storage.
 export const enqueuePendingTranscription = (userId: string, job: PendingTranscription): Promise<void> => serialized(async () => {
     const items = await read(userId);
     const next = items.filter((item) => item.recordingId !== job.recordingId || item.noteId !== job.noteId);
@@ -50,8 +59,22 @@ export const enqueuePendingTranscription = (userId: string, job: PendingTranscri
 /** Remembers why a recording is still without text (no-op once it left the queue). */
 export const markPendingTranscriptionFailed = (userId: string, noteId: string, recordingId: string, failure: RecordingFailure): Promise<void> => serialized(async () => {
     const items = await read(userId);
-    if (!items.some((item) => item.noteId === noteId && item.recordingId === recordingId && item.failure !== failure)) return;
+    // A kept transcript stays the state to show: the note only has to insert it.
+    if (!items.some((item) => item.noteId === noteId && item.recordingId === recordingId && item.failure !== failure && !item.transcript)) return;
     await write(userId, items.map((item) => (item.noteId === noteId && item.recordingId === recordingId ? { ...item, failure } : item)));
+});
+
+/**
+ * Keeps an encrypted transcript with a queue entry for its note ('awaitingNote').
+ * False when the entry is gone (the note took the recording meanwhile).
+ */
+export const keepPendingTranscript = (userId: string, noteId: string, recordingId: string, ciphertext: string): Promise<boolean> => serialized(async () => {
+    const items = await read(userId);
+    if (!ciphertext || !items.some((item) => item.noteId === noteId && item.recordingId === recordingId)) return false;
+    await write(userId, items.map((item) => (item.noteId === noteId && item.recordingId === recordingId
+        ? { ...item, transcript: ciphertext, failure: 'awaitingNote' as const }
+        : item)));
+    return true;
 });
 
 export const getPendingTranscriptions = (userId: string, noteId?: string): Promise<PendingTranscription[]> =>
@@ -154,8 +177,9 @@ export const isNoteOpen = (noteId: string): boolean => openNotes.has(noteId);
 export const openNoteIds = (): ReadonlySet<string> => new Set(openNotes.keys());
 
 // A transcript the background got but left to the note (the note was opened
-// meanwhile, or the words sound like a request for the note's AI). Kept in
-// memory only: the note uses it instead of sending the audio again.
+// meanwhile, or the words sound like a request for the note's AI). This is the
+// in-memory copy that also tells an open note to pick it up; the lasting one is
+// kept encrypted with the queue entry (services/handedOffTranscripts).
 export type HandedOffTranscript = { noteId: string; result: TranscriptionResult };
 const handoffs = new Map<string, HandedOffTranscript>();
 const handoffListeners = new Set<(noteId: string) => void>();

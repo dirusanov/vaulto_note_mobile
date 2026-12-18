@@ -9,8 +9,14 @@ const {
     classifyAttempt,
     createSingleFlight,
     createRecordingLocks,
+    isLimitOrAuthFailure,
+    isRateLimited,
+    failureStatus,
+    pendingEntryAction,
+    commitTranscript,
     BACKGROUND_RETRY_DELAYS_MS,
 } = require('../.test-build/pendingRetry/pendingRetryPlan.js');
+const { createKeyedQueue, updateFromLatest } = require('../.test-build/pendingRetry/noteWriteQueue.js');
 
 const job = (patch = {}) => ({ noteId: 'n1', recordingId: 'r1', variantId: 'original', ...patch });
 const state = (patch = {}) => ({
@@ -161,4 +167,163 @@ test('a recording has one holder at a time', () => {
     assert.equal(locks.isLocked('r1'), true);
     again();
     assert.equal(locks.isLocked('r1'), false);
+});
+
+test('a transcript kept for the note is never sent again by the background', () => {
+    // "Make a list…" got its text once: the note runs it through its AI when opened.
+    assert.equal(isBackgroundRetryable(job({ failure: 'awaitingNote', transcript: 'v3d.cipher' })), false);
+    assert.equal(isBackgroundRetryable(job({ failure: 'awaitingNote' })), false);
+    // Even if a later attempt in the note marked it otherwise, the kept text wins.
+    assert.equal(isBackgroundRetryable(job({ failure: 'network', transcript: 'v3d.cipher' })), false);
+    const picked = selectBackgroundRetryJobs([
+        job({ recordingId: 'command', failure: 'awaitingNote', transcript: 'v3d.cipher' }),
+        job({ recordingId: 'plain' }),
+    ], state());
+    assert.deepEqual(picked.map((item) => item.recordingId), ['plain']);
+    assert.equal(nextWakeDelay([job({ recordingId: 'command', failure: 'awaitingNote', transcript: 'x' })],
+        new Map([['command', { attempts: 1, nextAt: 5000 }]]), 1000), null);
+    // After a cold start nothing about it is in memory: the entry itself says so.
+    assert.equal(pendingEntryAction({ recordingHasText: false, transcriptKept: true }), 'leaveForNote');
+    assert.equal(pendingEntryAction({ recordingHasText: false, transcriptKept: false }), 'transcribe');
+    assert.equal(pendingEntryAction({ recordingHasText: true, transcriptKept: true }), 'drop');
+});
+
+test('limits and sign-in are known by status or exact error, not by a word in the message', () => {
+    assert.equal(isLimitOrAuthFailure({ error: 'Usage limit reached', httpStatus: 403 }), true);
+    assert.equal(isLimitOrAuthFailure({ error: 'Session expired. Please sign in again.', httpStatus: 401 }), true);
+    assert.equal(isLimitOrAuthFailure({ error: 'Sign in required to use Vaulto AI.' }), true);
+    assert.equal(isLimitOrAuthFailure({ error: 'API error: 401 - {"error":"invalid key"}' }), true);
+    assert.equal(isLimitOrAuthFailure({ error: 'Transcription request failed (402)', httpStatus: 402 }), true);
+    // Words that only look like it.
+    assert.equal(isLimitOrAuthFailure({ error: 'Request body exceeds the size limit', httpStatus: 413 }), false);
+    assert.equal(isLimitOrAuthFailure({ error: 'Transcription request failed (500)', httpStatus: 500 }), false);
+    assert.equal(isLimitOrAuthFailure({ error: 'Author field missing' }), false);
+    assert.equal(isLimitOrAuthFailure({ error: 'Transcription request failed (409)', httpStatus: 409 }), false);
+    assert.equal(isLimitOrAuthFailure({}), false);
+    // 429 is a pause, not "used up".
+    assert.equal(isRateLimited({ error: 'API error: 429 - rate limited' }), true);
+    assert.equal(isRateLimited({ httpStatus: 429 }), true);
+    assert.equal(isLimitOrAuthFailure({ httpStatus: 429 }), false);
+    assert.equal(failureStatus({ error: 'API error: 503 - down' }), 503);
+    assert.equal(failureStatus({ error: 'Network request failed' }), undefined);
+    const base = { success: false, networkError: false, offline: false, limitOrAuth: false };
+    assert.deepEqual(classifyAttempt({ ...base, rateLimited: true }), { kind: 'later', failure: 'network', stopPass: true });
+});
+
+const commitSteps = (log, { insert = async () => true, crashAfter } = {}) => {
+    const step = (name, fn = async () => undefined) => async () => {
+        log.push(name);
+        const value = await fn();
+        if (crashAfter === name) throw new Error('crash');
+        return value;
+    };
+    return {
+        markTranscribed: step('markTranscribed'),
+        insert: step('insert', insert),
+        keepForNote: step('keepForNote'),
+        unmarkTranscribed: step('unmarkTranscribed'),
+        dequeue: step('dequeue'),
+    };
+};
+
+test('the words are saved with the recording before they go into the note', async () => {
+    const log = [];
+    assert.equal(await commitTranscript(commitSteps(log)), 'inserted');
+    assert.deepEqual(log, ['markTranscribed', 'insert', 'dequeue']);
+});
+
+test('a crash at any step never inserts the words twice', async () => {
+    // Simulates the app dying after each step, then the next pass over the same entry.
+    for (const crashAfter of ['markTranscribed', 'insert']) {
+        const log = [];
+        let recordingHasText = false;
+        let inserts = 0;
+        const steps = commitSteps(log, { crashAfter, insert: async () => { inserts++; return true; } });
+        const mark = steps.markTranscribed;
+        steps.markTranscribed = async () => { recordingHasText = true; await mark(); };
+        await assert.rejects(commitTranscript(steps));
+        // Next pass: the recording has its text, the entry is dropped, nothing inserted.
+        assert.equal(pendingEntryAction({ recordingHasText, transcriptKept: false }), 'drop', crashAfter);
+        assert.ok(inserts <= 1, crashAfter);
+    }
+});
+
+test('a note that may not be written now gets the transcript kept, then the recording is put back', async () => {
+    const log = [];
+    assert.equal(await commitTranscript(commitSteps(log, { insert: async () => false })), 'keptForNote');
+    assert.deepEqual(log, ['markTranscribed', 'insert', 'keepForNote', 'unmarkTranscribed']);
+    // A failing write: same, and the error still reaches the caller.
+    const failed = [];
+    await assert.rejects(commitTranscript(commitSteps(failed, { insert: async () => { throw new Error('db busy'); } })), /db busy/);
+    assert.deepEqual(failed, ['markTranscribed', 'insert', 'keepForNote', 'unmarkTranscribed']);
+});
+
+// A note store with one record, reads and writes that take a moment.
+const noteStore = (initial) => {
+    let note = { ...initial, rev: 0 };
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+    return {
+        read: async () => { await tick(); return note ? { ...note } : null; },
+        write: async (latest, updates) => { await tick(); note = { ...latest, ...updates, rev: note.rev + 1 }; return { ...note }; },
+        edit: (patch) => { note = { ...note, ...patch, rev: note.rev + 1 }; },
+        get: () => note,
+        same: (a, b) => a.rev === b.rev,
+    };
+};
+const appendWith = (store, queue, words, hooks = {}) => queue.enqueue('n1', () => updateFromLatest({
+    read: store.read,
+    build: async (latest) => {
+        await hooks.during?.();
+        if (hooks.decline?.(latest)) return null;
+        return { content: latest.content ? `${latest.content}\n${words}` : words };
+    },
+    write: store.write,
+    same: store.same,
+}));
+
+test('two background inserts in a row both land, in order', async () => {
+    const store = noteStore({ content: 'Shopping' });
+    const queue = createKeyedQueue();
+    await Promise.all([appendWith(store, queue, 'milk'), appendWith(store, queue, 'bread')]);
+    assert.equal(store.get().content, 'Shopping\nmilk\nbread');
+});
+
+test('a change made while the insert was being built is not overwritten', async () => {
+    const store = noteStore({ content: 'Draft' });
+    const queue = createKeyedQueue();
+    let once = true;
+    const saved = await appendWith(store, queue, 'dictated', {
+        // The person (or a sync) edits the note between the read and the write.
+        during: async () => { if (once) { once = false; store.edit({ content: 'Draft, edited by hand' }); } },
+    });
+    assert.equal(saved.content, 'Draft, edited by hand\ndictated');
+    assert.equal(store.get().content, 'Draft, edited by hand\ndictated');
+});
+
+test('a note that keeps changing, or a declining builder, is left untouched', async () => {
+    const store = noteStore({ content: 'Busy' });
+    const queue = createKeyedQueue();
+    const result = await appendWith(store, queue, 'words', { during: async () => store.edit({ content: `${store.get().content}!` }) });
+    assert.equal(result, null);
+    assert.equal(store.get().content.includes('words'), false);
+    const locked = noteStore({ content: '', locked: true });
+    assert.equal(await appendWith(locked, queue, 'words', { decline: (latest) => latest.locked }), null);
+    assert.equal(locked.get().rev, 0);
+    const gone = { read: async () => null, write: async () => { throw new Error('must not write'); }, build: () => ({}), same: () => true };
+    assert.equal(await updateFromLatest(gone), null);
+});
+
+test('writes to one note wait for each other, other notes do not, a failure does not block the queue', async () => {
+    const queue = createKeyedQueue();
+    const order = [];
+    let release;
+    const first = queue.enqueue('a', () => new Promise((resolve) => { release = () => { order.push('a1'); resolve(); }; }));
+    const second = queue.enqueue('a', async () => { order.push('a2'); });
+    await queue.enqueue('b', async () => { order.push('b1'); });
+    assert.deepEqual(order, ['b1']);
+    release();
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ['b1', 'a1', 'a2']);
+    await assert.rejects(queue.enqueue('a', async () => { throw new Error('x'); }));
+    assert.equal(await queue.enqueue('a', async () => 'next'), 'next');
 });

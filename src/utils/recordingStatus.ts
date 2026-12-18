@@ -6,7 +6,9 @@
  */
 
 /** Why the last attempt left a recording without text (stored with its queue entry). */
-export type RecordingFailure = 'offline' | 'network' | 'limit' | 'model' | 'error';
+export type RecordingFailure = 'offline' | 'network' | 'limit' | 'model' | 'error'
+    /** Not a failure: the text is there (kept encrypted) and the note inserts it when opened. */
+    | 'awaitingNote';
 
 export type RecordingStatus =
     /** Text is being made right now (cloud or on the phone). */
@@ -17,6 +19,8 @@ export type RecordingStatus =
     | 'failed'
     /** Only the phone may transcribe it (protected note, "on this device") and there is no model. */
     | 'needsModel'
+    /** The text is ready and waits for the note to be opened (a request for its AI, or it was busy). */
+    | 'awaitingNote'
     /** Saved, not tried yet or interrupted (the app was closed mid-way): opening the note retries it. */
     | 'queued';
 
@@ -34,7 +38,7 @@ export type RecordingStatusInput = {
 };
 
 export const isRecordingFailure = (value: unknown): value is RecordingFailure =>
-    value === 'offline' || value === 'network' || value === 'limit' || value === 'model' || value === 'error';
+    value === 'offline' || value === 'network' || value === 'limit' || value === 'model' || value === 'error' || value === 'awaitingNote';
 
 /** The state of one recording still waiting for text. */
 export const recordingStatusOf = (
@@ -43,6 +47,8 @@ export const recordingStatusOf = (
 ): RecordingStatus => {
     if (activeRecordingIds.has(item.recordingId)) return 'transcribing';
     if (item.failure === 'model') return 'needsModel';
+    // Nothing is sent any more, so the network does not matter.
+    if (item.failure === 'awaitingNote') return 'awaitingNote';
     // Offline without a model nothing can happen until the network is back,
     // whatever the last attempt said.
     if (offline && !canTranscribeOnDevice) return 'waitingNetwork';
@@ -53,7 +59,7 @@ export const recordingStatusOf = (
 };
 
 // The most useful thing to say about a note with several such recordings.
-const PRIORITY: RecordingStatus[] = ['transcribing', 'failed', 'needsModel', 'waitingNetwork', 'queued'];
+const PRIORITY: RecordingStatus[] = ['transcribing', 'failed', 'needsModel', 'waitingNetwork', 'awaitingNote', 'queued'];
 
 /** One status per note id, only for notes that have a recording without text. */
 export const noteRecordingStatuses = (input: RecordingStatusInput): Map<string, RecordingStatus> => {

@@ -71,6 +71,20 @@ test('pending recordings survive cold module restart and keep their original tar
   const reloaded = store.restart();
   assert.deepEqual(plain(await reloaded.getPendingTranscriptions('a', 'note')), [{ noteId: 'note', recordingId: 'r', variantId: 'summary' }]);
 });
+test('a transcript kept for the note survives a cold restart, encrypted, and is not overwritten by a later failure', async () => {
+  const store = queueStore(); const queue = store.restart();
+  await queue.enqueuePendingTranscription('a', { noteId: 'note', recordingId: 'r', variantId: 'original' });
+  assert.equal(await queue.keepPendingTranscript('a', 'note', 'gone', 'v3d.x'), false);
+  assert.equal(await queue.keepPendingTranscript('a', 'note', 'r', 'v3d.ciphertext'), true);
+  // Only the caller's ciphertext is stored; this module never sees the words.
+  assert.ok(!store.values.get('vaulto_pending_transcriptions_v1:a').includes('make a list'));
+  const reloaded = store.restart();
+  await reloaded.markPendingTranscriptionFailed('a', 'note', 'r', 'error');
+  assert.deepEqual(plain(await reloaded.getPendingTranscriptions('a', 'note')), [{ noteId: 'note', recordingId: 'r', variantId: 'original', transcript: 'v3d.ciphertext', failure: 'awaitingNote' }]);
+  // A damaged entry loses only the unreadable field.
+  store.values.set('vaulto_pending_transcriptions_v1:b', JSON.stringify([{ noteId: 'n', recordingId: 'q', variantId: 'original', transcript: 42 }]));
+  assert.deepEqual(plain(await reloaded.getPendingTranscriptions('b')), [{ noteId: 'n', recordingId: 'q', variantId: 'original' }]);
+});
 test('concurrent recording/reconnect writes do not lose jobs; acknowledgements are scoped and idempotent', async () => {
   const store = queueStore(); const queue = store.restart();
   await Promise.all(Array.from({ length: 12 }, (_, i) => queue.enqueuePendingTranscription('a', { noteId: 'n', recordingId: `r${i}`, variantId: 'original' })));
@@ -139,10 +153,10 @@ function transcription(options = {}) {
       calls.cloud++; calls.keys.push(init.headers['Idempotency-Key']);
       if (state.networkFailure === 'timeout') { const error = new Error('Aborted'); error.name = 'AbortError'; throw error; }
       if (state.networkFailure) throw new TypeError('Network request failed');
-      const status = state.limited ? 403 : state.status;
+      const status = state.limited ? 403 : (state.statuses?.length ? state.statuses.shift() : state.status);
       calls.languages = [...(calls.languages || []), calls.formLanguage];
       const misheardFirst = state.misheard && calls.cloud === 1;
-      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(state.serverSegments || {}) }) };
+      return { status, ok: status === 200, headers: { get: () => 'application/json' }, json: async () => ({ text: misheardFirst ? 'Kupiłem kurczaka' : 'Cloud transcript', detail: state.detail ?? 'Rejected request', ...(status === 409 && state.code ? { code: state.code } : {}), ...(state.serverSegments || {}) }) };
     },
   });
   return { service, calls, state };
@@ -174,6 +188,29 @@ test('a misheard language is asked for once more in the person’s language', as
   const plainRun = transcription();
   await plainRun.service.transcribeAudio('file:///cache/a.m4a');
   assert.equal(plainRun.calls.cloud, 1, 'a normal transcript is sent once');
+});
+test('a recording key used for another request goes once more under a key for this one; other refusals carry their status', async () => {
+  // The language changed since the first attempt: the server answers 409
+  // idempotency_key_reused for the recording id forever. One more request
+  // under recording + language (charged once, replayed after that).
+  const reused = transcription({ statuses: [409], code: 'idempotency_key_reused' });
+  const result = await reused.service.transcribeAudio('file:///cache/a.m4a', 'ru', { idempotencyKey: 'rec-1' });
+  assert.equal(result.success, true);
+  assert.deepEqual(reused.calls.keys, ['rec-1', 'rec-1:rekey:ru']);
+  // The new key refused too: no third request, the refusal says what it was.
+  const twice = transcription({ statuses: [409, 409], code: 'idempotency_key_reused' });
+  const refused = await twice.service.transcribeAudio('file:///cache/a.m4a', 'ru', { idempotencyKey: 'rec-1' });
+  assert.equal(refused.success, false);
+  assert.equal(twice.calls.cloud, 2);
+  assert.equal(refused.httpStatus, 409);
+  assert.equal(refused.errorCode, 'idempotency_key_reused');
+  // Still running on the server: no new key, the caller tries later.
+  const running = transcription({ statuses: [409], code: 'idempotency_request_in_progress' });
+  const later = await running.service.transcribeAudio('file:///cache/a.m4a', 'ru', { idempotencyKey: 'rec-1' });
+  assert.equal(running.calls.cloud, 1);
+  assert.equal(later.errorCode, 'idempotency_request_in_progress');
+  const serverError = transcription({ status: 500 });
+  assert.equal((await serverError.service.transcribeAudio('file:///cache/a.m4a', 'ru')).httpStatus, 500);
 });
 test('transcription uploads preserve the materialized audio filename for every container', async () => {
   const { service, calls } = transcription();

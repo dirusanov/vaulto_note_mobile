@@ -7,7 +7,9 @@
  * interrupted) go automatically. Used-up minutes and a missing speech model
  * need the person to do something, a server error gets a Retry button: those
  * stay for the note. Meetings (many parts, long uploads) and recordings meant
- * for a version other than the original are left to the note as well.
+ * for a version other than the original are left to the note as well, and so
+ * are recordings whose text was already got and waits for the note
+ * ('awaitingNote': a request for the note's AI, or a note busy at the time).
  */
 import type { RecordingFailure } from './recordingStatus';
 
@@ -17,6 +19,8 @@ export type RetryJob = {
     variantId: string;
     segments?: string[];
     failure?: RecordingFailure;
+    /** A transcript already got and kept (encrypted) for the note: never sent again. */
+    transcript?: string;
 };
 
 export type RetryBackoff = { attempts: number; nextAt: number };
@@ -30,7 +34,8 @@ const AUTOMATIC: ReadonlySet<RecordingFailure | undefined> = new Set<RecordingFa
 
 /** Whether the app may transcribe this recording without the person asking. */
 export const isBackgroundRetryable = (job: RetryJob): boolean =>
-    AUTOMATIC.has(job.failure) && !(job.segments && job.segments.length > 0) && job.variantId === 'original';
+    AUTOMATIC.has(job.failure) && !job.transcript
+    && !(job.segments && job.segments.length > 0) && job.variantId === 'original';
 
 /** The recordings to try now, in queue order, each once. */
 export const selectBackgroundRetryJobs = <T extends RetryJob>(jobs: readonly T[], state: {
@@ -84,6 +89,33 @@ export const nextWakeDelay = (jobs: readonly RetryJob[], backoff: ReadonlyMap<st
     return earliest === null ? null : earliest - now;
 };
 
+/**
+ * Minutes used up, a guest out of trial, a session that needs signing in again:
+ * known by the HTTP status or by the exact error the transcription service
+ * returns for them, never by a word that happens to be in a message.
+ */
+const LIMIT_OR_AUTH_ERRORS: ReadonlySet<string> = new Set([
+    'Usage limit reached',
+    'Session expired. Please sign in again.',
+    'Sign in required to use Vaulto AI.',
+]);
+
+/** The HTTP status of a failed attempt: the service's own, or one in "API error: 401 - …" (a custom provider). */
+export const failureStatus = (result: { httpStatus?: number; error?: string }): number | undefined => {
+    if (typeof result.httpStatus === 'number') return result.httpStatus;
+    const match = /^API error: (\d{3})\b/.exec(result.error || '');
+    return match ? Number(match[1]) : undefined;
+};
+
+export const isLimitOrAuthFailure = (result: { httpStatus?: number; error?: string }): boolean => {
+    const status = failureStatus(result);
+    if (status === 401 || status === 402 || status === 403) return true;
+    return LIMIT_OR_AUTH_ERRORS.has((result.error || '').trim());
+};
+
+/** Too many requests: the same recording may go again after a pause. */
+export const isRateLimited = (result: { httpStatus?: number; error?: string }): boolean => failureStatus(result) === 429;
+
 export type AttemptOutcome =
     /** Text (or definite silence) came back. */
     | { kind: 'done' }
@@ -101,6 +133,8 @@ export const classifyAttempt = (result: {
     networkError: boolean;
     offline: boolean;
     limitOrAuth: boolean;
+    /** 429: the service asks to slow down, the recording goes again after a pause. */
+    rateLimited?: boolean;
 }): AttemptOutcome => {
     if (result.success) return { kind: 'done' };
     if (result.cloudConsentMissing) return { kind: 'noConsent' };
@@ -108,8 +142,61 @@ export const classifyAttempt = (result: {
     // every recording, so the pass ends here.
     if (result.limitOrAuth) return { kind: 'failed', failure: 'limit', stopPass: true };
     if (result.offline) return { kind: 'later', failure: 'offline', stopPass: true };
-    if (result.networkError) return { kind: 'later', failure: 'network', stopPass: true };
+    if (result.networkError || result.rateLimited) return { kind: 'later', failure: 'network', stopPass: true };
     return { kind: 'failed', failure: 'error', stopPass: false };
+};
+
+/** What the background does with a queue entry it is about to look at. */
+export type PendingEntryAction =
+    /** The recording already has its text (saved before the note was written): it leaves the queue, nothing is inserted. */
+    | 'drop'
+    /** The text is kept for the note: nothing is sent. */
+    | 'leaveForNote'
+    | 'transcribe';
+
+export const pendingEntryAction = (entry: { recordingHasText: boolean; transcriptKept: boolean }): PendingEntryAction => {
+    if (entry.recordingHasText) return 'drop';
+    if (entry.transcriptKept) return 'leaveForNote';
+    return 'transcribe';
+};
+
+/**
+ * Puts a transcript the background got into its note, in an order where a
+ * crash at any point never inserts the words twice:
+ * 1. the words are saved with the recording (from then on it counts as
+ *    transcribed: the next pass drops its queue entry, see pendingEntryAction);
+ * 2. the note is written (atomically, against its latest state);
+ * 3. the queue entry goes.
+ * When the note may not be written now (opened, locked, protected meanwhile)
+ * or the write fails, the transcript is kept (encrypted) for the note first and
+ * only then is the recording put back without text, so the note inserts it
+ * when opened, without sending the audio again. A crash in between leaves the
+ * words in the recording only, never twice in the note.
+ */
+export const commitTranscript = async (steps: {
+    markTranscribed: () => Promise<void>;
+    /** False: the note may not be written now. */
+    insert: () => Promise<boolean>;
+    keepForNote: () => Promise<void>;
+    unmarkTranscribed: () => Promise<void>;
+    dequeue: () => Promise<void>;
+}): Promise<'inserted' | 'keptForNote'> => {
+    await steps.markTranscribed();
+    let inserted = false;
+    let failure: unknown = null;
+    try {
+        inserted = await steps.insert();
+    } catch (error) {
+        failure = error;
+    }
+    if (!inserted) {
+        await steps.keepForNote();
+        await steps.unmarkTranscribed();
+        if (failure) throw failure;
+        return 'keptForNote';
+    }
+    await steps.dequeue();
+    return 'inserted';
 };
 
 /**
