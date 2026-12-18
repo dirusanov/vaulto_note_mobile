@@ -1,6 +1,6 @@
 /**
  * Whether a recording keeps going with the screen off or the app in the
- * background, and whether to ask for the notification permission first.
+ * background.
  *
  * Android keeps the microphone through expo-audio's foreground service
  * (type "microphone"). Since Android 13 a foreground service starts without
@@ -10,28 +10,28 @@
  * without the permission. So a "no" to notifications must not turn background
  * recording off: before, it silently paused every recording once the screen went
  * off (the 1-star Play review "does not record with the screen off").
+ *
+ * Recording never asks for the notification permission either: on the first
+ * recording it was a second system dialog right after the microphone one, with
+ * nothing to explain it. Notifications are asked, with an explanation first,
+ * only where they are needed: a task reminder or the weekly summary
+ * (services/notifications.ts). Once granted there, the "recording" notification
+ * shows as well.
  */
 export interface BackgroundRecordingInput {
     platform: string;
-    /** Android API level (Platform.Version); ignored elsewhere. */
-    apiLevel: number;
-    notificationsGranted: boolean;
-    /** The notification permission was already asked once (asked once ever). */
-    askedBefore: boolean;
 }
 
 export interface BackgroundRecordingPlan {
     /** Pass to setAudioModeAsync({ allowsBackgroundRecording }). */
     background: boolean;
-    /** Ask for POST_NOTIFICATIONS now, so the "recording" notification is visible. */
-    askNotifications: boolean;
+    /** Ask for the notification permission when a recording starts: never. */
+    askNotifications: false;
 }
 
 export function backgroundRecordingPlan(input: BackgroundRecordingInput): BackgroundRecordingPlan {
-    const background = input.platform === 'android' || input.platform === 'ios';
-    const needsPermission = input.platform === 'android' && input.apiLevel >= 33;
     return {
-        background,
-        askNotifications: needsPermission && !input.notificationsGranted && !input.askedBefore,
+        background: input.platform === 'android' || input.platform === 'ios',
+        askNotifications: false,
     };
 }

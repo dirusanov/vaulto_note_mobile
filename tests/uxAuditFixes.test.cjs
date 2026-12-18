@@ -101,6 +101,7 @@ const AUDIT_KEYS = [
     'paywall.restoredTitle', 'paywall.restoreDoneTitle', 'paywall.restoredActive', 'paywall.restoredSyncing',
     'paywall.restoreNoActive', 'paywall.restoreFailed',
     'aux.verificationSentTo', 'aux.verificationCheckFailed', 'settings.ui.saveRecoveryFirst',
+    'notify.askTitle', 'notify.askReminder', 'notify.askDigest', 'notify.askContinue',
 ];
 
 test('every audit-fix string exists in every locale, with the same placeholders', () => {

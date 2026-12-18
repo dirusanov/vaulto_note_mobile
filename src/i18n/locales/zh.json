@@ -1350,7 +1350,11 @@
     "remindersChannel": "任务提醒",
     "digestChannel": "每周总结",
     "reminderBody": "来自笔记的提醒",
-    "protectedReminder": "来自受保护笔记的提醒"
+    "protectedReminder": "来自受保护笔记的提醒",
+    "askTitle": "允许通知？",
+    "askReminder": "这样提醒才能在任务时间响起。Vaulto 只会通知你设置的提醒，以及你开启后的每周总结。",
+    "askDigest": "这样每周总结才能在周日晚上送达。Vaulto 只会通知每周总结和你设置的提醒。",
+    "askContinue": "继续"
   },
   "digest": {
     "title": "你这一周的笔记",

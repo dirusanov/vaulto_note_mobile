@@ -9,6 +9,10 @@
 
 ### Fixed
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
+- Android 13 and later: recording keeps going with the screen off even when notifications are not allowed.
+
+### Changed
+- The first recording asks only for the microphone. Notifications are asked when you set a task reminder or turn on the weekly summary, with a short reason first.
 
 ## [1.0.125] - 2026-12-16
 

@@ -1350,7 +1350,11 @@
     "remindersChannel": "タスクのリマインダー",
     "digestChannel": "週のまとめ",
     "reminderBody": "ノートからのリマインダー",
-    "protectedReminder": "保護されたノートからのリマインダー"
+    "protectedReminder": "保護されたノートからのリマインダー",
+    "askTitle": "通知を許可しますか？",
+    "askReminder": "タスクの時刻にリマインダーを鳴らすためです。Vaulto が通知するのは、設定したリマインダーと、オンにした場合の週間まとめだけです。",
+    "askDigest": "週間まとめを日曜の夜に届けるためです。Vaulto が通知するのは、週間まとめと設定したリマインダーだけです。",
+    "askContinue": "続ける"
   },
   "digest": {
     "title": "今週のノート",

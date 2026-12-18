@@ -8,9 +8,8 @@ import {
     type RecorderState,
     type RecordingOptions,
 } from 'expo-audio';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { encrypt, decrypt } from '../crypto/encryption';
 import { audioExtension } from '../utils/audioFormat';
 import { ActiveClock, msToStoredSeconds, resolveRecordedMs } from '../utils/recordingClock';
@@ -62,33 +61,10 @@ function flattenRecordingOptions(options: RecordingOptions): Partial<RecordingOp
 }
 
 /**
- * Background recording is on whatever the notification permission says (see
- * backgroundRecordingPlan): on Android 13+ the foreground service runs without it,
- * only its notification is hidden. The permission is still asked once ever, so
- * the "Vaulto is recording" notification can be shown.
+ * Background recording is on whatever the notification permission says, and
+ * starting a recording never asks for it (see backgroundRecordingPlan).
  */
-const NOTIFICATIONS_ASKED_KEY = 'vaulto_recording_notifications_asked_v1';
-async function prepareBackgroundRecording(): Promise<boolean> {
-    const apiLevel = Number(Platform.Version) || 0;
-    const needsCheck = Platform.OS === 'android' && apiLevel >= 33;
-    try {
-        const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
-        const plan = backgroundRecordingPlan({
-            platform: Platform.OS,
-            apiLevel,
-            notificationsGranted: needsCheck ? await PermissionsAndroid.check(permission) : true,
-            askedBefore: needsCheck ? !!(await AsyncStorage.getItem(NOTIFICATIONS_ASKED_KEY)) : true,
-        });
-        if (plan.askNotifications) {
-            await AsyncStorage.setItem(NOTIFICATIONS_ASKED_KEY, '1');
-            await PermissionsAndroid.request(permission);
-        }
-        return plan.background;
-    } catch {
-        // The permission is only about the notification: recording goes on in the background.
-        return backgroundRecordingPlan({ platform: Platform.OS, apiLevel, notificationsGranted: true, askedBefore: true }).background;
-    }
-}
+const backgroundRecording = (): boolean => backgroundRecordingPlan({ platform: Platform.OS }).background;
 
 class AudioServiceClass {
     private recording: AudioRecorder | null = null;
@@ -233,7 +209,7 @@ class AudioServiceClass {
             await setAudioModeAsync({
                 allowsRecording: true,
                 playsInSilentMode: true,
-                allowsBackgroundRecording: await prepareBackgroundRecording(),
+                allowsBackgroundRecording: backgroundRecording(),
             });
 
             console.log('[V3] Creating audio recording...');

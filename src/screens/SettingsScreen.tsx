@@ -338,7 +338,9 @@ export const SettingsScreen = () => {
     const toggleDigest = async (value: boolean) => {
         setDigestEnabled(value);
         const ok = await setWeeklyDigestEnabled(value).catch(() => false);
-        if (!ok) {
+        if (ok === 'declined') {
+            setDigestEnabled(false);
+        } else if (!ok) {
             setDigestEnabled(false);
             appAlert(t('digest.settingTitle', 'Weekly summary'), t('digest.permissionDenied', 'Allow notifications in Settings'), [
                 { text: t('common.cancel', 'Cancel'), style: 'cancel' },

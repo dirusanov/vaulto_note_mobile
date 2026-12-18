@@ -87,30 +87,34 @@ test('Done stores the seconds the timer shows; the bin waits 6 s for a second ta
     assert.equal(DISCARD_CONFIRM_WINDOW_MS, 6000);
 });
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { backgroundRecordingPlan } = require('../.test-build/recorderAudio/backgroundRecording.js');
+const { notificationAskStep } = require('../.test-build/recorderAudio/notificationAsk.js');
 
-test('Android 13+: a denied notification permission does not stop background recording', () => {
+test('recording keeps going in the background on Android and iOS, whatever notifications say; web does not', () => {
     // The 1-star review: "does not record with the screen off". The foreground
-    // service runs without the permission; only its notification is hidden.
-    const plan = backgroundRecordingPlan({ platform: 'android', apiLevel: 34, notificationsGranted: false, askedBefore: true });
-    assert.deepEqual(plan, { background: true, askNotifications: false });
+    // service runs without POST_NOTIFICATIONS; only its notification is hidden.
+    assert.deepEqual(backgroundRecordingPlan({ platform: 'android' }), { background: true, askNotifications: false });
+    assert.deepEqual(backgroundRecordingPlan({ platform: 'ios' }), { background: true, askNotifications: false });
+    assert.equal(backgroundRecordingPlan({ platform: 'web' }).background, false);
 });
 
-test('the notification permission is asked once ever, never before every recording', () => {
-    const first = backgroundRecordingPlan({ platform: 'android', apiLevel: 33, notificationsGranted: false, askedBefore: false });
-    assert.deepEqual(first, { background: true, askNotifications: true });
-    const granted = backgroundRecordingPlan({ platform: 'android', apiLevel: 35, notificationsGranted: true, askedBefore: false });
-    assert.deepEqual(granted, { background: true, askNotifications: false });
+test('the first recording asks only for the microphone, never for notifications', () => {
+    // First-run audit: a second, unexplained system dialog right after the microphone one.
+    const audio = fs.readFileSync(path.join(__dirname, '../src/services/AudioService.ts'), 'utf8');
+    assert.doesNotMatch(audio, /POST_NOTIFICATIONS|PermissionsAndroid|expo-notifications|requestPermissionsAsync\(/);
+    const recorder = fs.readFileSync(path.join(__dirname, '../src/components/VoiceRecorder.tsx'), 'utf8');
+    assert.doesNotMatch(recorder, /POST_NOTIFICATIONS|ensureNotificationPermission|expo-notifications/);
 });
 
-test('older Android and iOS record in the background without asking; web does not', () => {
-    assert.deepEqual(
-        backgroundRecordingPlan({ platform: 'android', apiLevel: 32, notificationsGranted: false, askedBefore: false }),
-        { background: true, askNotifications: false },
-    );
-    assert.deepEqual(
-        backgroundRecordingPlan({ platform: 'ios', apiLevel: 0, notificationsGranted: false, askedBefore: false }),
-        { background: true, askNotifications: false },
-    );
-    assert.equal(backgroundRecordingPlan({ platform: 'web', apiLevel: 0, notificationsGranted: true, askedBefore: true }).background, false);
+test('notifications are asked with an explanation first, only while the system dialog can still appear', () => {
+    assert.equal(notificationAskStep({ granted: true, canAskAgain: true }), 'granted');
+    assert.equal(notificationAskStep({ granted: true, canAskAgain: false }), 'granted');
+    assert.equal(notificationAskStep({ granted: false, canAskAgain: true }), 'explain');
+    assert.equal(notificationAskStep({ granted: false, canAskAgain: false }), 'blocked');
+    const service = fs.readFileSync(path.join(__dirname, '../src/services/notifications.ts'), 'utf8');
+    const explainAt = service.indexOf('await explainNotifications(reason)');
+    const requestAt = service.indexOf('Notifications.requestPermissionsAsync()');
+    assert.ok(explainAt > 0 && requestAt > explainAt, 'the explanation comes before the system dialog');
 });
