@@ -89,6 +89,7 @@ import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionR
 import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, ON_DEVICE_MODEL_REQUIRED } from '../services/TranscriptionService';
 import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudioKeepAlive, shouldKeepAliveForRecording } from '../services/transcriptionForeground';
 import { watchTranscriptionForResume } from '../services/transcriptionResume';
+import { noteClaims } from '../services/pendingTranscriptionWorker';
 import { getCryptoMode } from '../crypto/encryption';
 import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal } from '../services/DatabaseService';
 import { getLocalLLMModelStatus, isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
@@ -148,7 +149,6 @@ import { DRAWING_MARKER, DrawingDocument, buildDrawingSrc } from '../drawing/dra
 import { drawingHasContent, upsertDrawingInHtml } from '../drawing/drawingFormat';
 import { generateUUID } from '../utils/uuid';
 import {
-    appendPlainTextSnippetToRichContent,
     deriveTitleFromTranscript,
     extractEmbeddedAudioPaths,
     hasMeaningfulRichContent,
@@ -166,8 +166,9 @@ import {
     stripAudioEmbedsFromRichContent,
     titleMatchesContextScript,
 } from '../utils/richContent';
-import { appendAboveTagLine, countTags, extractTags, withTagLine } from '../utils/tags';
+import { countTags, extractTags, withTagLine } from '../utils/tags';
 import { createVariantWriteQueue } from '../utils/variantWriteQueue';
+import { appendDictationToTodoContent, appendSnippetToContent, TODO_LIST_LINE_REGEX } from '../utils/dictationInsert';
 import {
     splitTitleHandoffText,
     TITLE_HANDOFF_DUPLICATE_SUBMIT_MS,
@@ -267,11 +268,6 @@ const countNormalizedOccurrences = (haystack: string, needle: string): number =>
     return count;
 };
 
-// Text dictated or added by the agent after the AI wrote the note's tags goes
-// above that tag line, so the tags stay last.
-const appendSnippetToContent = (base: string, snippet: string): string =>
-    appendAboveTagLine(base, (body) => appendPlainTextSnippetToRichContent(body, snippet));
-
 const insertBlockAtSelection = (
     base: string,
     block: string,
@@ -313,15 +309,8 @@ type MicInputMode = 'agent' | 'force_text';
 /** Waits before trying a transcription again that broke on the way while online. */
 const NETWORK_RETRY_DELAYS_MS = [3000, 8000];
 
-const TODO_LIST_LINE_REGEX = /^\s*[-*]\s*\[(?:[ xX])?\]\s+/m;
 const CHECKLIST_ITEM_LINE_REGEX = /^\s*[-*]\s*\[(?:[ xX])?\]\s*(.*)$/;
 const STRUCTURED_LIST_LINE_REGEX = /^\s*(?:[-*]\s*\[(?:[ xX])?\]\s+|[-*]\s+|\d+[\.\)]\s+)/;
-
-const stripListMarker = (value: string): string =>
-    value
-        .replace(/^\s*[-*]\s+/, '')
-        .replace(/^\s*\d+[\.\)]\s+/, '')
-        .trim();
 
 const normalizeStructuredListLine = (value: string): string =>
     value
@@ -403,65 +392,6 @@ const cleanDictationIfOn = (text: string): string =>
 // By word forms: "купил помидоры" mentions "Купить помидоры".
 const transcriptDirectlyMentionsChecklistItem = (content: string, transcript: string): boolean =>
     transcriptMentionsChecklistItem(content, transcript);
-
-const extractListLikeItems = (text: string): string[] => {
-    const trimmed = (text || '').trim();
-    if (!trimmed) return [];
-
-    if (trimmed.includes('\n')) {
-        return trimmed
-            .split('\n')
-            .map(stripListMarker)
-            .filter(Boolean);
-    }
-
-    if (trimmed.includes(';')) {
-        return trimmed
-            .split(';')
-            .map(stripListMarker)
-            .filter(Boolean);
-    }
-
-    if (trimmed.includes(',')) {
-        const commaItems = trimmed
-            .split(',')
-            .map(stripListMarker)
-            .filter(Boolean);
-
-        // Commas are common in normal dictation. Treat as list only for compact multi-item phrases.
-        const isCompactCommaList =
-            commaItems.length >= 3 &&
-            commaItems.every((item) => item.length <= 32 && !/[.!?]/.test(item));
-
-        if (isCompactCommaList) {
-            return commaItems;
-        }
-    }
-
-    return [];
-};
-
-const looksLikeListDictation = (text: string): boolean => {
-    const trimmed = (text || '').trim();
-    if (!trimmed) return false;
-    if (/^\s*[-*]\s+/.test(trimmed) || /^\s*\d+[\.\)]\s+/.test(trimmed)) return true;
-    const items = extractListLikeItems(trimmed);
-    return items.length >= 2;
-};
-
-const appendDictationToTodoContent = (base: string, dictatedText: string): string => {
-    const normalizedBase = (base || '').trimEnd();
-    const normalizedDictation = (dictatedText || '').trim();
-    if (!normalizedDictation) return normalizedBase;
-
-    if (looksLikeListDictation(normalizedDictation)) {
-        const items = extractListLikeItems(normalizedDictation);
-        const checklist = (items.length > 0 ? items : [normalizedDictation]).map((item) => `- [ ] ${item}`);
-        return appendSnippetToContent(normalizedBase, checklist.join('\n'));
-    }
-
-    return appendSnippetToContent(normalizedBase, normalizedDictation);
-};
 
 /**
  * Joins the text a note had when dictation started with the transcript Whisper
@@ -7541,20 +7471,27 @@ export const NoteEditScreen = () => {
 
     // Returns whether recognition finished (including a successful empty answer). `silent` (the automatic retry
     // once the network is back) shows no error: the recording simply stays queued.
-    const handleRetryTranscription = async (recording?: VoiceRecording, options: { silent?: boolean; variantId?: string; micMode?: MicInputMode; segments?: string[]; segmentsEncrypted?: boolean } = {}): Promise<boolean> => {
+    const handleRetryTranscription = async (recording?: VoiceRecording, options: {
+        silent?: boolean; variantId?: string; micMode?: MicInputMode; segments?: string[]; segmentsEncrypted?: boolean;
+        /** Transcribed in the background already (a possible voice command): only the note step runs. */
+        knownText?: string;
+    } = {}): Promise<boolean> => {
         const targetRecording = recording
             || voiceRecordings.find((rec) => rec.id === playingRecordingId)
             || voiceRecordings[0];
         if (!targetRecording) return false;
+        // The background worker is transcribing this note; the screen retries once it lets go.
+        if (noteClaims.isWorkerOn(targetRecording.note_id)) return false;
+        const knownText = options.knownText?.trim() || undefined;
         const onDeviceOnly = isProtectedRef.current || await getOnDeviceTranscription();
         setTranscribingOnDevice(onDeviceOnly || await isOnDeviceTranscriptionActive());
         // Local speech does not need permission to send text to a cloud AI.
-        if (!onDeviceOnly && !(await isOnDeviceTranscriptionActive()) && !(await requestPrivateAIConsent(!options.silent))) return false;
+        if (!knownText && !onDeviceOnly && !(await isOnDeviceTranscriptionActive()) && !(await requestPrivateAIConsent(!options.silent))) return false;
         const retryAgentRoute = await resolveAgentRoute();
 
         // As for a new recording: a long one keeps the foreground service from the
         // decryption on, and a refused start marks the note for another try.
-        const keepAliveHold = shouldKeepAliveForRecording(targetRecording.duration) || options.segments?.length
+        const keepAliveHold = !knownText && (shouldKeepAliveForRecording(targetRecording.duration) || options.segments?.length)
             ? holdTranscriptionKeepAlive()
             : null;
         const stopResumeWatch = userId ? watchTranscriptionForResume(userId, targetRecording.note_id) : null;
@@ -7563,8 +7500,10 @@ export const NoteEditScreen = () => {
         setRecordingOutcomeStatus(targetRecording.id, 'Transcribing...');
         let sourceUri: string | undefined;
         try {
-            sourceUri = options.segments?.length ? undefined : await AudioService.readAudioFile(targetRecording.file_path, `transcription_${targetRecording.id}`);
-            const transcription = options.segments?.length
+            sourceUri = knownText || options.segments?.length ? undefined : await AudioService.readAudioFile(targetRecording.file_path, `transcription_${targetRecording.id}`);
+            const transcription: MeetingTranscriptionResult = knownText
+                ? { success: true, text: knownText }
+                : options.segments?.length
                 ? await transcribeMeetingSegments(options.segments, onDeviceOnly, targetRecording.id, options.segmentsEncrypted, !options.silent)
                 : await transcribeAudio(sourceUri!, undefined, { onDeviceOnly, allowConsentPrompt: !options.silent, idempotencyKey: targetRecording.id, onMode: (mode) => setTranscribingOnDevice(mode === 'device') });
 
@@ -7615,7 +7554,8 @@ export const NoteEditScreen = () => {
                 await saveVoiceRecordingLocal(userId, {
                     ...targetRecording,
                     transcription: text,
-                    timings: timingsFromTranscription(text, transcription),
+                    // Known text: the timings were saved with it.
+                    timings: knownText ? targetRecording.timings : timingsFromTranscription(text, transcription),
                 });
                 if (localNoteId) {
                     const refreshed = await getVoiceRecordingsLocal(userId, localNoteId);
@@ -7685,15 +7625,26 @@ export const NoteEditScreen = () => {
 
     retryPendingTranscriptionsRef.current = async () => {
         if (!userId || !localNoteId || pendingRetryRunningRef.current || recordingFlowsInFlightRef.current > 0 || isTranscribingRef.current || isAIProcessing) return;
+        // The background worker has this note: it lets go (and this runs again) soon.
+        if (noteClaims.isWorkerOn(localNoteId)) return;
         pendingRetryRunningRef.current = true;
         try {
-            if ((await isDeviceOffline()) && !(await isOnDeviceTranscriptionActive())) return;
             const jobs = await getPendingTranscriptions(userId, localNoteId);
+            // Transcribed in the background, waiting only for the note step: no network needed to start.
+            const offline = (await isDeviceOffline()) && !(await isOnDeviceTranscriptionActive());
+            if (offline && !jobs.some((job) => job.awaitingAgent)) return;
             const recordings = await getVoiceRecordingsLocal(userId, localNoteId);
             for (const job of jobs) {
                 if (!isMounted.current || pendingRetryScopeRef.current.userId !== userId || pendingRetryScopeRef.current.noteId !== localNoteId) break;
                 const recording = recordings.find((item) => item.id === job.recordingId);
                 if (!recording) continue;
+                if (job.awaitingAgent && recording.transcription?.trim()) {
+                    if (await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, knownText: recording.transcription })) {
+                        await removePendingTranscription(userId, localNoteId, job.recordingId);
+                    }
+                    continue;
+                }
+                if (offline) continue;
                 // A crash after saving the transcript must not insert or bill it twice.
                 if (recording.transcription?.trim() || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted })) {
                     networkRetryCountRef.current = 0;
@@ -7738,6 +7689,19 @@ export const NoteEditScreen = () => {
     useEffect(() => {
         void retryPendingTranscriptionsRef.current?.();
     }, [userId, localNoteId, voiceRecordings.length]);
+    // While the note is open its screen transcribes its waiting recordings, not
+    // the background worker; one the worker was already on comes back here.
+    useEffect(() => {
+        if (!localNoteId) return;
+        const release = noteClaims.claimForScreen(localNoteId);
+        const unsubscribe = noteClaims.onWorkerReleased((noteId) => {
+            if (noteId === localNoteId) void retryPendingTranscriptionsRef.current?.();
+        });
+        return () => {
+            unsubscribe();
+            release();
+        };
+    }, [localNoteId]);
     useFocusEffect(useCallback(() => { void retryPendingTranscriptionsRef.current?.(); }, [userId, localNoteId]));
 
 

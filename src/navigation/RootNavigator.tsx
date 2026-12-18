@@ -7,6 +7,8 @@ import { useTheme } from '../theme/ThemeContext';
 import { flushPendingDeepLink, handleDeepLink, navigationRef } from './deepLinks';
 import { useShareIntake } from '../services/shareIntake';
 import { useTranscriptionResume } from '../services/transcriptionResume';
+import { usePendingTranscriptionWorker } from '../services/pendingTranscriptionWorker';
+import { useAuth } from '../hooks/useAuth';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useNotificationRouting } from '../services/notifications';
@@ -19,7 +21,8 @@ let initialUrlHandled = false;
 
 export const RootNavigator = () => {
     const { scheme } = useTheme();
-    const { createNote, getAllNotes, isHydrated } = useNotesContext();
+    const { createNote, getAllNotes, isHydrated, updateNote, updateImprovement } = useNotesContext();
+    const { userId, isAuthenticated, isGuest } = useAuth();
     useNoteShortcutLabels(getAllNotes(), isHydrated);
     const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
     const theme = {
@@ -45,6 +48,10 @@ export const RootNavigator = () => {
     }, []);
 
     useShareIntake(createNote);
+    usePendingTranscriptionWorker(
+        { getAllNotes, updateNote, updateImprovement, isHydrated },
+        { userId, signedIn: isAuthenticated && !isGuest },
+    );
     useTranscriptionResume(getAllNotes, isHydrated);
     useNotificationRouting();
 

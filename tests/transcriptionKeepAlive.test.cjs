@@ -184,7 +184,7 @@ test('resume marker: parsed defensively', () => {
     assert.equal(parseResumeMarker('{"userId":"u"}'), null);
 });
 
-test('the interrupted note is reopened only when its work really died', () => {
+test('an interrupted transcription is retried only when its work really died', () => {
     const now = 1_000_000_000;
     const marker = { userId: 'u', noteId: 'n', at: now - 60_000 };
     const base = { now, userId: 'u', workInFlight: false, hasPendingJob: true, note: { privacy: 'normal' }, openNoteId: null };

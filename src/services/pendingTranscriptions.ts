@@ -1,6 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type PendingTranscription = { noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean };
+export type PendingTranscription = {
+    noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean;
+    /**
+     * Transcribed in the background (the text is on the recording), but it may
+     * be a voice command: the note screen runs it the next time the note opens.
+     */
+    awaitingAgent?: boolean;
+};
 const PREFIX = 'vaulto_pending_transcriptions_v1:';
 // A reconnect and a new recording can update the same queue concurrently.
 let writes: Promise<unknown> = Promise.resolve();
