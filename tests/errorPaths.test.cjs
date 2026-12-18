@@ -12,7 +12,8 @@ const assert = require('node:assert/strict');
 const build = '../.test-build/errorPaths';
 const { getErrorMessage, describeServerStatus } = require(`${build}/errorMessage.js`);
 const { createSessionFetch } = require(`${build}/sessionRetry.js`);
-const { SessionExpiredError, isSessionExpiredError, isServerUnreachableError } = require(`${build}/sessionErrors.js`);
+const { SessionExpiredError, isSessionExpiredError, isServerUnreachableError, isAccountRequiredError, isAccountRequiredAnswer, isAccountRequiredResponse } = require(`${build}/sessionErrors.js`);
+const { accessTokenExpiresAt, expiresWithin, createFreshTokenGetter } = require(`${build}/tokenExpiry.js`);
 const limit = require(`${build}/aiLimitState.js`);
 const { formatAppDate } = require(`${build}/dateFormat.js`);
 const { isUnreadableNote, summarizeUnlock } = require(`${build}/unreadableNote.js`);
@@ -108,6 +109,179 @@ test('other answers pass through untouched', async () => {
     }
 });
 
+// --- a guest and cloud AI: "needs an account", not "session expired" -------------------
+
+const jsonResponse = (status, body) => ({ status, clone: () => ({ json: async () => body }) });
+
+test('the gateway refusal of a guest is told from an expired token', () => {
+    assert.equal(isAccountRequiredAnswer(401, { detail: 'Authentication required' }), true);
+    assert.equal(isAccountRequiredAnswer(401, { detail: 'Authentication required to access encryption state' }), true);
+    assert.equal(isAccountRequiredAnswer(403, { detail: 'Authentication required.' }), true);
+    assert.equal(isAccountRequiredAnswer(403, { detail: { reason: 'account_required' } }), true);
+    assert.equal(isAccountRequiredAnswer(403, { code: 'account_required' }), true);
+    assert.equal(isAccountRequiredAnswer(403, { meta: { reason: 'account_required' } }), true);
+    assert.equal(isAccountRequiredAnswer(401, { detail: 'Invalid credentials' }), false);
+    assert.equal(isAccountRequiredAnswer(403, { detail: { meta: { reason: 'llm_tokens_exhausted' } } }), false);
+    assert.equal(isAccountRequiredAnswer(500, { detail: 'Authentication required' }), false);
+    assert.equal(isAccountRequiredAnswer(401, undefined), false);
+});
+
+const accountHarness = (responses, { guest = false, refresh = { kind: 'success', accessToken: 'new-token' } } = {}) => {
+    const sent = [];
+    const seen = { expired: 0, account: 0, refreshes: 0 };
+    const fetchWithSession = createSessionFetch({
+        getToken: async () => 'old-token',
+        refresh: async () => { seen.refreshes += 1; return refresh; },
+        send: async (url, init) => { sent.push(init.headers.Authorization); return responses.shift(); },
+        onExpired: () => { seen.expired += 1; },
+        isAccountRequired: isAccountRequiredResponse,
+        isGuest: async () => guest,
+        onAccountRequired: () => { seen.account += 1; },
+    });
+    const call = () => fetchWithSession('https://api.invalid/ai/improve', (token) => ({ headers: { Authorization: `Bearer ${token}` } }));
+    return { call, sent, seen };
+};
+
+test('a guest refused cloud AI is offered a sign-in, and the guest session is kept', async () => {
+    const h = accountHarness([jsonResponse(401, { detail: 'Authentication required' })], { guest: true });
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error) && !isSessionExpiredError(error));
+    assert.deepEqual(h.seen, { expired: 0, account: 1, refreshes: 0 });
+    assert.equal(h.sent.length, 1);
+    assert.match(getErrorMessage(new Error('account_required')), /Sign in to use Vaulto AI/);
+});
+
+test('"Authentication required" is not an expired session even when the profile is not yet known as a guest', async () => {
+    const h = accountHarness([jsonResponse(401, { detail: 'Authentication required' })]);
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error));
+    assert.deepEqual(h.seen, { expired: 0, account: 1, refreshes: 0 });
+});
+
+test('a future 403 account_required is not taken for a used-up limit', async () => {
+    const h = accountHarness([jsonResponse(403, { detail: { reason: 'account_required' } })]);
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error));
+    assert.equal(h.seen.account, 1);
+});
+
+test('a guest with an expired token is not told the session expired either', async () => {
+    const h = accountHarness([jsonResponse(401, { detail: 'Invalid credentials' })], { guest: true, refresh: { kind: 'invalid_refresh' } });
+    await assert.rejects(h.call(), (error) => isAccountRequiredError(error));
+    assert.deepEqual(h.seen, { expired: 0, account: 1, refreshes: 0 });
+});
+
+test('an account whose token expired is still renewed silently, and a limit 403 passes through', async () => {
+    const renewed = accountHarness([jsonResponse(401, { detail: 'Invalid credentials' }), jsonResponse(200, {})]);
+    assert.equal((await renewed.call()).status, 200);
+    assert.deepEqual(renewed.sent, ['Bearer old-token', 'Bearer new-token']);
+    assert.deepEqual(renewed.seen, { expired: 0, account: 0, refreshes: 1 });
+    const limited = accountHarness([jsonResponse(403, { detail: { meta: { reason: 'llm_tokens_exhausted' } } })]);
+    assert.equal((await limited.call()).status, 403);
+    assert.equal(limited.seen.account, 0);
+});
+
+// --- renewing the access token before it expires --------------------------------------
+
+const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const jwtExpiring = (expMs, name = 'a') => `${b64url({ alg: 'HS256' })}.${b64url({ sub: name, exp: Math.floor(expMs / 1000) })}.sig`;
+
+test('the expiry is read from the token itself', () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    assert.equal(accessTokenExpiresAt(jwtExpiring(now + 60_000)), now + 60_000);
+    assert.equal(accessTokenExpiresAt('not-a-jwt'), null);
+    assert.equal(accessTokenExpiresAt(`a.${b64url({ sub: 'x' })}.c`), null);
+    assert.equal(expiresWithin(jwtExpiring(now + 90_000), 120_000, now), true);
+    assert.equal(expiresWithin(jwtExpiring(now + 10 * 60_000), 120_000, now), false);
+    assert.equal(expiresWithin(jwtExpiring(now - 1000), 0, now), true);
+    assert.equal(expiresWithin('opaque', 120_000, now), false, 'unknown expiry: leave it to the 401 path');
+});
+
+const freshHarness = ({ token, refreshToken = 'r1', results, now = Date.parse('2026-12-17T10:00:00Z') }) => {
+    const state = { token, refreshToken, refreshes: 0, now };
+    const getFresh = createFreshTokenGetter({
+        getToken: async () => state.token,
+        getRefreshToken: async () => state.refreshToken,
+        refresh: async () => {
+            state.refreshes += 1;
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            const result = results.shift() ?? { kind: 'transient_failure' };
+            if (result.kind === 'success') state.token = result.accessToken;
+            return result;
+        },
+        now: () => state.now,
+    });
+    return { getFresh, state };
+};
+
+test('coming back after 30 minutes: one refresh for the whole batch, before it goes out', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const renewed = jwtExpiring(now + 30 * 60_000, 'new');
+    const h = freshHarness({ token: jwtExpiring(now - 5 * 60_000), results: [{ kind: 'success', accessToken: renewed }], now });
+    const tokens = await Promise.all([h.getFresh(120_000), h.getFresh(60_000), h.getFresh(60_000)]);
+    assert.deepEqual(tokens, [renewed, renewed, renewed]);
+    assert.equal(h.state.refreshes, 1);
+    assert.equal(await h.getFresh(120_000), renewed);
+    assert.equal(h.state.refreshes, 1, 'the renewed token has time left');
+});
+
+test('a token with time left, a guest without a refresh token and an opaque token are left alone', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    for (const [token, refreshToken] of [[jwtExpiring(now + 20 * 60_000), 'r1'], [jwtExpiring(now - 1000), null], ['opaque', 'r1']]) {
+        const h = freshHarness({ token, refreshToken, results: [], now });
+        assert.equal(await h.getFresh(120_000), token);
+        assert.equal(h.state.refreshes, 0);
+    }
+});
+
+test('a failed renewal sends the current token and does not retry on every request', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const old = jwtExpiring(now + 30_000);
+    const h = freshHarness({ token: old, results: [{ kind: 'transient_failure' }], now });
+    assert.equal(await h.getFresh(120_000), old);
+    assert.equal(await h.getFresh(120_000), old);
+    assert.equal(h.state.refreshes, 1);
+});
+
+test('a device clock far ahead does not turn into a refresh per request', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    // The clock is 40 minutes ahead: even a token minted just now looks expired.
+    const h = freshHarness({ token: jwtExpiring(now - 40 * 60_000), results: [{ kind: 'success', accessToken: jwtExpiring(now - 10 * 60_000, 'new') }], now });
+    await h.getFresh(60_000);
+    await h.getFresh(60_000);
+    await h.getFresh(60_000);
+    assert.equal(h.state.refreshes, 1);
+});
+
+test('once the clock is right again, renewing ahead of expiry comes back', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const h = freshHarness({
+        token: jwtExpiring(now - 40 * 60_000),
+        results: [{ kind: 'success', accessToken: jwtExpiring(now - 10 * 60_000, 'skewed') }, { kind: 'success', accessToken: jwtExpiring(now + 30 * 60_000, 'later') }],
+        now,
+    });
+    await h.getFresh(60_000);
+    assert.equal(h.state.refreshes, 1, 'the clock is taken for wrong');
+    // The 401 path renewed the token and it has time left: the clock is fine.
+    h.state.token = jwtExpiring(now + 30 * 60_000, 'via-401');
+    await h.getFresh(60_000);
+    h.state.now = now + 30 * 60_000;
+    assert.equal(await h.getFresh(60_000), jwtExpiring(now + 30 * 60_000, 'later'));
+    assert.equal(h.state.refreshes, 2, 'an expiring token is renewed ahead again');
+});
+
+test('a request with a short timeout does not wait longer than its own budget for the renewal', async () => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const old = jwtExpiring(now + 1000);
+    let finish;
+    const slow = createFreshTokenGetter({
+        getToken: async () => old,
+        getRefreshToken: async () => 'r1',
+        // A stalled network: the renewal answers only when the test lets it.
+        refresh: () => new Promise((resolve) => { finish = resolve; }),
+        now: () => now,
+    });
+    assert.equal(await slow(60_000, 20), old, 'sent with the current token after 20 ms');
+    finish({ kind: 'success', accessToken: 'late' });
+});
+
 // --- the AI limit known up front --------------------------------------------------------
 
 test('usage figures of the profile make the limit known, with its reset date', () => {
@@ -158,4 +332,40 @@ test('time left comes from how fast the bar really moved', () => {
     assert.deepEqual(roundTimeLeft(240), { unit: 'minutes', value: 4 });
     assert.deepEqual(roundTimeLeft(42), { unit: 'seconds', value: 50 });
     assert.deepEqual(roundTimeLeft(3), { unit: 'almost' });
+});
+
+// --- a network failure is known by what it is, not by its words ---------------------
+
+const { isTransportFailure, isTranscriptionTransportFailure } = require(`${build}/transportFailure.js`);
+
+test('axios transport failures are recognised by code, whatever the message says', () => {
+    assert.equal(isTransportFailure({ code: 'ECONNABORTED', message: 'Zeitüberschreitung', request: {} }), true);
+    assert.equal(isTransportFailure({ code: 'ERR_NETWORK', message: 'something odd' }), true);
+    assert.equal(isTransportFailure({ code: 'ETIMEDOUT', message: '' }), true);
+    assert.equal(isTransportFailure({ request: {}, code: 'ERR_BAD_OPTION_VALUE_X' }), true, 'sent, and nothing came back');
+    assert.equal(isTransportFailure(Object.assign(new Error('Aborted'), { name: 'AbortError' })), true);
+    assert.equal(isTransportFailure(new TypeError('Network request failed')), true);
+    assert.equal(isTransportFailure('Transcription request timed out. Please try again.'), true);
+    assert.equal(isTransportFailure('timeout of 6000ms exceeded'), true);
+});
+
+test('an answer from the server, a cancel or a plain bug is not a network failure', () => {
+    assert.equal(isTransportFailure({ code: 'ECONNABORTED', response: { status: 504 } }), false);
+    assert.equal(isTransportFailure({ request: {}, response: { status: 500 }, message: 'Network Error' }), false);
+    assert.equal(isTransportFailure({ request: {}, code: 'ERR_CANCELED', message: 'canceled' }), false);
+    assert.equal(isTransportFailure(new Error('Cannot read properties of undefined')), false);
+    assert.equal(isTransportFailure('Transcription request failed (422)'), false);
+    assert.equal(isTransportFailure(undefined), false);
+});
+
+test('"Could not verify the cloud AI provider" offline follows errorKind into the retry path', () => {
+    // Wi-Fi without internet: /ai/provider cannot be asked. The text matches no
+    // network pattern (and is translated), the kind says what happened.
+    const providerUnavailable = { success: false, text: '', error: 'Could not verify the cloud AI provider. Try again later.', errorKind: 'network' };
+    assert.equal(isTranscriptionTransportFailure(providerUnavailable), true);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Не удалось проверить облачный ИИ.', errorKind: 'network' }), true);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Network request failed' }), true);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Cloud AI permission required.', errorKind: 'cloudConsent' }), false);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'Transcription disabled' }), false);
+    assert.equal(isTranscriptionTransportFailure({ success: false, text: '', error: 'insufficient_quota' }), false);
 });

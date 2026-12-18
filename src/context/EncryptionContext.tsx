@@ -672,6 +672,8 @@ export const EncryptionProvider = ({ children }: { children: React.ReactNode }) 
         let serverUnreachable = false;
         if (!pendingMigrationState || destructiveResetMarker) {
             try {
+                // An expired access token is renewed by the client and the request
+                // repeated; only a session that could not be renewed throws here.
                 const serverState = await e2eeApi.fetchState(storedTransitionToken, LAUNCH_REQUEST_TIMEOUT_MS);
                 // null => server doesn't support the state endpoint (older build);
                 // leave serverEncMode unknown and fall back to legacy detection.
@@ -1498,7 +1500,9 @@ export const EncryptionProvider = ({ children }: { children: React.ReactNode }) 
                 setBundle(null);
                 setHasRemoteKeyBundle(false);
                 setRecoveryCode(null);
-                const resetServerState = await e2eeApi.fetchState();
+                // Only refreshes the local counters: the rescue above is done, so a
+                // failed read must not stop the unlock from finishing.
+                const resetServerState = await e2eeApi.fetchState().catch(() => null);
                 if (resetServerState) {
                     syncService.setVaultGeneration(resetServerState.vault_generation);
                     await storage.setVaultGeneration(userId, resetServerState.vault_generation);

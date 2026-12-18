@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RecordingFailure } from '../utils/recordingStatus';
 import { createRecordingLocks } from '../utils/pendingRetryPlan';
 import type { TranscriptionResult } from './TranscriptionService';
+import { currentLocalOwner } from '../utils/localOwner';
 
 export type PendingTranscription = {
     noteId: string; recordingId: string; variantId: string; micMode?: 'agent' | 'force_text'; segments?: string[]; segmentsEncrypted?: boolean;
@@ -36,6 +37,8 @@ const serialized = <T>(operation: () => Promise<T>): Promise<T> => {
     writes = result.catch(() => undefined);
     return result;
 };
+// Each operation goes by the owner when it runs: a recording queued under a
+// provisional id while the guest session adopted it must not be left behind.
 const read = async (userId: string): Promise<PendingTranscription[]> => {
     const raw = await AsyncStorage.getItem(PREFIX + userId);
     if (!raw) return [];
@@ -51,6 +54,7 @@ const read = async (userId: string): Promise<PendingTranscription[]> => {
 // Identifiers only, plus a transcript kept for the note, encrypted by the caller;
 // the audio itself stays in encrypted storage.
 export const enqueuePendingTranscription = (userId: string, job: PendingTranscription): Promise<void> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const items = await read(userId);
     const next = items.filter((item) => item.recordingId !== job.recordingId || item.noteId !== job.noteId);
     await write(userId, [...next, job]);
@@ -58,6 +62,7 @@ export const enqueuePendingTranscription = (userId: string, job: PendingTranscri
 
 /** Remembers why a recording is still without text (no-op once it left the queue). */
 export const markPendingTranscriptionFailed = (userId: string, noteId: string, recordingId: string, failure: RecordingFailure): Promise<void> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const items = await read(userId);
     // A kept transcript stays the state to show: the note only has to insert it.
     // The person's "no" is not turned into "permission not asked yet".
@@ -72,6 +77,7 @@ export const markPendingTranscriptionFailed = (userId: string, noteId: string, r
  * goes, the background takes them). Returns how many were waiting.
  */
 export const resumeConsentWaiting = (userId: string): Promise<number> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const items = await read(userId);
     const waiting = items.filter((item) => item.failure === 'consent').length;
     if (!waiting) return 0;
@@ -84,6 +90,7 @@ export const resumeConsentWaiting = (userId: string): Promise<number> => seriali
  * False when the entry is gone (the note took the recording meanwhile).
  */
 export const keepPendingTranscript = (userId: string, noteId: string, recordingId: string, ciphertext: string): Promise<boolean> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const items = await read(userId);
     if (!ciphertext || !items.some((item) => item.noteId === noteId && item.recordingId === recordingId)) return false;
     await write(userId, items.map((item) => (item.noteId === noteId && item.recordingId === recordingId
@@ -93,9 +100,10 @@ export const keepPendingTranscript = (userId: string, noteId: string, recordingI
 });
 
 export const getPendingTranscriptions = (userId: string, noteId?: string): Promise<PendingTranscription[]> =>
-    serialized(async () => (await read(userId)).filter((item) => noteId === undefined || item.noteId === noteId));
+    serialized(async () => (await read(currentLocalOwner(userId))).filter((item) => noteId === undefined || item.noteId === noteId));
 
 export const removePendingTranscription = (userId: string, noteId: string, recordingId: string): Promise<void> => serialized(async () => {
+    userId = currentLocalOwner(userId);
     const all = await read(userId);
     const items = all.filter((item) => item.noteId !== noteId || item.recordingId !== recordingId);
     if (items.length === all.length) return;

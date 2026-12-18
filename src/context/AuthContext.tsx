@@ -9,7 +9,11 @@ import { generateUUID } from '../utils/uuid';
 import { noteLocalOwnerAdopted } from '../utils/localOwner';
 import { getDeviceId, getPlatformName } from '../utils/deviceIdentity';
 import { onUnauthorized } from '../utils/authEvents';
+import { freshAccessToken, RESUME_REFRESH_MARGIN_MS } from '../api/tokenRefresh';
 import { noteAccountPlan, noteAiTokensRemaining } from '../utils/aiLimitState';
+import { guestSessionRetryDelay, registerGuestSessionStarter } from '../utils/guestSession';
+import { warmUpGuestAttestation } from '../services/guestAttestation';
+import { prefetchCloudAIProvider } from '../services/cloudAIConsent';
 
 interface AuthContextType {
     token: string | null;
@@ -47,13 +51,35 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const [isGuest, setIsGuest] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const isRecreatingSessionRef = useRef(false);
+    // The attempt on its way: a second caller (a recording waiting for its
+    // first text, the network coming back) joins it instead of being turned away.
+    const guestSessionAttemptRef = useRef<Promise<boolean> | null>(null);
+    // Failed attempts in a row while online, and the timer of the next one.
+    const guestFailuresRef = useRef(0);
+    const guestRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const retryGuestSessionRef = useRef<() => void>(() => undefined);
 
-    const createGuestSession = useCallback(async (options?: { preserveLocalUserId?: boolean }) => {
-        if (isRecreatingSessionRef.current) {
-            console.log('[AuthContext] Already recreating session, skipping...');
-            return;
+    const createGuestSession = useCallback((options?: { preserveLocalUserId?: boolean }): Promise<boolean> => {
+        if (guestSessionAttemptRef.current) {
+            console.log('[AuthContext] Guest session already on its way, joining it');
+            return guestSessionAttemptRef.current;
         }
+        const attempt = runGuestSession(options);
+        guestSessionAttemptRef.current = attempt;
+        void attempt.finally(() => {
+            if (guestSessionAttemptRef.current === attempt) guestSessionAttemptRef.current = null;
+        });
+        return attempt;
+    // runGuestSession only uses refs, setters and module functions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const runGuestSession = async (options?: { preserveLocalUserId?: boolean }): Promise<boolean> => {
         isRecreatingSessionRef.current = true;
+        if (guestRetryTimerRef.current) {
+            clearTimeout(guestRetryTimerRef.current);
+            guestRetryTimerRef.current = null;
+        }
         try {
             const preserveLocalUserId = options?.preserveLocalUserId ?? false;
             const existingLocalUserId = await storage.getUserId();
@@ -74,8 +100,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
                 && existingLocalUserId === provisionalUserId
                 && provisionalUserId !== guestData.user_id;
             if (adoptProvisional) {
-                await migrateGuestData(provisionalUserId as string, guestData.user_id);
+                // New writes go to the guest from now on, so none can land under
+                // the old id after the move below (a shared recording saving
+                // while the session arrives); reads fall back (getNoteById).
                 noteLocalOwnerAdopted(provisionalUserId as string, guestData.user_id);
+                await migrateGuestData(provisionalUserId as string, guestData.user_id);
             }
             if (!shouldPreserveLocalUserId || adoptProvisional) {
                 await storage.setUserId(guestData.user_id);
@@ -123,13 +152,29 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
                     void migrateGuestData(provisionalUserId as string, guestData.user_id);
                 }, 3000);
             }
+            guestFailuresRef.current = 0;
+            return true;
         } catch (err) {
             console.error('[AuthContext] Failed to create guest session', err);
-            // App will still work locally, just without trial tracking
+            // App will still work locally, just without trial tracking. Online
+            // (a server hiccup, a timeout) it tries again on its own, soon at
+            // first, then rarer: the first recording should find a session.
+            // Not after a refusal (e.g. 429 too many new guests from this network).
+            const status = (err as { response?: { status?: number } } | null)?.response?.status;
+            guestFailuresRef.current += 1;
+            const retryable = !status || status === 408 || status >= 500;
+            const delay = retryable ? guestSessionRetryDelay(guestFailuresRef.current) : null;
+            if (delay !== null) {
+                guestRetryTimerRef.current = setTimeout(() => {
+                    guestRetryTimerRef.current = null;
+                    retryGuestSessionRef.current();
+                }, delay);
+            }
+            return false;
         } finally {
             isRecreatingSessionRef.current = false;
         }
-    }, []);
+    };
 
     // The profile's usage figures tell up front whether the AI allowance is used
     // up, so AI actions open the limit sheet at once instead of after a request.
@@ -147,25 +192,53 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const tokenRef = useRef(token);
     tokenRef.current = token;
     useEffect(() => {
+        // Resolves true once there is a session (made now, or already there).
+        const ensureSession = async (): Promise<boolean> => {
+            if (await storage.getToken()) return true;
+            warmUpGuestAttestation();
+            return createGuestSession({ preserveLocalUserId: await storage.getKeepLocalNotes() });
+        };
         const retry = () => {
             if (tokenRef.current || isRecreatingSessionRef.current) return;
+            void ensureSession();
+        };
+        retryGuestSessionRef.current = () => {
+            if (tokenRef.current) return;
             void (async () => {
-                if (await storage.getToken()) return;
-                await createGuestSession({ preserveLocalUserId: await storage.getKeepLocalNotes() });
+                // Offline: the network coming back tries again (below).
+                const net = await NetInfo.fetch().catch(() => null);
+                if (net && (net.isConnected === false || net.isInternetReachable === false)) return;
+                retry();
             })();
         };
+        // A recording finished before the session arrived waits for this one.
+        const unregisterStarter = registerGuestSessionStarter(ensureSession);
         let wasConnected: boolean | null = null;
         const unsubscribeNet = NetInfo.addEventListener((state) => {
             const connected = state.isConnected !== false && state.isInternetReachable !== false;
-            if (connected && wasConnected === false) retry();
+            if (connected && wasConnected === false) {
+                guestFailuresRef.current = 0;
+                retry();
+                // Asked ahead, so the first recording does not wait for it.
+                prefetchCloudAIProvider();
+            }
             wasConnected = connected;
         });
         const appStateSub = AppState.addEventListener('change', (next) => {
-            if (next === 'active') retry();
+            if (next !== 'active') return;
+            retry();
+            // Back after a while (access tokens live 30 minutes): renew an expiring
+            // token now, before sync, usage and encryption checks all go out with
+            // it and fail with 401. Shares the single in-flight refresh; a guest
+            // (no refresh token) or a failure leaves the usual 401 path in charge.
+            void freshAccessToken(RESUME_REFRESH_MARGIN_MS).catch(() => undefined);
         });
         return () => {
+            unregisterStarter();
             unsubscribeNet();
             appStateSub.remove();
+            if (guestRetryTimerRef.current) clearTimeout(guestRetryTimerRef.current);
+            guestRetryTimerRef.current = null;
         };
     }, [createGuestSession]);
 
@@ -188,6 +261,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }, [createGuestSession]);
 
     useEffect(() => {
+        // Which AI the server uses, asked at launch so the first recording does
+        // not wait for it after "Stop" (cached; a failure is asked again later).
+        prefetchCloudAIProvider();
         const loadSession = async () => {
             console.log('[AuthContext] Loading session...');
             const storedToken = await storage.getToken();
@@ -289,6 +365,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
                     setUserId(provisionalUserId);
                 }
                 setIsLoading(false);
+                // Google Play's token provider is prepared while the first
+                // request is on the wire, not after the server asks for it.
+                warmUpGuestAttestation();
                 // Don't block UI on guest session creation (may fail offline)
                 void createGuestSession({ preserveLocalUserId: keepLocalNotes });
             }

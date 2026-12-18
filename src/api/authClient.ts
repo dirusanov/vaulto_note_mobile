@@ -1,8 +1,9 @@
 import axios from 'axios';
-import { refreshSession } from './tokenRefresh';
+import { freshAccessToken, refreshSessionWithin, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
 import { AUTH_API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
+import { isAccountRequiredAnswer } from '../utils/sessionErrors';
 
 const authClient = axios.create({
     baseURL: AUTH_API_URL,
@@ -34,9 +35,10 @@ type RefreshAttemptResult =
     | { kind: 'invalid_refresh' }
     | { kind: 'transient_failure' };
 
-const refreshAccessTokenSafely = async (): Promise<RefreshAttemptResult> => {
-    // Shared with every other client: refresh tokens are single-use.
-    const result = await refreshSession();
+const refreshAccessTokenSafely = async (maxWaitMs?: number): Promise<RefreshAttemptResult> => {
+    // Shared with every other client: refresh tokens are single-use. Waited for
+    // no longer than the request's own timeout.
+    const result = await refreshSessionWithin(maxWaitMs);
     if (result.kind !== 'success') return result;
     unauthorizedEmitted = false;
     return { kind: 'success', tokens: { accessToken: result.accessToken, refreshToken: result.refreshToken } };
@@ -52,7 +54,11 @@ const emitUnauthorizedOnce = async () => {
 
 authClient.interceptors.request.use(
     async (config) => {
-        const token = await storage.getToken();
+        // Sign-in calls carry no session; everything else gets a token renewed
+        // first when it is about to expire.
+        const token = isPublicAuthEndpoint(config.url ?? '')
+            ? await storage.getToken()
+            : await freshAccessToken(REQUEST_REFRESH_MARGIN_MS, config.timeout);
         if (token) {
             unauthorizedEmitted = false;
             config.headers.Authorization = `Bearer ${token}`;
@@ -66,6 +72,9 @@ authClient.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+        if (isAccountRequiredAnswer(error.response?.status, error.response?.data)) {
+            return Promise.reject(error);
+        }
         if (error.response && error.response.status === 401) {
             const requestUrl: string = originalRequest?.url ?? '';
 
@@ -75,7 +84,7 @@ authClient.interceptors.response.use(
 
             if (originalRequest && !originalRequest._retry) {
                 originalRequest._retry = true;
-                const refreshResult = await refreshAccessTokenSafely();
+                const refreshResult = await refreshAccessTokenSafely(originalRequest.timeout);
                 if (refreshResult.kind === 'success') {
                     originalRequest.headers = originalRequest.headers ?? {};
                     originalRequest.headers.Authorization = `Bearer ${refreshResult.tokens.accessToken}`;

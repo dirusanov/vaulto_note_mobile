@@ -1,8 +1,9 @@
 import axios from 'axios';
-import { refreshSession } from './tokenRefresh';
+import { freshAccessToken, refreshSessionWithin, REQUEST_REFRESH_MARGIN_MS } from './tokenRefresh';
 import { API_URL } from '../utils/env';
 import { storage } from '../utils/storage';
 import { onUnauthorized } from '../utils/authEvents';
+import { isAccountRequiredAnswer } from '../utils/sessionErrors';
 
 const client = axios.create({
     baseURL: API_URL,
@@ -35,9 +36,10 @@ type RefreshAttemptResult =
     | { kind: 'invalid_refresh' }
     | { kind: 'transient_failure' };
 
-const refreshAccessTokenSafely = async (): Promise<RefreshAttemptResult> => {
-    // Shared with every other client: refresh tokens are single-use.
-    const result = await refreshSession();
+const refreshAccessTokenSafely = async (maxWaitMs?: number): Promise<RefreshAttemptResult> => {
+    // Shared with every other client: refresh tokens are single-use. Waited for
+    // no longer than the request's own timeout.
+    const result = await refreshSessionWithin(maxWaitMs);
     if (result.kind !== 'success') return result;
     unauthorizedEmitted = false;
     return { kind: 'success', tokens: { accessToken: result.accessToken, refreshToken: result.refreshToken } };
@@ -67,7 +69,9 @@ client.interceptors.request.use(
                 delete (config.headers as Record<string, unknown>)['Content-Type'];
             }
         }
-        const token = await storage.getToken();
+        // A token about to expire is renewed first (coming back to the app after
+        // 30 minutes), instead of every request of the batch failing with 401.
+        const token = await freshAccessToken(REQUEST_REFRESH_MARGIN_MS, config.timeout);
         if (token) {
             // A fresh token exists (e.g. after manual sign-in), allow future unauthorized handling again.
             unauthorizedEmitted = false;
@@ -86,11 +90,17 @@ client.interceptors.response.use(
     async (error) => {
         const originalRequest = error.config;
 
+        // A guest asking for an account-only feature: the token is valid, so
+        // there is nothing to renew and the session must stay as it is.
+        if (isAccountRequiredAnswer(error.response?.status, error.response?.data)) {
+            return Promise.reject(error);
+        }
+
         if (error.response && error.response.status === 401 && originalRequest && !originalRequest._retry) {
             console.log('[client] 401 received, attempting refresh...');
             originalRequest._retry = true;
 
-            const refreshResult = await refreshAccessTokenSafely();
+            const refreshResult = await refreshAccessTokenSafely(originalRequest.timeout);
             if (refreshResult.kind === 'success') {
                 originalRequest.headers = originalRequest.headers ?? {};
                 originalRequest.headers.Authorization = `Bearer ${refreshResult.tokens.accessToken}`;

@@ -21,6 +21,7 @@ function app() {
     const sqlite = {
         runAsync: async (sql, params = []) => database.prepare(sql).run(...params),
         getAllAsync: async (sql, params = []) => database.prepare(sql).all(...params),
+        getFirstAsync: async (sql, params = []) => database.prepare(sql).get(...params) ?? null,
         withTransactionAsync: async (fn) => fn(),
     };
     const storage = {
@@ -77,7 +78,10 @@ function app() {
         [path.join(root, 'src/utils/authEvents.ts')]: { onUnauthorized: { subscribe: () => () => {} } },
         [path.join(root, 'src/api/auth.ts')]: { authApi: { anonymousAuth: async () => ({ user_id: 'guest', access_token: 'test' }) } },
         [path.join(root, 'src/api/e2ee.ts')]: { e2eeApi: {} },
+        [path.join(root, 'src/api/tokenRefresh.ts')]: { freshAccessToken: async () => null, RESUME_REFRESH_MARGIN_MS: 120000, REQUEST_REFRESH_MARGIN_MS: 60000 },
         [path.join(root, 'src/api/notes.ts')]: { notesApi: {} },
+        [path.join(root, 'src/services/guestAttestation.ts')]: { warmUpGuestAttestation: () => {} },
+        [path.join(root, 'src/services/cloudAIConsent.ts')]: { prefetchCloudAIProvider: () => {} },
     };
     function load(file) {
         const resolved = path.resolve(root, file);
@@ -228,6 +232,58 @@ test('notes saved before the guest session exists move to the guest when it arri
         await db.saveNoteLocal(provisional, { id: 'early', title: 'Edited after the move', content: 'milk, bread', synced: 0 });
         assert.equal(a.database.prepare('SELECT COUNT(*) AS n FROM notes WHERE user_id = ?').get(provisional).n, 0);
         assert.equal((await db.getNotesLocal('guest-1'))[0]?.title, 'Edited after the move');
+    } finally { a.database.close(); }
+});
+
+test('a shared recording saving while the guest session arrives stays findable (no "Note not found")', async () => {
+    const a = app();
+    try {
+        let answer;
+        const pending = new Promise((resolve) => { answer = resolve; });
+        a.overrides[path.join(root, 'src/api/auth.ts')] = { authApi: { anonymousAuth: () => pending } };
+        // The note's encryption is still running when the session arrives
+        // (share right after the first launch, on a slow phone).
+        const crypto = a.load('src/crypto/encryption.ts');
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        let reached;
+        const encrypting = new Promise((resolve) => { reached = resolve; });
+        a.overrides[path.join(root, 'src/crypto/encryption.ts')] = {
+            ...crypto,
+            encrypt: async (text) => {
+                if (text === 'Voice recording') { reached(); await gate; }
+                return crypto.encrypt(text);
+            },
+        };
+        a.values.set('userId', 'alice');
+        const db = a.load('src/services/DatabaseService.ts');
+        const queue = a.load('src/services/pendingTranscriptions.ts');
+        const signingOut = a.auth().signOut({ keepLocalNotes: false, wipeLocal: true });
+        let provisional = null;
+        for (let i = 0; i < 200 && !provisional; i++) {
+            await new Promise(setImmediate);
+            provisional = a.values.get('provisionalUserId') ?? null;
+        }
+        assert.ok(provisional);
+        const saving = db.saveNoteLocal(provisional, { id: 'shared', title: '', content: 'Voice recording', has_audio: true, synced: 0 });
+        await encrypting;
+        answer({ user_id: 'guest-1', access_token: 'token' });
+        await signingOut;
+        release();
+        await saving;
+        const owners = a.database.prepare('SELECT user_id FROM notes WHERE id = ?').all('shared').map((row) => row.user_id);
+        assert.deepEqual(owners, ['guest-1'], 'the late write lands on the guest, not under the provisional id');
+        // The editor still holds the provisional id: it finds the note, its
+        // recording and its place in the retry queue.
+        assert.equal((await db.getNoteById(provisional, 'shared'))?.content, 'Voice recording');
+        await db.saveVoiceRecordingLocal(provisional, { id: 'v1', note_id: 'shared', file_path: 'a.m4a', duration: 11, created_at: new Date().toISOString() });
+        assert.deepEqual((await db.getVoiceRecordingsLocal('guest-1', 'shared')).map((r) => r.id), ['v1']);
+        await queue.enqueuePendingTranscription(provisional, { noteId: 'shared', recordingId: 'v1', variantId: 'original' });
+        assert.deepEqual((await queue.getPendingTranscriptions('guest-1', 'shared')).map((job) => job.recordingId), ['v1']);
+        // A row that still ended up under the old id is moved when looked for.
+        a.database.prepare('UPDATE notes SET user_id = ? WHERE id = ?').run(provisional, 'shared');
+        assert.equal((await db.getNoteById('guest-1', 'shared'))?.content, 'Voice recording');
+        assert.equal(a.database.prepare('SELECT user_id FROM notes WHERE id = ?').get('shared').user_id, 'guest-1');
     } finally { a.database.close(); }
 });
 

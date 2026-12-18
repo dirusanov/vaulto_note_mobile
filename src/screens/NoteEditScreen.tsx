@@ -149,7 +149,8 @@ import { clearAuthReturn, rememberAuthReturn } from '../utils/authReturn';
 import { looksLikeVoiceCommand, shouldHintAiForRequest, voiceRequestKind } from '../utils/voiceCommand';
 import { ErrorModal } from '../components/ErrorModal';
 import { SignInRequiredModal } from '../components/SignInRequiredModal';
-import { getErrorMessage, isNetworkError } from '../utils/errorMessage';
+import { getErrorMessage } from '../utils/errorMessage';
+import { isGuestSessionUnavailable } from '../utils/guestSession';
 import { DRAWING_ENABLED, LOCAL_MODELS_ENABLED, LOCAL_WHISPER_ENABLED } from '../utils/featureFlags';
 import { DrawingEditor } from '../drawing/DrawingEditor';
 import { DRAWING_MARKER, DrawingDocument, buildDrawingSrc } from '../drawing/drawingEmbeds';
@@ -234,7 +235,7 @@ import NetInfo, { useNetInfo } from '@react-native-community/netinfo';
 import { cancelTaskReminder, getNoteReminderTitles, scheduleTaskReminder } from '../services/notifications';
 import { appAlert } from '../components/AppAlert';
 import { showMicPermissionDenied } from '../utils/micPermission';
-import { isSessionExpiredError } from '../utils/sessionErrors';
+import { isAccountRequiredError, isSessionExpiredError } from '../utils/sessionErrors';
 
 // Chips stay 40dp tall to keep the row compact; the slop makes the target 48dp.
 
@@ -1548,8 +1549,8 @@ export const NoteEditScreen = () => {
     /** The AI result against the text it was made from, opened from the preview. */
     const [showPreviewCompare, setShowPreviewCompare] = useState(false);
     const showPrettyQuotaNotification = useCallback((errorValue: unknown, fallback: string): boolean => {
-        // The app-wide "sign in again" prompt is already up (api/sessionFetch).
-        if (isSessionExpiredError(errorValue)) return true;
+        // The app-wide "sign in again" / "sign in to use AI" prompt is already up (api/sessionFetch).
+        if (isSessionExpiredError(errorValue) || isAccountRequiredError(errorValue)) return true;
         const originalErrorMsg = getErrorMessage(errorValue, '');
         const raw = originalErrorMsg.toLowerCase();
 
@@ -4284,7 +4285,7 @@ export const NoteEditScreen = () => {
             });
         } catch (error) {
             if (request !== tasksRequestRef.current) return;
-            if (getErrorMessage(error, '').toLowerCase().includes('usage limit') || isSessionExpiredError(error)) {
+            if (getErrorMessage(error, '').toLowerCase().includes('usage limit') || isSessionExpiredError(error) || isAccountRequiredError(error)) {
                 // The limit sheet (or the "sign in again" prompt) takes over.
                 setTasksSheet((prev) => ({ ...prev, visible: false, loading: false }));
                 return;
@@ -6592,7 +6593,10 @@ export const NoteEditScreen = () => {
                     transcription.error === ON_DEVICE_MODEL_REQUIRED;
 
                 const cloudRefused = isCloudRefusal(transcription);
-                const deviceOffline = !cloudRefused && (skippedOffline || (isNetworkError(transcription.error) && await isDeviceOffline()));
+                // By errorKind, not the message: "Could not verify the cloud AI
+                // provider" on Wi-Fi without internet is a network failure too.
+                const transportFailure = isTranscriptionTransportFailure(transcription);
+                const deviceOffline = !cloudRefused && (skippedOffline || (transportFailure && await isDeviceOffline()));
                 // Kept with the queued recording, so the list and the note can say where its text is.
                 // Given way to the person: not a failure, the queue takes it up after.
                 if (ownerId && !yieldedToUser) {
@@ -6601,7 +6605,7 @@ export const NoteEditScreen = () => {
                         offline: deviceOffline,
                         // By errorKind too: "Could not verify the cloud AI provider" (no internet
                         // behind Wi-Fi) is a network failure, so the queue timer retries it.
-                        networkError: isTranscriptionTransportFailure(transcription),
+                        networkError: transportFailure,
                         limitOrAuth: isAuthOrQuotaError,
                         modelRequired: transcription.error === ON_DEVICE_MODEL_REQUIRED,
                     })).catch(() => undefined);
@@ -6628,10 +6632,15 @@ export const NoteEditScreen = () => {
                         offlineOfferPendingRef.current = true;
                     }
                     showToast(t('voice.savedOffline', 'Saved · text once online'), 4500);
-                } else if (isNetworkError(transcription.error)) {
+                } else if (transportFailure || isGuestSessionUnavailable(transcription.error)) {
                     // Online, yet the request broke on the way (a dropped connection,
                     // a weak signal): not "no internet". The recording waits as a
                     // pending transcription and is tried again shortly, a few times.
+                    // A new guest whose session is still on its way is said so at
+                    // once (it used to end silently without text), then retried alike.
+                    if (isGuestSessionUnavailable(transcription.error)) {
+                        showToast(t('voice.savedConnecting', 'Saved · connecting to Vaulto, text will follow'), 4500);
+                    }
                     networkRetryCountRef.current = 0;
                     // Retried quietly; only the final outcome is said.
                     scheduleNetworkRetryRef.current();

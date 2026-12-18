@@ -15,7 +15,7 @@ import {
 import { fetchWithSession } from '../api/sessionFetch';
 import { generateWithLocalLLM } from './LocalLLMService';
 import { getEffectiveAIProvider } from './effectiveProvider';
-import { authorizeVaultoAIRequest, requireCloudAIConsent } from './cloudAIConsent';
+import { authorizeVaultoAIRequest, forgetCloudAIProvider, requireCloudAIConsent } from './cloudAIConsent';
 
 const BACKEND_IMPROVE_URL = `${API_URL}/ai/improve`;
 const AI_PROMPTS_STORAGE_KEY = 'vaulto_ai_prompts_v1';
@@ -376,6 +376,8 @@ async function improveViaBackend(text: string, option: AIImprovementOption): Pro
             body: JSON.stringify(body),
         };
     });
+    // The server switched AI providers since we asked: ask again next time.
+    if (response.status === 412) forgetCloudAIProvider();
 
     if (response.status === 403) {
         throw await refuseForLimit(response, true);
@@ -447,6 +449,7 @@ async function runInstruction(
                 body: JSON.stringify({ text, prompt: instruction, json_mode: json }),
             };
         });
+        if (response.status === 412) forgetCloudAIProvider();
         if (response.status === 403) {
             throw await refuseForLimit(response, announceLimit);
         }

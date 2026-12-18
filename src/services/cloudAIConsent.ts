@@ -3,6 +3,7 @@ import i18n from 'i18next';
 import { Platform } from 'react-native';
 import { appAlert } from '../components/AppAlert';
 import { API_URL } from '../utils/env';
+import { createCachedLookup } from '../utils/cachedLookup';
 
 const STORAGE_KEY = 'vaulto_cloud_ai_consent_v2';
 const PROVIDER_HEADER = 'X-Vaulto-AI-Provider';
@@ -138,11 +139,15 @@ export function resetCloudAIConsent(): Promise<void> {
     return reset;
 }
 
-/** Discover the recipient before constructing a request containing user content. */
-export async function authorizeVaultoAIRequest(allowPrompt = true): Promise<() => Record<string, string>> {
+const PROVIDER_TIMEOUT_MS = 5000;
+// The provider changes only with a server rollout; a request sent with an
+// outdated one is refused with 412 before anything is processed (and the
+// cache is dropped, see forgetCloudAIProvider).
+const PROVIDER_TTL_MS = 10 * 60_000;
+
+const fetchProvider = async (): Promise<VaultoAIProvider> => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    let provider: VaultoAIProvider;
+    const timeout = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
     try {
         const response = await fetch(`${API_URL}/ai/provider`, {
             cache: 'no-store',
@@ -155,11 +160,34 @@ export async function authorizeVaultoAIRequest(allowPrompt = true): Promise<() =
         if (current !== 'vaulto_local' && current !== 'openai') {
             throw new Error('Unrecognized cloud AI provider');
         }
-        provider = current;
-    } catch {
-        throw new CloudAIProviderUnavailable();
+        return current;
     } finally {
         clearTimeout(timeout);
+    }
+};
+
+const providerLookup = createCachedLookup(fetchProvider, PROVIDER_TTL_MS);
+
+/**
+ * Asks the server which AI it uses ahead of time (app start, network back), so
+ * the first recording does not wait up to 5 s for it after "Stop". Never throws.
+ */
+export function prefetchCloudAIProvider(): void {
+    providerLookup.prefetch();
+}
+
+/** The server refused the provider a request named (412): ask again next time. */
+export function forgetCloudAIProvider(): void {
+    providerLookup.invalidate();
+}
+
+/** Discover the recipient before constructing a request containing user content. */
+export async function authorizeVaultoAIRequest(allowPrompt = true): Promise<() => Record<string, string>> {
+    let provider: VaultoAIProvider;
+    try {
+        provider = await providerLookup.get();
+    } catch {
+        throw new CloudAIProviderUnavailable();
     }
 
     const assertConsent = await requireCloudAIConsent(undefined, allowPrompt, provider);

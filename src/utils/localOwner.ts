@@ -21,3 +21,7 @@ export const currentLocalOwner = (userId: string): string => {
     }
     return current;
 };
+
+/** Earlier ids whose notes now belong to `owner` (a provisional id, for a guest). */
+export const localOwnerAliases = (owner: string): string[] =>
+    [...adopted.keys()].filter((from) => from !== owner && currentLocalOwner(from) === owner);

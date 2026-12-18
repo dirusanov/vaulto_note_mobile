@@ -1,4 +1,4 @@
-import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, hasStoredCloudAIConsent, requireCloudAIConsent } from './cloudAIConsent';
+import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, forgetCloudAIProvider, hasStoredCloudAIConsent, requireCloudAIConsent } from './cloudAIConsent';
 /**
  * Transcription service for sending audio to OpenAI Whisper API.
  */
@@ -22,7 +22,9 @@ import { buildOpenAICompatibleUrl, DEFAULT_OPENAI_BASE_URL } from '../utils/open
 import { isRichHtmlContent, richContentToAgentMarkdown } from '../utils/richContent';
 import { generateUUID } from '../utils/uuid';
 import { onUnauthorized } from '../utils/authEvents';
-import { refreshSession } from '../api/tokenRefresh';
+import { freshAccessToken, refreshSession, REQUEST_REFRESH_MARGIN_MS } from '../api/tokenRefresh';
+import { isAccountRequiredResponse } from '../utils/sessionErrors';
+import { GuestSessionUnavailableError, isGuestSessionUnavailable, waitForGuestSession } from '../utils/guestSession';
 import { getDeviceId, getPlatformName } from '../utils/deviceIdentity';
 import { getLocalWhisperModelStatus, prepareAudioForLocalWhisper, transcribeWithLocalWhisperTimed } from './LocalWhisperService';
 import type { TimedSegment, TimingSource } from '../utils/phraseTiming';
@@ -206,22 +208,57 @@ const renewGuestAccessToken = async (): Promise<string | null> => {
  * which can take seconds) or when an expired guest token is replaced. A
  * recording finished in that window used to fail with "Sign in" although the
  * session was a moment away.
+ *
+ * The wait joins the attempt already on its way (or starts one) instead of
+ * polling, and gives up as soon as it fails. A guest still without a session
+ * then gets GuestSessionUnavailableError (the audio is kept and tried again),
+ * never the silent "Sign in required" of a signed-out account.
  */
-const GUEST_SESSION_WAIT_MS = 30000;
+export const GUEST_SESSION_WAIT_MS = 20000;
 const waitForAccessToken = async (): Promise<string | null> => {
     const startedAt = Date.now();
     for (;;) {
-        const token = await storage.getToken();
+        // Renewed first when about to expire, so the upload does not go out only to come back 401.
+        const token = await freshAccessToken(REQUEST_REFRESH_MARGIN_MS, 10000);
         if (token) return token;
         // A guest session is (re)created on its own: first launch, or an expired
         // guest token replaced after a 401 elsewhere. A signed-in account whose
         // session ended does not wait: it has to sign in again.
         const profile = await storage.getUserProfile();
         if (profile && profile.provider !== 'anonymous') return null;
-        if (Date.now() - startedAt >= GUEST_SESSION_WAIT_MS) return null;
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        const left = GUEST_SESSION_WAIT_MS - (Date.now() - startedAt);
+        if (left <= 0 || !(await waitForGuestSession(left))) {
+            // A session may still have come another way in the meantime.
+            const late = await storage.getToken();
+            if (late) return late;
+            throw new GuestSessionUnavailableError();
+        }
     }
 };
+
+/**
+ * The access token and the AI provider for one request, asked for together:
+ * the "Allow cloud AI?" question (and the provider lookup behind it) no longer
+ * waits for a guest session that is still being created.
+ */
+async function authorizeBackendCall(allowConsentPrompt?: boolean): Promise<{
+    accessToken: string;
+    providerHeaders: () => Record<string, string>;
+}> {
+    const [token, provider] = await Promise.allSettled([
+        waitForAccessToken(),
+        authorizeVaultoAIRequest(allowConsentPrompt),
+    ]);
+    // Consent and provider first: they say more than a missing session.
+    if (provider.status === 'rejected') throw provider.reason;
+    if (token.status === 'rejected') throw token.reason;
+    if (!token.value) {
+        await emitTranscriptionUnauthorizedOnce();
+        throw new Error('Sign in required to use Vaulto AI.');
+    }
+    transcriptionUnauthorizedEmitted = false;
+    return { accessToken: token.value, providerHeaders: provider.value };
+}
 
 const refreshTranscriptionAccessToken = async (): Promise<string | null> => {
     // Shared with the API clients: refresh tokens are single-use.
@@ -327,21 +364,30 @@ async function fetchBackendTranscriptionWithAuth(
     language?: string,
     allowConsentPrompt?: boolean,
 ): Promise<Response> {
-    const accessToken = await waitForAccessToken();
-    if (!accessToken) {
-        await emitTranscriptionUnauthorizedOnce();
-        throw new Error('Sign in required to use Vaulto AI.');
-    }
-
-    transcriptionUnauthorizedEmitted = false;
-    const providerHeaders = await authorizeVaultoAIRequest(allowConsentPrompt);
-    const initialResponse = await performBackendTranscriptionRequest(
+    const authorized = await authorizeBackendCall(allowConsentPrompt);
+    const { accessToken } = authorized;
+    let { providerHeaders } = authorized;
+    let initialResponse = await performBackendTranscriptionRequest(
         audioUri,
         providerHeaders(),
         idempotencyKey,
         accessToken,
         language,
     );
+
+    // The server switched AI providers after we asked (412, nothing was
+    // processed): ask again, with consent for the new one, and send once more.
+    if (initialResponse.status === 412) {
+        forgetCloudAIProvider();
+        providerHeaders = await authorizeVaultoAIRequest(allowConsentPrompt);
+        initialResponse = await performBackendTranscriptionRequest(
+            audioUri,
+            providerHeaders(),
+            idempotencyKey,
+            accessToken,
+            language,
+        );
+    }
 
     if (initialResponse.status !== 401) {
         return initialResponse;
@@ -447,14 +493,7 @@ async function fetchBackendAgentWithAuth(
     existingTags: string[] = [],
     allowConsentPrompt?: boolean,
 ): Promise<Response> {
-    const accessToken = await waitForAccessToken();
-    if (!accessToken) {
-        await emitTranscriptionUnauthorizedOnce();
-        throw new Error('Sign in required to use Vaulto AI.');
-    }
-
-    transcriptionUnauthorizedEmitted = false;
-    const providerHeaders = await authorizeVaultoAIRequest(allowConsentPrompt);
+    const { accessToken, providerHeaders } = await authorizeBackendCall(allowConsentPrompt);
     const initialResponse = await performBackendAgentRequest(
         transcript,
         providerHeaders(),
@@ -465,7 +504,13 @@ async function fetchBackendAgentWithAuth(
         existingTags,
     );
 
+    // The server switched AI providers since we asked: ask again next time.
+    if (initialResponse.status === 412) forgetCloudAIProvider();
     if (initialResponse.status !== 401) {
+        return initialResponse;
+    }
+    // A guest refused the cloud agent: the token is fine, nothing to renew.
+    if (await isAccountRequiredResponse(initialResponse)) {
         return initialResponse;
     }
 
@@ -999,6 +1044,13 @@ async function transcribeViaBackend(
             console.warn('[Transcription] cloud AI provider unavailable');
             return { text: '', success: false, error: error.message, errorKind: 'network' };
         }
+        if (isGuestSessionUnavailable(error)) {
+            // A new guest whose session did not arrive in time (slow Google Play,
+            // a server hiccup): nothing was sent. Like a lost connection, the
+            // recording waits and is tried again, or a downloaded model takes over.
+            console.warn('[Transcription] no guest session yet');
+            return { text: '', success: false, error: (error as Error).message, errorKind: 'network' };
+        }
         console.error('[Transcription] Backend call failed', error);
         const message = isAbortError(error)
             ? 'Transcription request timed out. Please try again.'
@@ -1096,6 +1148,18 @@ export async function processVoiceNote(
                 options.existingTags ?? [],
                 options.allowConsentPrompt,
             );
+
+            if (await isAccountRequiredResponse(response)) {
+                // The cloud agent needs an account (a guest): not a limit and not
+                // an expired session. The transcript is kept as it is.
+                return {
+                    originalText: transcriptText,
+                    processedText: null,
+                    hasInstruction: false,
+                    success: false,
+                    error: 'Sign in required to use Vaulto AI.',
+                };
+            }
 
             if (response.status === 403) {
                 const { onLimitReached, limitReasonOf } = await import('../utils/limitEvents');
