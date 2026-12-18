@@ -7592,7 +7592,8 @@ export const NoteEditScreen = () => {
 
         // As for a new recording: a long one keeps the foreground service from the
         // decryption on, and a refused start marks the note for another try.
-        const keepAliveHold = shouldKeepAliveForRecording(targetRecording.duration) || options.segments?.length
+        // A transcript handed over by the background retry needs no new work.
+        const keepAliveHold = !handedOff && (shouldKeepAliveForRecording(targetRecording.duration) || options.segments?.length)
             ? holdTranscriptionKeepAlive()
             : null;
         const stopResumeWatch = userId ? watchTranscriptionForResume(userId, targetRecording.note_id) : null;

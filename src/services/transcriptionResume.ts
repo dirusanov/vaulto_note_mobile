@@ -1,19 +1,20 @@
 import { useEffect, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
-import { navigationRef } from '../navigation/deepLinks';
 import { storage } from '../utils/storage';
 import { noteToResume, parseResumeMarker } from '../utils/transcriptionKeepAlive';
-import { getPendingTranscriptions } from './pendingTranscriptions';
+import { getPendingTranscriptions, isNoteOpen } from './pendingTranscriptions';
 import { isTranscriptionKeepAliveHeld, onTranscriptionKeepAliveRefused } from './transcriptionForeground';
 
 /**
  * A transcription whose foreground service Android refused (the app was already
  * in the background, Android 12+) runs unprotected and may die with the
- * process. Its note is marked; back in the app, the note opens again and its
- * screen retries the recording still in the pending queue
- * (services/pendingTranscriptions.ts). Nothing is lost either way: the
- * recording is saved and queued before the transcription starts.
+ * process. Its note is marked; back in the app, the background retry
+ * (services/pendingTranscriptionRetry.ts) is woken for it, with that note's
+ * pauses after failures cleared, and transcribes the recording still in the
+ * pending queue without opening the note (an open note retries its own).
+ * Nothing is lost either way: the recording is saved and queued before the
+ * transcription starts.
  */
 
 const KEY = 'vaulto_transcription_resume_v1';
@@ -59,10 +60,19 @@ export const watchTranscriptionForResume = (userId: string, noteId: string): (()
 
 type NoteLike = { id: string; deleted?: boolean; pending_delete?: boolean; locked?: boolean; privacy?: string };
 
-/** On launch and on every return to the app: reopens a note whose transcription died. */
-export const useTranscriptionResume = (getAllNotes: () => NoteLike[], isHydrated: boolean) => {
+/**
+ * On launch and on every return to the app: a transcription that died is
+ * handed to `resume` (the background retry), never by opening its note.
+ */
+export const useTranscriptionResume = (
+    getAllNotes: () => NoteLike[],
+    isHydrated: boolean,
+    resume: (noteId: string) => void,
+) => {
     const getAllNotesRef = useRef(getAllNotes);
     getAllNotesRef.current = getAllNotes;
+    const resumeRef = useRef(resume);
+    resumeRef.current = resume;
     useEffect(() => {
         if (Platform.OS !== 'android' || !isHydrated) return;
         let busy = false;
@@ -74,30 +84,22 @@ export const useTranscriptionResume = (getAllNotes: () => NoteLike[], isHydrated
                 if (workInFlight) return;
                 const marker = parseResumeMarker(await AsyncStorage.getItem(KEY));
                 if (!marker) return;
-                for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
-                    await new Promise((resolve) => setTimeout(resolve, 100));
-                }
                 const userId = await storage.getUserId();
                 const hasPendingJob = userId === marker.userId
                     && (await getPendingTranscriptions(marker.userId, marker.noteId)).length > 0;
-                const current = navigationRef.isReady() ? navigationRef.getCurrentRoute() : undefined;
-                const openNoteId = current?.name === 'NoteEdit'
-                    ? ((current.params as { noteId?: string } | undefined)?.noteId ?? null)
-                    : null;
                 const noteId = noteToResume(marker, {
                     now: Date.now(),
                     userId,
                     workInFlight: flowsInFlight > 0 || isTranscriptionKeepAliveHeld(),
                     hasPendingJob,
                     note: getAllNotesRef.current().find((item) => item.id === marker.noteId),
-                    openNoteId,
+                    // An open note screen retries its own recordings.
+                    openNoteId: isNoteOpen(marker.noteId) ? marker.noteId : null,
                 });
                 await clear();
-                if (noteId && navigationRef.isReady()) {
-                    (navigationRef.navigate as any)('NoteEdit', { noteId });
-                }
+                if (noteId) resumeRef.current(noteId);
             } catch (error) {
-                console.warn('[TranscriptionResume] Could not reopen the interrupted note', error);
+                console.warn('[TranscriptionResume] Could not resume the interrupted transcription', error);
             } finally {
                 busy = false;
             }

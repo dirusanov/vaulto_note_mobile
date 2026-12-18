@@ -10,7 +10,7 @@
  *
  * A start can be refused (Android 12+ allows none from the background): the
  * work goes on unprotected, `onRefused` listeners hear of it (the note is marked
- * for resuming should the process die), and `retryStart` tries again once the
+ * for a retry should the process die), and `retryStart` tries again once the
  * app is back in front.
  */
 
@@ -186,8 +186,8 @@ export const parseResumeMarker = (raw: string | null): TranscriptionResumeMarker
 };
 
 /**
- * Back in the app: the note to open so its transcription starts again (the
- * note screen retries its pending recordings), or null. Not while the work is
+ * Back in the app: the note whose pending recording the background retry
+ * should take up again at once, or null. Not while the work is
  * still alive in this process, not for another account, a gone or locked note,
  * a hidden one, a note already on screen, or one with nothing left pending.
  */

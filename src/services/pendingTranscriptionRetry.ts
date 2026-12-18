@@ -26,6 +26,12 @@
  * the background never sends such a recording again. A note open in an editor
  * is left to that editor; one opened (or locked…) while its recording was being
  * transcribed gets the transcript kept the same way.
+ *
+ * Android: a recording of 30 s or more holds the transcription foreground
+ * service from the decryption on (services/transcriptionForeground), taken
+ * while the app is in front, so leaving mid-upload does not get it killed; a
+ * refused start marks the note, and on return (services/transcriptionResume)
+ * that note's pauses are cleared and a pass is asked for ('resume').
  */
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
@@ -52,6 +58,8 @@ import {
     type PendingTranscription,
 } from './pendingTranscriptions';
 import { ON_DEVICE_MODEL_REQUIRED, transcribeAudio } from './TranscriptionService';
+import { holdTranscriptionKeepAlive, shouldKeepAliveForRecording } from './transcriptionForeground';
+import { watchTranscriptionForResume } from './transcriptionResume';
 import { resolveVoiceAgentRoute } from './voiceAgent';
 import { currentLocalOwner } from '../utils/localOwner';
 import { isDeviceOffline } from '../utils/connectivity';
@@ -116,6 +124,7 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
     const release = tryLockRecording(job.recordingId);
     if (!release) return 'skip';
     let endActive: (() => void) | null = null;
+    let endKeepAlive: (() => void) | null = null;
     let sourceUri: string | undefined;
     try {
         if (!(await mayWriteNote(await getNoteById(owner, job.noteId)))) {
@@ -141,6 +150,16 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
         }
         if (isNoteOpen(job.noteId)) return 'skip';
 
+        // Android: a long one keeps the foreground service from here (the pass
+        // runs only in front, so the start is allowed) through the upload.
+        if (shouldKeepAliveForRecording(recording.duration)) {
+            const hold = holdTranscriptionKeepAlive();
+            const stopResumeWatch = watchTranscriptionForResume(owner, job.noteId);
+            endKeepAlive = () => {
+                hold.release();
+                stopResumeWatch();
+            };
+        }
         endActive = beginTranscription(job.recordingId);
         sourceUri = await AudioService.readAudioFile(recording.file_path, `transcription_${recording.id}`);
         const result = await transcribeAudio(sourceUri, undefined, {
@@ -225,6 +244,7 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
         return 'skip';
     } finally {
         endActive?.();
+        endKeepAlive?.();
         release();
         // A note opened meanwhile could not take the transcript handed to it
         // while the recording was still held here: tell it again now.
@@ -273,10 +293,18 @@ const runPass = async () => {
 const flight = createSingleFlight(runPass);
 
 /** Asks for a background pass (several requests at once make one pass, then one more). */
-export const requestPendingTranscriptionRetry = async (reason: 'start' | 'online' | 'foreground'): Promise<void> => {
+export const requestPendingTranscriptionRetry = async (
+    reason: 'start' | 'online' | 'foreground' | 'resume',
+    /** 'resume': the note whose transcription was interrupted (not failed): no pause for it. */
+    noteId?: string,
+): Promise<void> => {
     if (reason === 'online' && context) {
         const jobs = await getPendingTranscriptions(currentLocalOwner(context.userId)).catch(() => []);
         clearOfflineBackoff(backoff, jobs);
+    }
+    if (reason === 'resume' && noteId && context) {
+        const jobs = await getPendingTranscriptions(currentLocalOwner(context.userId), noteId).catch(() => []);
+        for (const job of jobs) backoff.delete(job.recordingId);
     }
     await flight.run();
 };
