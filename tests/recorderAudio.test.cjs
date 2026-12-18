@@ -86,3 +86,31 @@ test('Done stores the seconds the timer shows; the bin waits 6 s for a second ta
     assert.equal(shownRecordingSeconds(clock.elapsedMs(30_400)), 30, 'the clock itself keeps going until the native stop');
     assert.equal(DISCARD_CONFIRM_WINDOW_MS, 6000);
 });
+
+const { backgroundRecordingPlan } = require('../.test-build/recorderAudio/backgroundRecording.js');
+
+test('Android 13+: a denied notification permission does not stop background recording', () => {
+    // The 1-star review: "does not record with the screen off". The foreground
+    // service runs without the permission; only its notification is hidden.
+    const plan = backgroundRecordingPlan({ platform: 'android', apiLevel: 34, notificationsGranted: false, askedBefore: true });
+    assert.deepEqual(plan, { background: true, askNotifications: false });
+});
+
+test('the notification permission is asked once ever, never before every recording', () => {
+    const first = backgroundRecordingPlan({ platform: 'android', apiLevel: 33, notificationsGranted: false, askedBefore: false });
+    assert.deepEqual(first, { background: true, askNotifications: true });
+    const granted = backgroundRecordingPlan({ platform: 'android', apiLevel: 35, notificationsGranted: true, askedBefore: false });
+    assert.deepEqual(granted, { background: true, askNotifications: false });
+});
+
+test('older Android and iOS record in the background without asking; web does not', () => {
+    assert.deepEqual(
+        backgroundRecordingPlan({ platform: 'android', apiLevel: 32, notificationsGranted: false, askedBefore: false }),
+        { background: true, askNotifications: false },
+    );
+    assert.deepEqual(
+        backgroundRecordingPlan({ platform: 'ios', apiLevel: 0, notificationsGranted: false, askedBefore: false }),
+        { background: true, askNotifications: false },
+    );
+    assert.equal(backgroundRecordingPlan({ platform: 'web', apiLevel: 0, notificationsGranted: true, askedBefore: true }).background, false);
+});
