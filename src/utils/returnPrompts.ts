@@ -99,3 +99,13 @@ export const pickReturnPrompt = (
 
 export const markReturnPromptShown = (state: ReturnPromptState, prompt: ReturnPrompt, now: number): ReturnPromptState =>
     prompt === 'quickAccess' ? { ...state, quickAccessOfferedAt: now } : { ...state, reviewAskedAt: now };
+
+/**
+ * After "Share -> Vaulto" the app opens on the list for a moment and then on the
+ * shared note. A prompt due on that list would pop up over the new note, so none is
+ * shown while a share is being imported or for this long after it arrived.
+ */
+export const SHARE_QUIET_MS = 15 * 1000;
+
+export const quietForShare = (shareBusy: boolean, lastShareAt: number | null, now: number): boolean =>
+    shareBusy || (lastShareAt !== null && now - lastShareAt >= 0 && now - lastShareAt < SHARE_QUIET_MS);

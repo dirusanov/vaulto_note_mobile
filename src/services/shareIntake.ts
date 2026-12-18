@@ -9,6 +9,7 @@ import { journaledIntakeSources, readAudioDuration, recordIntake, releaseIntake,
 import { haptics } from '../utils/haptics';
 import { createShareDrain, planOrphanedShares, sharedAudioMimeType, type OrphanedShare } from '../utils/shareDrain';
 import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive, settleSharedAudioKeepAlive } from './transcriptionForeground';
+import { quietForShare } from '../utils/returnPrompts';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
@@ -111,12 +112,25 @@ const importShare = async (payload: SharedPayload) => {
     }
 };
 
+let importing = false;
+let lastShareAt: number | null = null;
+
+/** A share is being imported, or arrived moments ago: no return prompt now. */
+export const isShareIntakeActive = (): boolean => quietForShare(importing, lastShareAt, Date.now());
+
 /** One share from the native queue (or a file an earlier run left); false when there is none. */
 const takeOne = async (): Promise<boolean> => {
     if (!native?.takePendingShare) return false;
     const payload = (await native.takePendingShare()) ?? (await nextOrphan());
     if (!payload) return false;
-    await importShare(payload);
+    importing = true;
+    lastShareAt = Date.now();
+    try {
+        await importShare(payload);
+    } finally {
+        lastShareAt = Date.now();
+        importing = false;
+    }
     return true;
 };
 

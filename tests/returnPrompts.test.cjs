@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const {
     EMPTY_RETURN_PROMPT_STATE: EMPTY,
     REVIEW_REPEAT_MS,
+    SHARE_QUIET_MS,
+    quietForShare,
     markReturnPromptShown,
     parseReturnPromptState,
     pickReturnPrompt,
@@ -82,4 +84,14 @@ test('stored state survives a round trip and bad input falls back to empty', () 
         parseReturnPromptState('{"successes":2,"days":["2026-12-17","junk",5],"quickAccessOfferedAt":"soon","reviewAskedAt":12}'),
         { successes: 2, days: ['2026-12-17'], quickAccessOfferedAt: null, reviewAskedAt: 12 },
     );
+});
+
+test('no prompt while a share is imported or just after it', () => {
+    const now = at(17).getTime();
+    assert.equal(quietForShare(false, null, now), false);
+    assert.equal(quietForShare(true, null, now), true);
+    assert.equal(quietForShare(false, now - 1000, now), true);
+    assert.equal(quietForShare(false, now - SHARE_QUIET_MS, now), false);
+    // A clock moved back does not silence prompts for good.
+    assert.equal(quietForShare(false, now + 60 * 60 * 1000, now), false);
 });
