@@ -1216,6 +1216,7 @@
     "aiLimitDate": "本月的 AI 额度已用完，此问题未获回答。额度将于 {{date}} 重置。",
     "aiLimit": "本月的 AI 额度已用完，此问题未获回答。额度将在下一个周期开始时重置。",
     "notFound": "你的笔记里似乎没有提到这一点。",
+    "openTasksIntro": "笔记中未完成的任务：",
     "closestNotes": "最相关的笔记",
     "stopped": "已停止",
     "stop": "停止",

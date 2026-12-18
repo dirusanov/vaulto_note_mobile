@@ -4,7 +4,15 @@
  * "not found" sentence, fewer and only relevant excerpts, and a way to skip the
  * model when the notes plainly do not hold the answer. Pure logic, no React Native.
  */
-import { buildNoteSources, excerptForQuestion, NoteSource, queryTerms, SearchableNote, tokenize } from './noteSearch';
+import {
+    buildNoteSources,
+    excerptForQuestion,
+    NoteSource,
+    queryTerms,
+    rankNotesForQuestion,
+    SearchableNote,
+    tokenize,
+} from './noteSearch';
 
 /** What the model replies when the excerpts do not answer the question. */
 export const NOT_FOUND_MARKER = 'NOT_FOUND';
@@ -94,7 +102,9 @@ export type LocalAskPlan =
     | { kind: 'no-notes'; sources: NoteSource[] }
     // No word of the question is in any note: answer "not found" without the model.
     | { kind: 'not-found'; sources: NoteSource[] }
-    | { kind: 'answer'; sources: NoteSource[] };
+    | { kind: 'answer'; sources: NoteSource[] }
+    // Open tasks listed from the notes, without the model.
+    | { kind: 'tasks'; sources: NoteSource[]; tasks: OpenTask[] };
 
 /**
  * The excerpts for the on-device model, or no model run at all. A narrow question
@@ -109,6 +119,8 @@ export const planLocalAsk = (
 ): LocalAskPlan => {
     const sources = buildNoteSources(notes, question, LOCAL_ASK_SOURCES);
     if (sources.length === 0) return { kind: 'no-notes', sources: [] };
+    const openTasks = recentOnly ? null : planOpenTasks(notes, question);
+    if (openTasks) return { kind: 'tasks', ...openTasks };
     const broad = recentOnly || isBroadQuestion(question);
     const matched = sources.filter((source) => source.matched);
     if (matched.length > 0) {
@@ -132,3 +144,221 @@ export const askFragments = (
         source,
         text: excerptForQuestion(source.excerpt.replace(/^… /, '').replace(/ …$/, ''), question, maxChars),
     }));
+
+// ---------------------------------------------------------------------------
+// The language of the question. A 2B model reading Russian notes under an English
+// system prompt answered a Russian question in English; it follows an explicit
+// "answer in Russian", best when said in Russian, at the end of the prompt.
+
+export type AskLanguage = 'en' | 'ru' | 'de' | 'es' | 'fr' | 'pt' | 'ar' | 'hi' | 'ja' | 'zh' | 'ko';
+
+const LANGUAGE_NAMES: Record<AskLanguage, string> = {
+    en: 'English', ru: 'Russian', de: 'German', es: 'Spanish', fr: 'French', pt: 'Portuguese',
+    ar: 'Arabic', hi: 'Hindi', ja: 'Japanese', zh: 'Chinese', ko: 'Korean',
+};
+
+/** "Answer in X", in X: the last line of the prompt. */
+const LANGUAGE_REMINDERS: Record<AskLanguage, string> = {
+    en: 'Answer in English.',
+    ru: 'Ответь на русском языке.',
+    de: 'Antworte auf Deutsch.',
+    es: 'Responde en español.',
+    fr: 'Réponds en français.',
+    pt: 'Responda em português.',
+    ar: 'أجب باللغة العربية.',
+    hi: 'हिंदी में जवाब दो।',
+    ja: '日本語で答えてください。',
+    zh: '请用中文回答。',
+    ko: '한국어로 답하세요.',
+};
+
+// Frequent words that tell Latin-script languages apart in a short question.
+const LATIN_MARKERS: [AskLanguage, RegExp, Set<string>][] = [
+    ['de', /[äöüß]/, new Set(['ich', 'und', 'ist', 'sind', 'was', 'wann', 'wo', 'wer', 'wie', 'welche', 'welcher', 'welches', 'habe', 'hat', 'nicht', 'noch', 'meine', 'mein', 'der', 'die', 'das', 'den', 'dem', 'zu', 'mit', 'für', 'auf', 'ein', 'eine'])],
+    ['es', /[ñ¿¡]/, new Set(['qué', 'que', 'cuál', 'cuáles', 'cuándo', 'dónde', 'quién', 'cómo', 'tengo', 'mis', 'los', 'las', 'del', 'está', 'están', 'siguen', 'para', 'por', 'una', 'el', 'en', 'es', 'y', 'mi'])],
+    ['fr', /[çœ]|[àèù](?![a-z])/, new Set(['quel', 'quelle', 'quels', 'quelles', 'quand', 'où', 'qui', 'comment', 'je', 'mes', 'mon', 'ma', 'les', 'des', 'est', 'sont', 'restent', 'faire', 'pour', 'dans', 'avec', 'une', 'le', 'la', 'du', 'et', 'à'])],
+    ['pt', /[ãõ]/, new Set(['quais', 'qual', 'quando', 'onde', 'quem', 'como', 'ainda', 'estão', 'está', 'minhas', 'meus', 'minha', 'meu', 'não', 'você', 'para', 'com', 'uma', 'os', 'as', 'do', 'da', 'em', 'e'])],
+];
+
+const ENGLISH_FREQUENT = new Set(['the', 'is', 'are', 'what', 'which', 'when', 'where', 'who', 'how', 'my', 'did', 'do', 'does', 'i', 'still', 'open', 'of', 'to', 'in', 'for']);
+
+/** The language a question is written in, by its script and a few frequent words. */
+export const questionLanguage = (question: string): AskLanguage => {
+    const text = (question || '').toLowerCase();
+    const count = (regex: RegExp) => (text.match(regex) || []).length;
+    const counts: [AskLanguage, number][] = [
+        ['ru', count(/[а-яё]/g)],
+        ['ar', count(/[؀-ۿ]/g)],
+        ['hi', count(/[ऀ-ॿ]/g)],
+        ['ja', count(/[぀-ヿ]/g) * 3],
+        ['zh', count(/[㐀-䶿一-鿿]/g)],
+        ['ko', count(/[가-힯]/g)],
+        ['en', count(/[a-zà-ÿ]/g)],
+    ];
+    // Kana means Japanese even when most characters are kanji.
+    const [top, topCount] = counts.reduce((best, entry) => (entry[1] > best[1] ? entry : best));
+    if (topCount === 0) return 'en';
+    if (top !== 'en') return top === 'zh' && count(/[぀-ヿ]/g) > 0 ? 'ja' : top;
+    const words = text.match(/[a-zà-ÿ]+/g) || [];
+    let best: AskLanguage = 'en';
+    let bestScore = 0;
+    for (const [language, letters, frequent] of LATIN_MARKERS) {
+        const score = words.filter((word) => frequent.has(word)).length + (letters.test(text) ? 2 : 0);
+        if (score > bestScore) {
+            best = language;
+            bestScore = score;
+        }
+    }
+    // English words such as "the", "is", "my" outvote a stray "es" or "do".
+    const english = words.filter((word) => ENGLISH_FREQUENT.has(word)).length;
+    return bestScore > english ? best : 'en';
+};
+
+
+/** The system prompt for a question in `language`. */
+export const buildLocalAskSystemPrompt = (language: AskLanguage): string =>
+    `${LOCAL_ASK_SYSTEM_PROMPT}\nThe question is in ${LANGUAGE_NAMES[language]}: write the whole answer in ${LANGUAGE_NAMES[language]}.`;
+
+/** The user turn with the reply language spelled out in that language, last. */
+export const buildLocalAskPromptFor = (question: string, sourcesText: string, language: AskLanguage): string =>
+    `${buildLocalAskPrompt(question, sourcesText)}\n\n${LANGUAGE_REMINDERS[language]}`;
+
+// ---------------------------------------------------------------------------
+// Open tasks. "Which tasks are still open?" read by a 2B model came back in
+// English with one task of two and no citations. Unchecked checklist items and
+// notes that are a single task ("Call the bank by Friday") are read here, the
+// answer is a list with a citation per item and needs no model.
+
+// Word starts of a question about tasks ("unchecked" is not a task question).
+const TASK_PREFIXES = [
+    'task', 'todo', 'to-do', 'pending', 'unfinished', 'undone', 'outstanding',
+    'задач', 'несдел', 'невыполн', 'незаверш', 'незакрыт', 'туду',
+    'aufgabe', 'erledig', 'tarea', 'pendiente', 'tâche', 'tache', 'tarefa', 'pendente',
+    'المهام', 'مهام', 'बाकी',
+];
+// Whole words: "дела" (to-dos), "сделать" (what is there to do).
+const TASK_WORDS = new Set(['дела', 'дел', 'делам', 'сделать', 'доделать']);
+const TASK_SUBSTRINGS = ['タスク', 'やること', '任务', '待办', '할 일'];
+
+/** A question about open tasks or to-dos. */
+export const isTaskQuestion = (question: string): boolean => {
+    if (TASK_SUBSTRINGS.some((part) => (question || '').includes(part))) return true;
+    if (/\bto-?dos?\b/i.test(question || '')) return true;
+    return tokenize(question).some((word) => TASK_WORDS.has(word) || TASK_PREFIXES.some((prefix) => word.startsWith(prefix)));
+};
+
+// Words of a task question that say nothing about which tasks: "Which tasks are
+// still open?" lists all of them, "Which launch tasks are open?" only the launch ones.
+const TASK_FILLER_PREFIXES = [
+    ...TASK_PREFIXES, ...BROAD_PREFIXES,
+    'still', 'left', 'remain', 'done', 'finish', 'complet', 'need', 'yet', 'not', 'have', 'list', 'show', 'note',
+    'сдела', 'остал', 'выполн', 'закрыт', 'открыт', 'сейчас', 'покажи', 'список', 'перечисл', 'мои', 'моих', 'надо', 'замет',
+    'welche', 'sind', 'noch', 'habe', 'meine', 'qué', 'que', 'siguen', 'tengo', 'mis', 'están',
+    'quelles', 'quels', 'restent', 'faire', 'sont', 'mes', 'quais', 'ainda', 'estão', 'abertas', 'minhas',
+];
+
+const topicWords = (question: string): string[] => tokenize(question).filter((word) => (
+    queryTerms(word).length > 0
+    && !TASK_WORDS.has(word)
+    && !TASK_FILLER_PREFIXES.some((prefix) => word.startsWith(prefix))
+));
+
+const CHECKLIST_LINE = /^\s*(?:[-*+•]\s*)?(?:\[([ xX])\]|([☐□])|([☑☒✓✔]))\s+(.+?)\s*$/;
+const TODO_LINE = /^\s*(?:[-*+•]\s*)?(?:todo|to do|to-do|туду)\s*[:—-]\s*(.+?)\s*$/i;
+
+// The first word of a note that is a task in itself: an infinitive ("Позвонить",
+// "Купить", "Не забыть") or an English imperative.
+const RU_INFINITIVE = /^[а-яё]{3,}(?:ть|ти|чь)(?:ся|сь)?$/;
+const EN_TASK_VERBS = new Set([
+    'call', 'buy', 'pay', 'book', 'send', 'email', 'write', 'fix', 'finish', 'check', 'pick', 'order', 'renew',
+    'schedule', 'return', 'clean', 'prepare', 'submit', 'cancel', 'reply', 'ask', 'get', 'take', 'bring', 'make',
+    'update', 'review', 'remember', 'visit', 'print', 'sign', 'register', 'text', 'message', 'contact', 'install',
+    'repair', 'replace', 'move', 'plan', 'read', 'watch', 'pack', 'file', 'collect', 'drop', 'organize',
+]);
+
+const isSingleTask = (line: string): boolean => {
+    if (line.length > 140 || /[.!?].+[.!?]/.test(line)) return false;
+    const words = tokenize(line);
+    let first = words[0] || '';
+    if ((first === 'не' || first === 'don') && words[1]) first = words[first === 'не' ? 1 : 2] || '';
+    // "Новости", "Радость" end like infinitives.
+    return (RU_INFINITIVE.test(first) && !/ост[ьи]$/.test(first)) || EN_TASK_VERBS.has(first);
+};
+
+/** Open tasks of a note: unchecked checklist items, "TODO:" lines, or the note itself when it is one task. */
+export const openTasksOf = (note: SearchableNote): string[] => {
+    const lines = (note.text || '').split('\n').map((line) => line.trim()).filter(Boolean);
+    const open: string[] = [];
+    let checklist = false;
+    for (const line of lines) {
+        const item = line.match(CHECKLIST_LINE);
+        if (item) {
+            checklist = true;
+            if (item[1] === ' ' || item[2]) open.push(item[4]);
+            continue;
+        }
+        const todo = line.match(TODO_LINE);
+        if (todo) open.push(todo[1]);
+    }
+    if (checklist || open.length > 0) return open;
+    // A one-line note ("Позвонить в банк до пятницы"; its title is the same line).
+    const body = lines.length > 0 ? lines : [note.title.trim()].filter(Boolean);
+    const single = body.length === 1 ? body[0].replace(/^[-*+•]\s+/, '') : '';
+    return single && isSingleTask(single) ? [single] : [];
+};
+
+export interface OpenTask {
+    text: string;
+    /** The number of the source note. */
+    source: number;
+}
+
+export const TASKS_LIMIT = { notes: 8, tasks: 20 };
+
+/**
+ * Open tasks for a task question, most recent notes first; with a topic ("launch
+ * tasks") only from notes that mention it. Null when there are none to list: the
+ * model then reads the notes as for any question.
+ */
+export const planOpenTasks = (
+    notes: SearchableNote[],
+    question: string,
+): { sources: NoteSource[]; tasks: OpenTask[] } | null => {
+    if (!isTaskQuestion(question)) return null;
+    let withTasks = [...notes]
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+        .map((note) => ({ note, tasks: openTasksOf(note) }))
+        .filter((entry) => entry.tasks.length > 0);
+    if (withTasks.length === 0) return null;
+    const topic = canTellNoMatch(question) ? topicWords(question) : [];
+    if (topic.length > 0) {
+        const ranked = rankNotesForQuestion(withTasks.map((entry) => entry.note), topic.join(' '), withTasks.length);
+        const order = new Map(ranked.filter((entry) => entry.score > 0).map((entry, index) => [entry.id, index]));
+        if (order.size === 0) return null;
+        withTasks = withTasks
+            .filter((entry) => order.has(entry.note.id))
+            .sort((a, b) => (order.get(a.note.id) ?? 0) - (order.get(b.note.id) ?? 0));
+    }
+    const sources: NoteSource[] = [];
+    const tasks: OpenTask[] = [];
+    const seen = new Set<string>();
+    for (const { note, tasks: open } of withTasks) {
+        if (sources.length >= TASKS_LIMIT.notes || tasks.length >= TASKS_LIMIT.tasks) break;
+        const index = sources.length + 1;
+        let added = 0;
+        for (const text of open) {
+            const key = text.toLowerCase();
+            if (seen.has(key) || tasks.length >= TASKS_LIMIT.tasks) continue;
+            seen.add(key);
+            tasks.push({ text, source: index });
+            added += 1;
+        }
+        if (added === 0) continue;
+        sources.push({ index, id: note.id, title: note.title, excerpt: open.join('\n'), matched: true });
+    }
+    return tasks.length > 0 ? { sources, tasks } : null;
+};
+
+/** The list answer: an intro line, then one task per line with its citation. */
+export const formatOpenTasksAnswer = (intro: string, tasks: OpenTask[]): string =>
+    [intro, '', ...tasks.map((task) => `- ${task.text} [${task.source}]`)].join('\n');

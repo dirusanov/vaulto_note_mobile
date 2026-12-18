@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Keyboard,
     KeyboardAvoidingView,
     Platform,
     ScrollView,
@@ -35,7 +36,15 @@ import {
     SearchableNote,
     splitSearchHighlights,
 } from '../utils/noteSearch';
-import { askFragments, parseLocalAskAnswer, planLocalAsk, streamingAnswerPreview, usesFragmentsOnly } from '../utils/localAsk';
+import {
+    askFragments,
+    formatOpenTasksAnswer,
+    parseLocalAskAnswer,
+    planLocalAsk,
+    questionLanguage,
+    streamingAnswerPreview,
+    usesFragmentsOnly,
+} from '../utils/localAsk';
 import { getPrivateAIAllowed } from '../utils/storage';
 import { useAuth } from '../hooks/useAuth';
 import { getErrorMessage, isNetworkError } from '../utils/errorMessage';
@@ -167,12 +176,24 @@ export const AskNotesScreen = () => {
         const id = `a-${stamp}`;
         const add = (message: Message) => setMessages((prev) => [...prev, message]);
         const plan = planLocalAsk(notesToSearch, question, { recentOnly });
+        // Lines that stand for the answer follow the question's language, not the app's:
+        // a Russian question in an English app gets a Russian "not found".
+        const language = questionLanguage(question);
+        const lng = i18n.hasResourceBundle(language, 'translation') ? language : undefined;
+        const notFoundText = t('ask.notFound', { lng, defaultValue: 'Your notes don\'t seem to mention this.' });
         if (plan.kind === 'no-notes') {
             add({ id, role: 'assistant', text: t('ask.noNotes', 'There are no notes to search yet.'), sources: [] });
             return;
         }
         if (plan.kind === 'not-found') {
-            add({ id, role: 'assistant', text: t('ask.notFound', 'Your notes don\'t seem to mention this.'), sources: [] });
+            add({ id, role: 'assistant', text: notFoundText, sources: [] });
+            return;
+        }
+        if (plan.kind === 'tasks') {
+            // Read from the checklists, not written by the model: complete, cited and instant.
+            const intro = t('ask.openTasksIntro', { lng, defaultValue: 'Open tasks in your notes:' });
+            const rendered = renderAnswerCitations(formatOpenTasksAnswer(intro, plan.tasks), plan.sources.length);
+            add({ id, role: 'assistant', text: rendered.text, sources: plan.sources });
             return;
         }
         const model = await getSelectedLocalLLMModel().catch(() => null);
@@ -199,6 +220,7 @@ export const AskNotesScreen = () => {
         let shownAt = 0;
         try {
             const answer = answerFromNotesOnDevice(question, formatSourcesForModel(plan.sources), {
+                language,
                 signal: controller.signal,
                 onPartial: (partial) => {
                     latest = partial;
@@ -224,7 +246,7 @@ export const AskNotesScreen = () => {
             if (parsed.notFound && !wasStopped) {
                 update({
                     pending: false,
-                    text: t('ask.notFound', 'Your notes don\'t seem to mention this.'),
+                    text: notFoundText,
                     sourcesLabel: t('ask.closestNotes', 'Closest notes'),
                 });
                 return;
@@ -245,7 +267,7 @@ export const AskNotesScreen = () => {
             if (stopRef.current === controller) stopRef.current = null;
             setStreaming(false);
         }
-    }, [t]);
+    }, [i18n, t]);
 
     const ask = useCallback(async (raw: string, options: { recentDays?: number } = {}) => {
         const question = raw.trim();
@@ -340,6 +362,22 @@ export const AskNotesScreen = () => {
         return () => clearTimeout(timer);
     }, [messages.length, busy]);
 
+    // With the keyboard up the input bar sits on it: no gap for the gesture bar,
+    // and the last answer stays in sight above the field.
+    const [keyboardShown, setKeyboardShown] = useState(false);
+    useEffect(() => {
+        const ios = Platform.OS === 'ios';
+        const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => {
+            setKeyboardShown(true);
+            setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+        });
+        const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardShown(false));
+        return () => {
+            show.remove();
+            hide.remove();
+        };
+    }, []);
+
     const examples = [
         t('ask.example1', 'What did I plan for this week?'),
         t('ask.example2', 'Summarize my notes about work'),
@@ -365,10 +403,14 @@ export const AskNotesScreen = () => {
                 )}
             </View>
 
+            {/* The app draws edge to edge, so on Android the window does not shrink for
+                the keyboard and the field stayed under it: the view gives up the
+                keyboard's height itself (as in useFormKeyboard). Its layout is measured
+                from below the status bar, hence the offset. */}
             <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? 60 : 0}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 60 : insets.top}
             >
                 <ScrollView
                     ref={scrollRef}
@@ -534,7 +576,7 @@ export const AskNotesScreen = () => {
                     )}
                 </ScrollView>
 
-                <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, spacing.s) }]}>
+                <View style={[styles.inputBar, { paddingBottom: keyboardShown ? spacing.s : Math.max(insets.bottom, spacing.s) }]}>
                     {aiLocked ? (
                         <TouchableOpacity
                             style={[styles.input, styles.lockedInput]}

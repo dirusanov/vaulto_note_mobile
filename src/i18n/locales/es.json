@@ -1224,6 +1224,7 @@
     "aiLimitDate": "El cupo de IA de este mes está agotado, así que esta pregunta no tiene respuesta. Se renueva el {{date}}.",
     "aiLimit": "El cupo de IA de este mes está agotado, así que esta pregunta no tiene respuesta. Se renueva al inicio del próximo periodo.",
     "notFound": "Tus notas no parecen mencionar esto.",
+    "openTasksIntro": "Tareas pendientes en tus notas:",
     "closestNotes": "Notas más cercanas",
     "stopped": "Detenido",
     "stop": "Detener",

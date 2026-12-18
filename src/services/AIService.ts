@@ -14,7 +14,13 @@ import {
 } from '../utils/aiLimitState';
 import { fetchWithSession } from '../api/sessionFetch';
 import { generateWithLocalLLM } from './LocalLLMService';
-import { buildLocalAskPrompt, LOCAL_ASK_MAX_TOKENS, LOCAL_ASK_SYSTEM_PROMPT } from '../utils/localAsk';
+import {
+    AskLanguage,
+    buildLocalAskPromptFor,
+    buildLocalAskSystemPrompt,
+    LOCAL_ASK_MAX_TOKENS,
+    questionLanguage,
+} from '../utils/localAsk';
 import { getEffectiveAIProvider } from './effectiveProvider';
 import { authorizeVaultoAIRequest, requireCloudAIConsent } from './cloudAIConsent';
 
@@ -511,10 +517,13 @@ export async function answerFromNotes(
 export async function answerFromNotesOnDevice(
     question: string,
     sourcesText: string,
-    options: { onPartial?: (text: string) => void; signal?: AbortSignal } = {},
+    options: { language?: AskLanguage; onPartial?: (text: string) => void; signal?: AbortSignal } = {},
 ): Promise<string> {
-    return (await generateWithLocalLLM(buildLocalAskPrompt(question, sourcesText), {
-        systemPrompt: LOCAL_ASK_SYSTEM_PROMPT,
+    // The reply language is spelled out: told only "the language of the question",
+    // a 2B model answered Russian questions about Russian notes in English.
+    const language = options.language ?? questionLanguage(question);
+    return (await generateWithLocalLLM(buildLocalAskPromptFor(question, sourcesText, language), {
+        systemPrompt: buildLocalAskSystemPrompt(language),
         maxTokens: LOCAL_ASK_MAX_TOKENS,
         onPartial: options.onPartial,
         signal: options.signal,

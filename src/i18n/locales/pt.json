@@ -1224,6 +1224,7 @@
     "aiLimitDate": "A cota de IA deste mês acabou, então esta pergunta ficou sem resposta. Ela será renovada em {{date}}.",
     "aiLimit": "A cota de IA deste mês acabou, então esta pergunta ficou sem resposta. Ela será renovada no início do próximo período.",
     "notFound": "Suas notas não parecem mencionar isso.",
+    "openTasksIntro": "Tarefas em aberto nas suas notas:",
     "closestNotes": "Notas mais próximas",
     "stopped": "Interrompido",
     "stop": "Parar",

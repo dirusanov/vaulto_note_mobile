@@ -1223,6 +1223,7 @@
     "aiLimitDate": "This month's AI allowance is used up, so this question was not answered. It resets on {{date}}.",
     "aiLimit": "This month's AI allowance is used up, so this question was not answered. It resets at the start of your next period.",
     "notFound": "Your notes don't seem to mention this.",
+    "openTasksIntro": "Open tasks in your notes:",
     "closestNotes": "Closest notes",
     "stopped": "Stopped",
     "stop": "Stop",
