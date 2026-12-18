@@ -1294,7 +1294,10 @@
     "privacyTitle": "Private by default",
     "privacyText": "Notes are encrypted on the device and end-to-end when synced: only you can read them.",
     "voiceTextOffline": "Recordings turn into text — offline too, after a one-time download.",
-    "aiTextGuest": "Improve the text, find tasks, ask about your notes — with a free account or AI on this device."
+    "aiTextGuest": "Improve the text, find tasks, ask about your notes — with a free account or AI on this device.",
+    "trySaying": "Try saying",
+    "trySayingExample": "“Buy milk, bread and eggs”",
+    "trySayingResult": "and get a shopping checklist"
   },
   "errors": {
     "offline": "No internet connection. Check your network and try again.",
