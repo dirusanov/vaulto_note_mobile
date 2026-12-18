@@ -996,7 +996,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         <View style={styles.inlineWarningContainer}>
             <MaterialIcons name="timer" size={18} color={colors.warning} />
             <View style={styles.limitWarningBody}>
-                <Text style={styles.inlineWarningText}>
+                <Text style={styles.limitWarningText}>
                     {t('voice.limitWarning', {
                         time: formatDuration(limit.remainingSeconds),
                         defaultValue: '{{time}} left · then the recording is saved',
@@ -1489,6 +1489,15 @@ const styles = createStyles(() => ({
         flex: 1,
         alignItems: 'flex-start',
         gap: spacing.xs,
+    },
+    // The shared inline-warning text grows with flex: 1 along a row; in this
+    // column (no fixed height) that collapsed it to zero height.
+    limitWarningText: {
+        ...typography.captionBold,
+        color: colors.text,
+        fontSize: 13,
+        lineHeight: 18,
+        alignSelf: 'stretch',
     },
     limitWarningAction: {
         paddingVertical: 2,
