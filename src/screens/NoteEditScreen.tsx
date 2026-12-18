@@ -224,7 +224,7 @@ import { getEffectiveAIProvider } from '../services/effectiveProvider';
 import { getAIProvider, getDictationCleanupEnabledCached, storage } from '../utils/storage';
 import { getOfflineStatus, planOfflineModels } from '../services/offlineMode';
 import { formatModelSize } from '../components/OnDeviceModelSection';
-import { choicesAfterCloudRefusal, declinedRetryRoute, isCloudRefusal, refusalNotice } from '../utils/cloudRefusal';
+import { choicesAfterCloudRefusal, declinedRetryRoute, isCloudRefusal, modelDownloadStart, refusalNotice } from '../utils/cloudRefusal';
 import { isDeviceOffline } from '../utils/connectivity';
 import { contentDateOf } from '../utils/contentDate';
 import { takeSlowTranscriptionHint } from '../services/localSpeechSpeed';
@@ -1892,6 +1892,8 @@ export const NoteEditScreen = () => {
     // Why the model download was opened: live dictation (start it afterwards), a
     // protected recording, or turning on free on-device transcription.
     const [whisperModalPurpose, setWhisperModalPurpose] = useState<'dictate' | 'protected' | 'enable' | 'offline'>('dictate');
+    // The download starts without its own "Download?" step (the choice that opened it named it).
+    const [whisperModalAutoStart, setWhisperModalAutoStart] = useState(false);
     // Free on-device transcription, offered where it helps: once after a few
     // cloud recordings, and once after a recording made without internet.
     const onDeviceOfferedRef = useRef(false);
@@ -6162,7 +6164,9 @@ export const NoteEditScreen = () => {
                         text: t('cloudAIConsent.refused.download', 'Transcribe on this phone · download {{size}}', { size: formatModelSize(modelBytes ?? 0, t) }),
                         onPress: () => {
                             // After the download the saved recordings are transcribed on the phone.
+                            // The button already said "download {{size}}": no second ask.
                             setWhisperModalPurpose('protected');
+                            setWhisperModalAutoStart(modelDownloadStart('refusalChoice') === 'start');
                             setShowLocalWhisperModal(true);
                         },
                     };
@@ -9685,9 +9689,11 @@ export const NoteEditScreen = () => {
 
             <LocalWhisperDownloadModal
                 visible={showLocalWhisperModal}
-                onClose={() => { setShowLocalWhisperModal(false); setWhisperModalPurpose('dictate'); }}
+                autoStart={whisperModalAutoStart}
+                onClose={() => { setShowLocalWhisperModal(false); setWhisperModalPurpose('dictate'); setWhisperModalAutoStart(false); }}
                 onDownloadComplete={() => {
                     setShowLocalWhisperModal(false);
+                    setWhisperModalAutoStart(false);
                     if (whisperModalPurpose === 'enable') {
                         setWhisperModalPurpose('dictate');
                         void setOnDeviceTranscription(true);
@@ -9704,7 +9710,10 @@ export const NoteEditScreen = () => {
                         // Complete the saved recording that needed this model.
                         setWhisperModalPurpose('dictate');
                         showToast(t('edit.protected.modelReady', 'Speech model ready'));
-                        void retryPendingTranscriptionsRef.current?.();
+                        // A retry already under way (opening the note) may have passed the
+                        // declined recording over before the model was on: run again after it.
+                        if (pendingRetryRunningRef.current) pendingRetryAgainRef.current = true;
+                        else void retryPendingTranscriptionsRef.current?.();
                         return;
                     }
                     handleFormat('dictate'); // Auto-start after download

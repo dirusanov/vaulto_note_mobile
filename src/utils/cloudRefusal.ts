@@ -75,3 +75,24 @@ export const refusalNotice = (attempt: { silent: boolean; firstAsk: boolean }): 
  */
 export const declinedRetryRoute = (context: { localSpeechReady: boolean }): 'device' | null =>
     context.localSpeechReady ? 'device' : null;
+
+/** Where the speech model download was opened from. */
+export type ModelDownloadEntry =
+    /** "Transcribe on this phone · download {{size}}" in the dialog after a refused cloud. */
+    | 'refusalChoice'
+    /** "Download model" on the note's banner for a recording without text. */
+    | 'pendingBanner'
+    /** A protected or private recording that can only be transcribed on the phone. */
+    | 'modelRequired'
+    /** The offer of speech without internet, live dictation. */
+    | 'offer';
+
+/**
+ * Whether the download dialog ("Speech without internet", its size, Not now /
+ * Download) asks first, or starts the download at once. It asks wherever it is
+ * the first mention of a download of that size. After a refused cloud the person
+ * has just picked a button that already says "download 190 MB": asking again is
+ * a redundant second step, so the download starts (progress and Cancel shown).
+ */
+export const modelDownloadStart = (entry: ModelDownloadEntry): 'confirm' | 'start' =>
+    entry === 'refusalChoice' ? 'start' : 'confirm';

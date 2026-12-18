@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Modal, TouchableOpacity } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,12 @@ interface Props {
     visible: boolean;
     onClose: () => void;
     onDownloadComplete: () => void;
+    /**
+     * Start the download as soon as the model is known, without the "Download?"
+     * step: the person already chose a button that named the download and its
+     * size (utils/cloudRefusal modelDownloadStart). Cancel then closes the dialog.
+     */
+    autoStart?: boolean;
 }
 
 /**
@@ -29,7 +35,7 @@ interface Props {
  * (the same pick as Settings → Offline mode). The on-device AI half of offline
  * mode is added from Settings; speech is what is needed right now.
  */
-export const LocalWhisperDownloadModal: React.FC<Props> = ({ visible, onClose, onDownloadComplete }) => {
+export const LocalWhisperDownloadModal: React.FC<Props> = ({ visible, onClose, onDownloadComplete, autoStart = false }) => {
     const { t } = useTranslation();
     const [modelKey, setModelKey] = useState<LocalWhisperModelKey | null>(null);
     const [sizeBytes, setSizeBytes] = useState(0);
@@ -39,9 +45,17 @@ export const LocalWhisperDownloadModal: React.FC<Props> = ({ visible, onClose, o
     const [progress, setProgress] = useState(0);
     const [bytesLoaded, setBytesLoaded] = useState(0);
     const [bytesTotal, setBytesTotal] = useState(0);
+    // The model picked for this opening is known (or there is no room for one).
+    const [planReady, setPlanReady] = useState(false);
+    // An automatic start happens once per opening, not again after Cancel or a failure.
+    const autoStartedRef = useRef(false);
 
     useEffect(() => {
-        if (!visible) return;
+        if (!visible) {
+            autoStartedRef.current = false;
+            setPlanReady(false);
+            return;
+        }
         let cancelled = false;
         void (async () => {
             const plan = await planOfflineModels().catch(() => null);
@@ -49,12 +63,14 @@ export const LocalWhisperDownloadModal: React.FC<Props> = ({ visible, onClose, o
             if (!plan) {
                 setNoSpace(true);
                 setModelKey(null);
+                setPlanReady(true);
                 return;
             }
             setNoSpace(false);
             setModelKey(plan.whisperKey);
             setSizeBytes(getAvailableLocalWhisperModels().find((m) => m.key === plan.whisperKey)?.sizeBytes ?? 0);
             setAlreadyOnPhone(!!(await getLocalWhisperModelStatus(plan.whisperKey).catch(() => null))?.isDownloaded);
+            if (!cancelled) setPlanReady(true);
         })();
         return () => { cancelled = true; };
     }, [visible]);
@@ -89,10 +105,20 @@ export const LocalWhisperDownloadModal: React.FC<Props> = ({ visible, onClose, o
         }
     };
 
+    useEffect(() => {
+        if (!visible || !autoStart || !planReady || autoStartedRef.current) return;
+        if (!modelKey || noSpace) return; // "Not enough free space" is shown instead.
+        autoStartedRef.current = true;
+        void handleDownload();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible, autoStart, planReady, modelKey, noSpace]);
+
     const handleCancel = async () => {
         if (isDownloading) {
             await cancelLocalWhisperDownload();
             setIsDownloading(false);
+            // Started without asking: Cancel undoes that choice, no "Download?" left behind.
+            if (autoStart) onClose();
         } else {
             onClose();
         }

@@ -89,3 +89,19 @@ test('a declined recording never goes to the cloud on its own', () => {
     assert.equal(declinedRetryRoute({ localSpeechReady: true }), 'device');
     assert.equal(declinedRetryRoute({ localSpeechReady: false }), null);
 });
+
+test('a download picked from the refusal dialog starts at once; elsewhere it is asked first', () => {
+    const { modelDownloadStart } = require('../.test-build/consentRefusal/utils/cloudRefusal.js');
+    // The button already said "download 190 MB": no second "Speech without internet?" dialog.
+    assert.equal(modelDownloadStart('refusalChoice'), 'start');
+    // Where the dialog is the first mention of the size, it still asks.
+    assert.equal(modelDownloadStart('pendingBanner'), 'confirm');
+    assert.equal(modelDownloadStart('modelRequired'), 'confirm');
+    assert.equal(modelDownloadStart('offer'), 'confirm');
+});
+
+test('once the model is downloaded and on, the refused recording goes to the phone without asking', () => {
+    // The modal turns local models on after the download: the queue retry then takes the declined job.
+    assert.equal(declinedRetryRoute({ localSpeechReady: true }), 'device');
+    assert.equal(declinedRetryRoute({ localSpeechReady: false }), null);
+});
