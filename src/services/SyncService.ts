@@ -94,6 +94,8 @@ const getErrorMessage = (error: unknown): string => {
 
 class SyncService {
     private isSyncing = false;
+    /** A sync was asked for while one was running; one more pass follows it. */
+    private followUpRequested = false;
     private lastSyncCompletedAtMs: number = 0;
     // Monotonic per-user server cursor (server_seq). null => full pull (seq 0).
     private lastSyncSeq: number | null = null;
@@ -537,6 +539,9 @@ class SyncService {
     ) {
         if (this.isSyncing) {
             console.log(`[SyncService] Sync already in progress. Reason: ${reason} ignored.`);
+            // What asked for it may have changed since the running pass read
+            // the notes: one more pass after it, however many asked.
+            if (uploadLocalChanges) this.followUpRequested = true;
             if (throwOnError) {
                 throw new Error('Sync is already in progress.');
             }
@@ -564,18 +569,29 @@ class SyncService {
             if (throwOnError) throw new Error('Encryption setup is in progress.');
             return;
         }
-        const pendingEncryptionMigration = await storage.getEncryptionMigrationState(this.currentUserId);
+        // Claimed before the first await: two calls in the same tick (a poll
+        // and a scheduled sync) must never both pass the check above and run
+        // two passes side by side over the same notes.
+        this.isSyncing = true;
+        let pendingEncryptionMigration: Awaited<ReturnType<typeof storage.getEncryptionMigrationState>>;
+        try {
+            pendingEncryptionMigration = await storage.getEncryptionMigrationState(this.currentUserId);
+        } catch (error) {
+            this.isSyncing = false;
+            throw error;
+        }
         const migrationNeedsOwner =
             pendingEncryptionMigration === 'local' ||
             (pendingEncryptionMigration === 'sync' && (getCryptoMode() !== 'e2ee' || !hasMasterKey()));
         if (migrationNeedsOwner && reason !== 'e2ee_migration') {
+            this.isSyncing = false;
             console.log('[SyncService] E2EE migration is pending. Skipping regular sync until encryption is ready.');
             if (throwOnError) throw new Error('Encryption migration is still pending.');
             return;
         }
 
         console.log(`[SyncService] Starting sync for user ${this.currentUserId}. Reason: ${reason}`);
-        this.isSyncing = true;
+        this.followUpRequested = false;
         let changedDuringSync = false;
         // Stamp the generation the ciphertext was produced under. Plaintext
         // (local mode) is epoch 0; encrypted writes carry the current key epoch.
@@ -985,7 +1001,9 @@ class SyncService {
 
         } catch (e) {
             if (isNetworkError(e)) {
-                // Offline is expected; the next sync retries.
+                // Offline is expected; the next sync retries. No extra pass
+                // for calls that came meanwhile: the regular poll retries.
+                this.followUpRequested = false;
                 console.warn('[SyncService] Sync skipped: offline');
             } else {
                 console.error('[SyncService] Sync failed', e);
@@ -997,7 +1015,8 @@ class SyncService {
 
         // An edit made during the pass asked for a sync that was ignored as
         // "already in progress"; send it now instead of waiting for the poll.
-        if (changedDuringSync) {
+        if (changedDuringSync || this.followUpRequested) {
+            this.followUpRequested = false;
             this.scheduleAutoSync();
         }
 

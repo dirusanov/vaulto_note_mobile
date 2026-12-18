@@ -126,7 +126,7 @@ function app() {
         await new Promise((resolve) => setTimeout(resolve, 50));
         database.close();
     };
-    return { db, syncService, server, values, note, editLocally, close };
+    return { db, syncService, server, values, storage, note, editLocally, close };
 }
 
 const response = (extra) => ({
@@ -246,3 +246,40 @@ test('a server change for a note nobody touched is applied as before', async () 
         assert.equal(a.values.get(`vaulto_last_sync_seq_${USER}`), '20');
     } finally { await a.close(); }
 });
+
+test('two sync calls in the same tick run one pass; a call during the pass gets one follow-up', async () => {
+    const a = app();
+    try {
+        await a.db.saveNoteLocal(USER, { id: 'n1', title: '', content: 'Typed', version: 1, updated_at: '2026-12-18T19:00:00.000Z', synced: 0, dirty: true });
+        a.server.respond = async () => response({ updated: [serverNote('n1', 2, 'Typed')] });
+        await Promise.all([
+            a.syncService.syncNow('auto'),
+            a.syncService.syncNow('resume'),
+            a.syncService.syncNow('auto'),
+        ]);
+        assert.equal(a.server.requests.length, 1, 'only one pass may read and write the notes at a time');
+        assert.equal(a.syncService.syncTimeout, null, 'calls made before the pass read the notes are covered by it');
+        assert.equal(a.syncService.isSyncing, false);
+
+        a.server.respond = async () => {
+            // Asked for while the request is in flight, twice.
+            await a.syncService.syncNow('auto');
+            await a.syncService.syncNow('manual');
+            return response({});
+        };
+        await a.syncService.syncNow('auto');
+        assert.equal(a.server.requests.length, 2);
+        assert.ok(a.syncService.syncTimeout, 'one more pass is scheduled for them');
+    } finally { await a.close(); }
+});
+
+test('a sync skipped for a pending encryption migration releases the lock', async () => {
+    const a = app();
+    try {
+        a.storage.getEncryptionMigrationState = async () => 'local';
+        await a.syncService.syncNow('auto');
+        assert.equal(a.syncService.isSyncing, false);
+        assert.equal(a.server.requests.length, 0);
+    } finally { await a.close(); }
+});
+
