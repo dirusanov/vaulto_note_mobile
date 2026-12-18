@@ -995,7 +995,18 @@
     "liveTranscriptLabel": "نص مباشر",
     "bgTranscribing": "جارٍ تفريغ الملاحظة…",
     "bgTranscribingProgress": "اكتمل {{percent}}٪",
-    "bgTranscribingHint": "يستمر حتى لو غادرت التطبيق"
+    "bgTranscribingHint": "يستمر حتى لو غادرت التطبيق",
+    "cloudMinutes": {
+      "left": "تبقّى {{minutes}} دقيقة في السحابة",
+      "over": "أطول من {{minutes}} دقيقة متبقية في السحابة",
+      "usedUp": "نفدت دقائق السحابة",
+      "thenPhone": "ثم على الهاتف",
+      "thenSignInOrModel": "ثم سجّل الدخول أو نموذج الهاتف",
+      "thenModelOrPro": "ثم نموذج الهاتف أو Pro",
+      "thenModel": "ثم نموذج الهاتف",
+      "textOnPhone": "النص على الهاتف",
+      "savedNoText": "تُحفظ بدون نص"
+    }
   },
   "aux": {
     "emailVerified": "تم التحقق من البريد الإلكتروني!",

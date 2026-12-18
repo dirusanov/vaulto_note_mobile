@@ -988,7 +988,18 @@
     "liveTranscriptLabel": "Transcrição ao vivo",
     "bgTranscribing": "Transcrevendo a nota…",
     "bgTranscribingProgress": "{{percent}}% concluído",
-    "bgTranscribingHint": "Continua mesmo se você sair do app"
+    "bgTranscribingHint": "Continua mesmo se você sair do app",
+    "cloudMinutes": {
+      "left": "Restam {{minutes}} min na nuvem",
+      "over": "Mais longo que os {{minutes}} min na nuvem",
+      "usedUp": "Minutos na nuvem esgotados",
+      "thenPhone": "depois no telefone",
+      "thenSignInOrModel": "depois entre ou use o modelo do telefone",
+      "thenModelOrPro": "depois o modelo do telefone ou Pro",
+      "thenModel": "depois o modelo do telefone",
+      "textOnPhone": "texto no telefone",
+      "savedNoText": "salvo sem texto"
+    }
   },
   "aux": {
     "emailVerified": "E-mail verificado!",

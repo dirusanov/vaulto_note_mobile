@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
     View,
     Platform,
@@ -44,6 +45,8 @@ import {
 } from '../utils/recordingClock';
 import NetInfo from '@react-native-community/netinfo';
 import { MicRoute, readMicRoute } from '../services/micRouteState';
+import { AuthContext } from '../context/AuthContext';
+import { cloudMinutesNotice, type CloudMinutesNotice } from '../utils/cloudMinutes';
 import type { VoiceInputMode } from '../utils/micRoute';
 import {
     MicRouteNote,
@@ -102,6 +105,32 @@ const DISCARD_RING_STROKE = 2.5;
 const DISCARD_RING_RADIUS = (DISCARD_RING_SIZE - DISCARD_RING_STROKE) / 2;
 const DISCARD_RING_LENGTH = 2 * Math.PI * DISCARD_RING_RADIUS;
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+/**
+ * "2 cloud min left · then on the phone": short enough for the line under the
+ * timer. Worded after what actually happens (see utils/cloudMinutes).
+ */
+const cloudMinutesText = (t: TFunction, notice: CloudMinutesNotice): string => {
+    const minutes = notice.kind === 'used_up' ? '' : notice.minutes > 0 ? String(notice.minutes) : '<1';
+    const head = notice.kind === 'low'
+        ? t('voice.cloudMinutes.left', { minutes, defaultValue: '{{minutes}} cloud min left' })
+        : notice.kind === 'over'
+            ? t('voice.cloudMinutes.over', { minutes, defaultValue: 'Longer than the {{minutes}} cloud min left' })
+            : t('voice.cloudMinutes.usedUp', 'Cloud minutes used up');
+    // Before the limit: what takes over. At it: what happens to this recording.
+    const tail = notice.kind === 'low'
+        ? (notice.next === 'device'
+            ? t('voice.cloudMinutes.thenPhone', 'then on the phone')
+            : notice.next === 'model_or_sign_in'
+                ? t('voice.cloudMinutes.thenSignInOrModel', 'then sign in or get the phone model')
+                : notice.next === 'model_or_pro'
+                    ? t('voice.cloudMinutes.thenModelOrPro', 'then the phone model or Pro')
+                    : t('voice.cloudMinutes.thenModel', 'then the phone model'))
+        : notice.next === 'device'
+            ? t('voice.cloudMinutes.textOnPhone', 'text on the phone')
+            : t('voice.cloudMinutes.savedNoText', 'saved without text');
+    return `${head} · ${tail}`;
+};
 
 export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     visible,
@@ -252,6 +281,7 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         setFirstUseKinds([]);
         firstUseCheckedRef.current = new Set();
     }, [visible]);
+    const { user: authUser, isGuest: authIsGuest, refreshProfile } = useContext(AuthContext);
     const routeProtected = !!routeContext?.protectedNote;
     const routeSignedIn = !!routeContext?.signedIn;
     const hasRouteContext = !!routeContext;
@@ -941,7 +971,34 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                     : null;
     // The usual route (Vaulto cloud) goes unsaid; only a different one is named.
     const captionRoute = route && routeIsNotable(route.transcription) ? routeShortLabel(t, route.transcription) : null;
-    const captionText = [captionMode, captionRoute]
+    // Cloud minutes, only when few are left or this recording outgrows them:
+    // the cloud route is otherwise unsaid, so the line is free for it.
+    const cloudNotice = hasRouteContext && !isInstruction && !captionRoute
+        ? cloudMinutesNotice({
+            profile: authUser,
+            isGuest: authIsGuest,
+            route: route?.transcription,
+            fallbackReady: !!route?.cloudFallback,
+            recordedSeconds: frozenSeconds ?? duration,
+            limitSeconds: meetingMode ? MAX_MEETING_DURATION_SECONDS : MAX_RECORDING_DURATION_SECONDS,
+        })
+        : null;
+    const cloudLine = cloudNotice ? cloudMinutesText(t, cloudNotice) : null;
+    // A low balance read at app start may be stale: check it once per opening.
+    const cloudCheckedRef = useRef(false);
+    const cloudNoticeKind = cloudNotice?.kind ?? null;
+    useEffect(() => {
+        if (!visible) {
+            cloudCheckedRef.current = false;
+            return;
+        }
+        if (cloudCheckedRef.current || !cloudNoticeKind) return;
+        cloudCheckedRef.current = true;
+        void refreshProfile().catch(() => undefined);
+    }, [visible, cloudNoticeKind]);
+    // A warning colour once the cloud will refuse and nothing takes over.
+    const cloudWarning = !!cloudNotice && cloudNotice.kind !== 'low' && cloudNotice.next !== 'device';
+    const captionText = [captionMode, captionRoute ?? cloudLine]
         .filter(Boolean)
         .join(' · ');
 
@@ -1266,13 +1323,16 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                                     // Nothing to say on the usual route: the line stays empty (same height).
                                     <View style={[styles.routeCaption, (!routeInfo || !captionText) && styles.invisible]}>
                                         {/* An icon only for a route worth naming; "Commands" alone needs none. */}
-                                        {!!captionRoute && <MaterialIcons
-                                            name={routeInfo?.icon ?? 'cloud-queue'}
+                                        {(!!captionRoute || !!cloudLine) && <MaterialIcons
+                                            name={captionRoute ? (routeInfo?.icon ?? 'cloud-queue') : 'cloud-queue'}
                                             size={13}
-                                            color={routeInfo?.tone === 'warning' ? colors.warning : colors.textSecondary}
+                                            color={(captionRoute ? routeInfo?.tone === 'warning' : cloudWarning) ? colors.warning : colors.textSecondary}
                                         />}
                                         <Text
-                                            style={[styles.routeCaptionText, routeInfo?.tone === 'warning' && styles.routeCaptionWarning]}
+                                            style={[
+                                                styles.routeCaptionText,
+                                                (captionRoute ? routeInfo?.tone === 'warning' : cloudWarning) && styles.routeCaptionWarning,
+                                            ]}
                                             // Not cut at large text: the mode and route wrap instead.
                                             numberOfLines={bigText ? undefined : 2}
                                         >

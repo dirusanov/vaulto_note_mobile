@@ -987,7 +987,18 @@
     "liveTranscriptLabel": "Live transcript",
     "bgTranscribing": "Transcribing note…",
     "bgTranscribingProgress": "{{percent}}% done",
-    "bgTranscribingHint": "Keeps going if you leave the app"
+    "bgTranscribingHint": "Keeps going if you leave the app",
+    "cloudMinutes": {
+      "left": "{{minutes}} cloud min left",
+      "over": "Longer than the {{minutes}} cloud min left",
+      "usedUp": "Cloud minutes used up",
+      "thenPhone": "then on the phone",
+      "thenSignInOrModel": "then sign in or get the phone model",
+      "thenModelOrPro": "then the phone model or Pro",
+      "thenModel": "then the phone model",
+      "textOnPhone": "text on the phone",
+      "savedNoText": "saved without text"
+    }
   },
   "aux": {
     "emailVerified": "Email verified!",

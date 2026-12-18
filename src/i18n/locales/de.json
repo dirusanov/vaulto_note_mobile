@@ -987,7 +987,18 @@
     "liveTranscriptLabel": "Live-Transkript",
     "bgTranscribing": "Notiz wird transkribiert…",
     "bgTranscribingProgress": "{{percent}} % erledigt",
-    "bgTranscribingHint": "Läuft weiter, auch wenn du die App verlässt"
+    "bgTranscribingHint": "Läuft weiter, auch wenn du die App verlässt",
+    "cloudMinutes": {
+      "left": "Noch {{minutes}} Cloud-Min.",
+      "over": "Länger als die {{minutes}} Cloud-Min.",
+      "usedUp": "Cloud-Minuten aufgebraucht",
+      "thenPhone": "dann auf dem Handy",
+      "thenSignInOrModel": "dann anmelden oder Handy-Modell",
+      "thenModelOrPro": "dann Handy-Modell oder Pro",
+      "thenModel": "dann Handy-Modell",
+      "textOnPhone": "Text auf dem Handy",
+      "savedNoText": "ohne Text gespeichert"
+    }
   },
   "aux": {
     "emailVerified": "E-Mail bestätigt!",

@@ -993,7 +993,18 @@
     "liveTranscriptLabel": "Текст в реальном времени",
     "bgTranscribing": "Расшифровка заметки…",
     "bgTranscribingProgress": "Готово {{percent}}%",
-    "bgTranscribingHint": "Продолжится, даже если выйти из приложения"
+    "bgTranscribingHint": "Продолжится, даже если выйти из приложения",
+    "cloudMinutes": {
+      "left": "Облако: ещё {{minutes}} мин",
+      "over": "Длиннее остатка облака ({{minutes}} мин)",
+      "usedUp": "Облачные минуты кончились",
+      "thenPhone": "дальше — на телефоне",
+      "thenSignInOrModel": "дальше — вход или модель на телефоне",
+      "thenModelOrPro": "дальше — модель на телефоне или Pro",
+      "thenModel": "дальше — модель на телефоне",
+      "textOnPhone": "текст сделает телефон",
+      "savedNoText": "сохранится без текста"
+    }
   },
   "aux": {
     "emailVerified": "Email подтвержден!",

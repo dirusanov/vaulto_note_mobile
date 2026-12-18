@@ -987,7 +987,18 @@
     "liveTranscriptLabel": "लाइव ट्रांसक्रिप्ट",
     "bgTranscribing": "नोट को टेक्स्ट में बदला जा रहा है…",
     "bgTranscribingProgress": "{{percent}}% पूरा",
-    "bgTranscribingHint": "ऐप छोड़ने पर भी जारी रहेगा"
+    "bgTranscribingHint": "ऐप छोड़ने पर भी जारी रहेगा",
+    "cloudMinutes": {
+      "left": "क्लाउड में {{minutes}} मिनट बचे",
+      "over": "क्लाउड के बचे {{minutes}} मिनट से लंबा",
+      "usedUp": "क्लाउड मिनट खत्म",
+      "thenPhone": "फिर फ़ोन पर",
+      "thenSignInOrModel": "फिर साइन इन या फ़ोन मॉडल",
+      "thenModelOrPro": "फिर फ़ोन मॉडल या Pro",
+      "thenModel": "फिर फ़ोन मॉडल",
+      "textOnPhone": "टेक्स्ट फ़ोन पर",
+      "savedNoText": "बिना टेक्स्ट सेव होगी"
+    }
   },
   "aux": {
     "emailVerified": "ईमेल सत्यापित!",

@@ -984,7 +984,18 @@
     "liveTranscriptLabel": "リアルタイム文字起こし",
     "bgTranscribing": "メモを文字起こし中…",
     "bgTranscribingProgress": "{{percent}}% 完了",
-    "bgTranscribingHint": "アプリを離れても続きます"
+    "bgTranscribingHint": "アプリを離れても続きます",
+    "cloudMinutes": {
+      "left": "クラウド残り{{minutes}}分",
+      "over": "クラウド残り{{minutes}}分を超えました",
+      "usedUp": "クラウドの分数を使い切りました",
+      "thenPhone": "以降はスマホで",
+      "thenSignInOrModel": "以降はログインかスマホのモデル",
+      "thenModelOrPro": "以降はスマホのモデルかPro",
+      "thenModel": "以降はスマホのモデル",
+      "textOnPhone": "文字起こしはスマホで",
+      "savedNoText": "テキストなしで保存"
+    }
   },
   "aux": {
     "emailVerified": "メールを確認しました！",
