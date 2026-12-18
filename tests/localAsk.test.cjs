@@ -20,6 +20,9 @@ const {
     openTasksOf,
     planOpenTasks,
     formatOpenTasksAnswer,
+    stripPromptLabels,
+    isWordyNotFound,
+    sourcesToShow,
 } = require('../.test-build/localAsk/localAsk');
 
 // 10 realistic RU/EN notes and 20 reference questions with the note that answers each
@@ -106,7 +109,7 @@ test('the smallest model shows passages instead of answering', () => {
     assert.equal(usesFragmentsOnly('qwen3.5-2b'), false);
     assert.equal(usesFragmentsOnly(null), false);
     const long = `${'Разное. '.repeat(80)}Отвечает за релиз Олег. ${'Ещё. '.repeat(80)}`;
-    const [fragment] = askFragments([{ index: 1, id: 'a', title: 'Встреча', excerpt: long, matched: true }], 'Кто отвечает за релиз?');
+    const [fragment] = askFragments([{ index: 1, id: 'a', title: 'Встреча', excerpt: long, matched: true, coverage: 1 }], 'Кто отвечает за релиз?');
     assert.ok(fragment.text.includes('Отвечает за релиз Олег'));
     assert.ok(fragment.text.length <= 290);
 });
@@ -209,4 +212,61 @@ test('a task question with a topic lists only that topic; none to list runs the 
     assert.equal(planOpenTasks(evalSet.notes, 'Какие задачи по ремонту крыши?'), null);
     assert.equal(planOpenTasks([{ id: 'x', title: 'Groceries', text: 'milk, bread' }], 'Which tasks are open?'), null);
     assert.equal(planOpenTasks(evalSet.notes, 'Какой пароль от Wi-Fi?'), null);
+});
+
+test('a trailing "Ответ:" and other echoed prompt labels are cut', () => {
+    assert.equal(stripPromptLabels('В заметках про это ничего. Ответ:'), 'В заметках про это ничего.');
+    assert.equal(stripPromptLabels('На 22 декабря [1].\n**Ответ:**'), 'На 22 декабря [1].');
+    assert.equal(stripPromptLabels('Ответ: Олег [1].'), 'Олег [1].');
+    assert.equal(stripPromptLabels('Question: When?\nAnswer: On Tuesday [1].'), 'On Tuesday [1].');
+    assert.equal(stripPromptLabels('On Tuesday at 3 pm [1].\nAnswer'), 'On Tuesday at 3 pm [1].');
+    // Words that only look like labels stay.
+    assert.equal(stripPromptLabels('Он прислал ответ [2].'), 'Он прислал ответ [2].');
+    assert.equal(stripPromptLabels('See the meeting notes [1]'), 'See the meeting notes [1]');
+    assert.equal(stripPromptLabels('Привычки: «Атомные привычки» [1]'), 'Привычки: «Атомные привычки» [1]');
+    assert.deepEqual(parseLocalAskAnswer('Во вторник в 15:00 [1]. Ответ:'), { notFound: false, text: 'Во вторник в 15:00 [1].' });
+    // A label still being written is not shown while streaming either.
+    assert.equal(streamingAnswerPreview('Во вторник [1].\nОтвет:'), 'Во вторник [1].');
+});
+
+test('"not found" said in words, without citations, is "not found"', () => {
+    // apk-verify-6: the 2B model's whole reply to a birthday question over a dentist note.
+    const raw = 'В предоставленных заметках нет информации о дате рождения тёщи. Ответ:';
+    assert.deepEqual(parseLocalAskAnswer(raw), { notFound: true, text: '' });
+    for (const text of ['The notes do not mention her birthday.', 'There is no information about it in the notes.', 'В заметках не указано, когда это.']) {
+        assert.equal(isWordyNotFound(text), true, text);
+    }
+    // Real answers that mention a gap, cite a note or hold a fact are kept.
+    for (const text of ['Встреча в пятницу, но время не указано.', 'On Friday [1]; the notes do not mention the time.', 'В 15:00, адрес нет информации.', 'Нет, переходник не нужен [1].']) {
+        assert.equal(isWordyNotFound(text), false, text);
+    }
+    // While streaming, the start of such a reply is shown as it comes.
+    assert.equal(streamingAnswerPreview('В заметках нет информации о'), 'В заметках нет информации о');
+});
+
+test('source cards: cited notes; uncited, only the relevant; for "not found", none that matched one word', () => {
+    const src = (index, matched, coverage) => ({ index, id: `n${index}`, title: '', excerpt: '', matched, coverage });
+    const sources = [src(1, true, 1), src(2, true, 0.34), src(3, false, 0)];
+    assert.deepEqual(sourcesToShow(sources, [2], false).map((s) => s.index), [2]);
+    assert.deepEqual(sourcesToShow(sources, [], false).map((s) => s.index), [1]);
+    assert.deepEqual(sourcesToShow(sources, [], true).map((s) => s.index), [1]);
+    // The dentist note matched by one word of a birthday question is not a "closest note".
+    assert.deepEqual(sourcesToShow([src(1, true, 0.34)], [], true), []);
+    assert.deepEqual(sourcesToShow([src(1, true, 0.34)], [], false), []);
+    // A summary of recent notes (none matched) lists what it read.
+    assert.deepEqual(sourcesToShow([src(1, false, 0), src(2, false, 0)], [], false).map((s) => s.index), [1, 2]);
+});
+
+test('cross-language: a Russian question finds the English note, a trap question skips the model', () => {
+    const notes = [
+        ...evalSet.notes,
+        { id: 'dentist', title: 'Dentist appointment moved to Tuesday at 3 pm', text: 'Dentist appointment moved to Tuesday at 3 pm', updatedAt: '2026-12-17' },
+    ];
+    const plan = planLocalAsk(notes, 'Когда приём у стоматолога?');
+    assert.equal(plan.kind, 'answer');
+    assert.equal(plan.sources[0].id, 'dentist');
+    assert.ok(plan.sources.some((source) => source.id === 'n4'));
+    assert.deepEqual(planLocalAsk(notes, 'When is the dentist?').sources.map((s) => s.id).sort(), ['dentist', 'n4']);
+    // "день" no longer finds "dentist": answered "not found" at once, no 2B run of minutes.
+    assert.equal(planLocalAsk(notes, 'Когда день рождения тёщи?').kind, 'not-found');
 });

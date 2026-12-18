@@ -44,17 +44,90 @@ export const buildLocalAskPrompt = (question: string, sourcesText: string): stri
 
 const MARKER_REGEX = /[`*_"'«»]*\s*NOT[_ ]FOUND\s*[`*_"'«».!]*/gi;
 
+// Labels a small model echoes from the prompt ("Question: … Answer: …") or starts
+// a next section with: "…нет информации о дате рождения тёщи. Ответ:" ended an answer.
+const PROMPT_LABELS = 'answer|question|notes?|sources?|excerpts?|ответ|вопрос|заметки|источники|antwort|frage|respuesta|pregunta|réponse|resposta|pergunta';
+const QUESTION_LINE = /^[\s*_#>]*(?:question|вопрос|frage|pregunta|pergunta)[\s*_]*[:：]/i;
+const LEADING_LABEL = new RegExp(`^[\\s*_#>]*(?:${PROMPT_LABELS})[\\s*_]*[:：][\\s*_]*`, 'i');
+// A label with its colon at the very end, after a sentence or on a line of its own.
+const TRAILING_LABEL = new RegExp(`(^|[\\s.!?;,)»"])[\\s*_#>-]*(?:${PROMPT_LABELS})[\\s*_]*[:：][\\s*_]*$`, 'i');
+// A label alone on the last line, without a colon.
+const LABEL_LINE = new RegExp(`\\n[\\s*_#>-]*(?:${PROMPT_LABELS})[\\s*_]*$`, 'i');
+
+/** The answer without prompt labels echoed around it ("Question: …", "Answer:", a trailing "Ответ:"). */
+export const stripPromptLabels = (text: string): string => {
+    let out = (text || '').split('\n').filter((line) => !QUESTION_LINE.test(line)).join('\n').trim();
+    out = out.replace(LEADING_LABEL, '');
+    for (let pass = 0; pass < 3; pass += 1) {
+        const before = out;
+        out = out.replace(TRAILING_LABEL, '$1').replace(LABEL_LINE, '').trim();
+        if (out === before) break;
+    }
+    return out;
+};
+
+// How a small model says "not found" in words instead of the marker. Only an answer
+// that cites nothing counts: "The notes do not say the price, but the hotel is X [1]"
+// is an answer.
+const NOT_FOUND_PHRASES = [
+    /\bno (?:information|mention|details)\b/i,
+    /\bnot any information\b/i,
+    /\b(?:notes?|excerpts?|sources?) (?:do|does|did)(?: not|n't) (?:contain|mention|say|include|specify)\b/i,
+    /нет (?:никакой |никаких )?(?:информации|сведений|упоминани)/i,
+    /(?:заметк|фрагмент|отрывк|источник)[а-яё]*\s+(?:[а-яё]+\s+){0,3}не\s+(?:содерж|упомина|говор|сказано|указ)/i,
+    /ничего не (?:сказано|говорится|известно)/i,
+    /keine (?:informationen|angaben)|nicht erwähnt/i,
+    /no hay información|ninguna información|no se menciona/i,
+    /aucune information|ne mentionne(?:nt)? pas/i,
+    /nenhuma informação|não há informação|não menciona/i,
+];
+
+/** A reply that only says, in words, that the notes do not answer. */
+export const isWordyNotFound = (text: string): boolean => {
+    const clean = (text || '').trim();
+    if (!clean || clean.length > 240) return false;
+    // A citation or a number means it does answer something ("on Friday [1], the time is not given").
+    if (/\d|[¹²³⁴⁵⁶⁷⁸⁹]/.test(clean)) return false;
+    return NOT_FOUND_PHRASES.some((phrase) => phrase.test(clean));
+};
+
 /**
  * The model's reply as shown: `notFound` when it used the marker (alone or in front
  * of an excuse), otherwise the text with any stray marker removed.
  */
-export const parseLocalAskAnswer = (raw: string): { notFound: boolean; text: string } => {
-    const text = (raw || '').trim();
+export const parseLocalAskAnswer = (
+    raw: string,
+    { final = true }: { final?: boolean } = {},
+): { notFound: boolean; text: string } => {
+    const text = stripPromptLabels(raw);
     if (/^[`*_"'«»\s]*NOT[_ ]FOUND/i.test(text)) return { notFound: true, text: '' };
-    const cleaned = text.replace(MARKER_REGEX, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+    const cleaned = stripPromptLabels(text.replace(MARKER_REGEX, ' ').replace(/[ \t]{2,}/g, ' '));
     // "NOT_FOUND [1]" or the marker after an empty preamble.
-    if (!cleaned.replace(/[\s.,;:!?\-–—[\]\d]+/g, '')) return { notFound: !!text, text: '' };
+    if (!cleaned.replace(/[\s.,;:!?\-–—[\]\d]+/g, '')) return { notFound: !!(raw || '').trim(), text: '' };
+    // Only a finished reply: a streamed "нет информации о…" may still go on to the answer.
+    if (final && isWordyNotFound(cleaned)) return { notFound: true, text: '' };
     return { notFound: false, text: cleaned };
+};
+
+/** A note that shares at least this share of the question's words is worth showing uncited. */
+export const RELEVANT_COVERAGE = 0.5;
+
+/**
+ * The source cards under an answer: the notes it cites; with no citation, only notes
+ * that share most of the question's words (a note matched by one word of three is
+ * noise next to the answer); for an answer that drew on no such note (a summary of
+ * recent notes), all it read. "Not found" shows only the relevant ones, often none.
+ */
+export const sourcesToShow = (sources: NoteSource[], cited: number[], notFound: boolean): NoteSource[] => {
+    if (!notFound && cited.length > 0) {
+        const shown = cited
+            .map((index) => sources.find((source) => source.index === index))
+            .filter((source): source is NoteSource => !!source);
+        if (shown.length > 0) return shown.sort((a, b) => a.index - b.index);
+    }
+    const relevant = sources.filter((source) => source.matched && source.coverage >= RELEVANT_COVERAGE);
+    if (notFound || relevant.length > 0) return relevant;
+    return sources.some((source) => source.matched) ? [] : sources;
 };
 
 /** Text streamed so far, without the start of a marker that is still being written. */
@@ -62,7 +135,7 @@ export const streamingAnswerPreview = (partial: string): string => {
     const text = (partial || '').replace(/^[`*_"'«»\s]+/, '');
     const head = text.toUpperCase().replace(' ', '_');
     if (!text || NOT_FOUND_MARKER.startsWith(head) || head.startsWith(NOT_FOUND_MARKER)) return '';
-    return parseLocalAskAnswer(partial).text;
+    return parseLocalAskAnswer(partial, { final: false }).text;
 };
 
 // Word starts of questions about a period, a summary, tasks or shopping: their answer
@@ -354,7 +427,7 @@ export const planOpenTasks = (
             added += 1;
         }
         if (added === 0) continue;
-        sources.push({ index, id: note.id, title: note.title, excerpt: open.join('\n'), matched: true });
+        sources.push({ index, id: note.id, title: note.title, excerpt: open.join('\n'), matched: true, coverage: 1 });
     }
     return tasks.length > 0 ? { sources, tasks } : null;
 };

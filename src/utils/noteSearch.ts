@@ -4,6 +4,7 @@
  * sent to the model as context. Deliberately dependency-free and language-agnostic:
  * a crude prefix stem copes with Russian/European inflection well enough.
  */
+import { crossLanguageForms, matchesForm, TermForm } from './crossLanguageTerms';
 
 export interface SearchableNote {
     id: string;
@@ -15,6 +16,8 @@ export interface SearchableNote {
 export interface RankedNote {
     id: string;
     score: number;
+    /** The share of the question's words found in the note, 0..1. */
+    coverage: number;
 }
 
 export interface NoteSource {
@@ -24,6 +27,8 @@ export interface NoteSource {
     excerpt: string;
     /** False for a note added only because it is recent: no word of the question is in it. */
     matched: boolean;
+    /** The share of the question's words found in the note, 0..1. */
+    coverage: number;
 }
 
 // Letters and digits of the scripts the app ships in (no \p{…}: Hermes support is not assumed).
@@ -85,6 +90,9 @@ interface QueryTerm {
     // A Cyrillic word spelled in Latin letters: "Кате" finds "Kate", "менторы" finds
     // "mentor" in a note written in English (null when there is none).
     latin: string | null;
+    // The same concept in other words and languages: "стоматолога" also finds
+    // "dentist", "appointment" finds "приём" (see crossLanguageTerms).
+    forms: TermForm[];
 }
 
 const CYRILLIC_TO_LATIN: Record<string, string> = {
@@ -93,10 +101,12 @@ const CYRILLIC_TO_LATIN: Record<string, string> = {
     щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
 };
 
-// Short words are left alone: "кот" spelled "kot" would only find noise.
+// Short words are left alone: "кот" spelled "kot" would only find noise, and
+// "день" spelled "den" found "dentist" (a birthday question got the dentist note).
 const latinSpelling = (term: string): string | null => {
     if (term.length < 4 || !/^[а-я]+$/.test(term)) return null;
-    return term.split('').map((letter) => CYRILLIC_TO_LATIN[letter] ?? '').join('');
+    const latin = term.split('').map((letter) => CYRILLIC_TO_LATIN[letter] ?? '').join('');
+    return latin.length >= 4 ? latin : null;
 };
 
 const parseQuery = (question: string): QueryTerm[] => {
@@ -112,6 +122,7 @@ const parseQuery = (question: string): QueryTerm[] => {
             exact,
             base: exact || term !== word ? null : wordBase(word),
             latin: exact ? null : latinSpelling(term),
+            forms: exact ? [] : crossLanguageForms(word, wordBase),
         });
     }
     return Array.from(terms.values());
@@ -124,7 +135,11 @@ const tokenMatches = (token: string, term: QueryTerm): boolean => {
     if (token.startsWith(term.term)) return true;
     if (term.latin !== null && token.startsWith(term.latin)) return true;
     // The cheap prefix check first: most words of a note share nothing with the question.
-    return term.base !== null && token.startsWith(term.base) && wordBase(token) === term.base;
+    if (term.base !== null && token.startsWith(term.base) && wordBase(token) === term.base) return true;
+    for (let index = 0; index < term.forms.length; index += 1) {
+        if (matchesForm(token, term.forms[index], wordBase)) return true;
+    }
+    return false;
 };
 
 const NO_MATCH: number[] = [];
@@ -146,7 +161,7 @@ export const rankNotesForQuestion = (notes: SearchableNote[], question: string, 
     const terms = parseQuery(question);
     const byRecency = [...notes].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     if (terms.length === 0) {
-        return byRecency.slice(0, limit).map((note) => ({ id: note.id, score: 0 }));
+        return byRecency.slice(0, limit).map((note) => ({ id: note.id, score: 0, coverage: 0 }));
     }
     const recencyRank = new Map(byRecency.map((note, index) => [note.id, index]));
     const matches = termMatcher(terms);
@@ -174,8 +189,9 @@ export const rankNotesForQuestion = (notes: SearchableNote[], question: string, 
         // Covering more of the question matters more than repeating one word,
         // even in the title: "Budget log" with "budget" on every line must not
         // beat a short note with the Lisbon trip budget.
-        score *= (1 + matchedTerms / terms.length) ** 2;
-        return { id: note.id, score };
+        const coverage = matchedTerms / terms.length;
+        score *= (1 + coverage) ** 2;
+        return { id: note.id, score, coverage };
     });
     const matched = scored
         .filter((entry) => entry.score > 0)
@@ -185,7 +201,7 @@ export const rankNotesForQuestion = (notes: SearchableNote[], question: string, 
     const matchedIds = new Set(matched.map((entry) => entry.id));
     const fill = byRecency
         .filter((note) => !matchedIds.has(note.id))
-        .map((note) => ({ id: note.id, score: 0 }));
+        .map((note) => ({ id: note.id, score: 0, coverage: 0 }));
     return [...matched, ...fill].slice(0, limit);
 };
 
@@ -258,7 +274,7 @@ export const buildNoteSources = (
         const key = `${note.title.trim().toLowerCase()}\n${excerpt}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        sources.push({ index: sources.length + 1, id: note.id, title: note.title, excerpt, matched: ranked.score > 0 });
+        sources.push({ index: sources.length + 1, id: note.id, title: note.title, excerpt, matched: ranked.score > 0, coverage: ranked.coverage });
         used += excerpt.length;
     }
     return sources;

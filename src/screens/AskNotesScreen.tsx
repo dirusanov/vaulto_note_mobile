@@ -44,6 +44,7 @@ import {
     questionLanguage,
     streamingAnswerPreview,
     usesFragmentsOnly,
+    sourcesToShow,
 } from '../utils/localAsk';
 import { getPrivateAIAllowed } from '../utils/storage';
 import { useAuth } from '../hooks/useAuth';
@@ -247,16 +248,17 @@ export const AskNotesScreen = () => {
                 update({
                     pending: false,
                     text: notFoundText,
+                    // Only notes that share most of the question: a note matched by one word is noise.
+                    sources: sourcesToShow(plan.sources, [], true),
                     sourcesLabel: t('ask.closestNotes', 'Closest notes'),
                 });
                 return;
             }
             const rendered = renderAnswerCitations(parsed.notFound ? '' : parsed.text, count);
-            const cited = plan.sources.filter((source) => rendered.cited.includes(source.index));
             update({
                 pending: false,
                 text: rendered.text || (wasStopped ? '' : t('ask.emptyAnswer', 'No answer came back. Try rephrasing the question.')),
-                sources: cited.length > 0 ? cited : plan.sources,
+                sources: sourcesToShow(plan.sources, rendered.cited, false),
                 notice: wasStopped ? t('ask.stopped', 'Stopped') : undefined,
             });
         } catch (error) {

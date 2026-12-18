@@ -206,3 +206,52 @@ test('duplicate notes are sent once, title-only notes are kept', () => {
     assert.ok(ids.includes('a'));
     assert.equal(ids.filter((id) => id === 'b' || id === 'c').length, 1);
 });
+
+test('everyday words find notes in the other language (ru <-> en)', () => {
+    const list = [
+        { id: 'dentist', title: 'Dentist appointment moved to Tuesday at 3 pm', text: 'Dentist appointment moved to Tuesday at 3 pm', updatedAt: '2026-12-17' },
+        { id: 'stomatolog', title: 'Врач', text: 'Записан к стоматологу на 23 декабря в 14:30', updatedAt: '2026-12-05' },
+        { id: 'bank', title: 'Позвонить в банк до пятницы', text: '', updatedAt: '2026-12-16' },
+        { id: 'birthday', title: 'Mom birthday', text: 'Order the cake for mom', updatedAt: '2026-12-01' },
+        { id: 'milk', title: 'Купить молоко и хлеб', text: '', updatedAt: '2026-12-15' },
+    ];
+    assert.equal(top(list, 'Когда приём у стоматолога?').id, 'dentist');
+    assert.ok(matchedIds(list, 'Когда приём у стоматолога?').includes('stomatolog'));
+    assert.deepEqual(matchedIds(list, 'When is the dentist?').sort(), ['dentist', 'stomatolog']);
+    assert.deepEqual(matchedIds(list, 'Which bank should I call by Friday?'), ['bank']);
+    assert.deepEqual(matchedIds(list, 'Когда день рождения мамы?'), ['birthday']);
+    assert.deepEqual(matchedIds(list, 'Did I buy milk?'), ['milk']);
+    // The excerpt for the model and the passage shown are found the same way.
+    const long = `${'Unrelated line about the weather and the garden. '.repeat(40)}Dentist on Friday at 10. ${'More filler text here. '.repeat(40)}`;
+    assert.ok(excerptForQuestion(long, 'Когда стоматолог?', 300).includes('Dentist on Friday'));
+});
+
+test('cross-language words and Latin spelling do not make false matches', () => {
+    const list = [
+        { id: 'dentist', title: 'Dentist appointment moved to Tuesday at 3 pm', text: '', updatedAt: '2026-12-17' },
+        { id: 'potato', title: 'Огород', text: 'Посадить картошку и морковь', updatedAt: '2026-12-01' },
+        { id: 'cart', title: 'Shop', text: 'Shopping cart icon is broken', updatedAt: '2026-12-02' },
+        { id: 'train', title: 'Поезд', text: 'Поезд в 7:40 с Ленинградского', updatedAt: '2026-12-03' },
+        { id: 'almost', title: 'Заметка', text: 'Почти всё готово', updatedAt: '2026-12-04' },
+    ];
+    // "день" spelled "den" found "dentist": a birthday question got the dentist note.
+    assert.deepEqual(matchedIds(list, 'Когда день рождения тёщи?'), []);
+    assert.deepEqual(matchedIds(list, 'Где моя банковская карта?'), []);
+    // "машина" -> "car" as a whole word, not "cart".
+    assert.deepEqual(matchedIds(list, 'Где припарковал машину?'), []);
+    // "trip" -> "поездка", not "поезд" (a train).
+    assert.deepEqual(matchedIds(list, 'When is my trip?'), []);
+    assert.deepEqual(matchedIds(list, 'What email did I send?'), []);
+    // The Latin spelling still finds names.
+    const kate = [{ id: 'kate', title: 'Weekly 1:1 with Kate', text: 'Suggested Ivan as a mentor', updatedAt: '2026-12-01' }];
+    assert.deepEqual(matchedIds(kate, 'Кого я предложил Кате в менторы?'), ['kate']);
+});
+
+test('sources carry how much of the question they cover', () => {
+    const sources = buildNoteSources([
+        { id: 'full', title: 'Bank', text: 'Call the bank on Friday', updatedAt: '2026-12-01' },
+        { id: 'part', title: 'Friday', text: 'Gym on Friday', updatedAt: '2026-12-02' },
+        { id: 'none', title: 'Misc', text: 'nothing here', updatedAt: '2026-12-03' },
+    ], 'call bank friday');
+    assert.deepEqual(sources.map((s) => [s.id, Math.round(s.coverage * 100)]), [['full', 100], ['part', 33], ['none', 0]]);
+});
