@@ -1205,7 +1205,8 @@
     "quote": "Citation",
     "hideKeyboard": "Masquer le clavier",
     "dictateInstruction": "Dicter l'instruction",
-    "tapToDismiss": "Touchez pour fermer"
+    "tapToDismiss": "Touchez pour fermer",
+    "newHandwrittenNote": "Note manuscrite"
   },
   "ask": {
     "title": "Interroger vos notes",
@@ -1549,6 +1550,7 @@
       "pagesHint": "Page par page, comme un cahier",
       "canvasHint": "Infini dans toutes les directions"
     },
+    "aiHint": "Entourez votre écriture au lasso et touchez ✨ : l'IA la résout, la vérifie, la met au propre ou la traduit.",
     "ai": {
       "open": "Demander à l'IA à propos de la page",
       "scopeSelection": "Sur la sélection",
@@ -1579,7 +1581,8 @@
         "read": "Retranscris en texte"
       },
       "needsAccount": "Connectez-vous pour utiliser l'IA dans les dessins. Sans compte, elle ne fonctionne qu'avec un modèle téléchargé dans les Réglages.",
-      "needsModel": "Cette note reste sur l'appareil, donc l'IA fonctionne ici aussi. Téléchargez le modèle dans les Réglages."
+      "needsModel": "Cette note reste sur l'appareil, donc l'IA fonctionne ici aussi. Téléchargez le modèle dans les Réglages.",
+      "onDevice": "Sur l'appareil : je lis l'écriture manuscrite, mais je ne peux pas dessiner."
     }
   },
   "listen": {

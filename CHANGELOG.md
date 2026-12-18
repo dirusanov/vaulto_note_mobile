@@ -6,9 +6,13 @@
 - After a first real voice note, the list offers once to put the record button on the home screen or in Quick Settings.
 - After four notes on two different days, Google Play may show its rating card (at most once in 120 days).
 - Turning on "Work without internet" also offers transcription alone (about 190 MB) next to the full download.
+- Handwritten note in one tap: long-press the app icon → "Handwritten note", or the pen button in the list's bottom bar on tablets (and on phones once a pen has been used). It opens a new note on a blank page.
+- The first drawing explains the AI button once: circle the writing with the lasso and tap ✨ to solve, check, tidy up or translate it.
+- In a protected or on-device note the drawing assistant says up front that it reads the handwriting but cannot draw, and leaves out the requests it cannot do.
 
 ### Fixed
 - Cancel on "Allow cloud AI?" after a recording no longer shows "Error · Cloud AI permission required." and no longer drops the recording from the queue. Instead you choose: transcribe on this phone (at once if the speech model is there, or after downloading it, size shown), allow cloud AI, or keep audio only. The card and the note say "Audio saved · no text yet" and offer the same choices later. Such a recording is never sent to the cloud without asking again.
+- Drawing on a 600–850 dp tablet in portrait: the colours and thicknesses move to a second row under the tools instead of being cut off at the edge.
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
 - Android: a long recording transcribed on the phone (or uploaded for transcription) keeps going when you leave the app; a "Transcribing note… N%" notification shows while it runs. Before, the system could kill the backgrounded app and the transcription started over. This also holds when you leave right after sharing an audio file to Vaulto; should Android still stop the work, it is picked up in the background when you come back, without opening the note.
 - A recording left without text is now also transcribed in the background on the phone ("Transcribe on this phone", a local AI provider, a protected note, or no internet with the speech model downloaded), not only in the cloud: it starts only while the app is open, one recording at a time, and steps aside the moment you record, dictate or use on-device AI. A recording meant for an improved version is transcribed too and goes in when you open the note.

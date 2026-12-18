@@ -1,4 +1,4 @@
-import { createNavigationContainerRef } from '@react-navigation/native';
+import { StackActions, createNavigationContainerRef } from '@react-navigation/native';
 import i18n from 'i18next';
 import type { RootStackParamList } from './types';
 
@@ -7,6 +7,7 @@ import type { RootStackParamList } from './types';
  * tile and notification taps all open `vaultonote://<path>`.
  *   record      start a voice recording on the notes list
  *   new         open a new empty note
+ *   ink         open a new note on a blank drawing (launcher shortcut)
  *   ask         open the notes chat
  *   digest      open the chat with the weekly summary question
  *   note/<id>   open a note (task reminders)
@@ -30,6 +31,8 @@ export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAc
             return { screen: 'NotesList', params: { startRecordingAt: now } };
         case 'new':
             return { screen: 'NoteEdit', params: {} };
+        case 'ink':
+            return { screen: 'NoteEdit', params: { initialDrawing: true } };
         case 'ask':
             return { screen: 'AskNotes' };
         case 'digest':
@@ -48,6 +51,11 @@ export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAc
 };
 
 const run = (action: DeepLinkAction) => {
+    // A handwritten note is always a new one: `navigate` would reuse a note that is open.
+    if (action.screen === 'NoteEdit' && action.params.initialDrawing) {
+        navigationRef.dispatch(StackActions.push('NoteEdit', action.params));
+        return;
+    }
     // `navigate` with a new param object re-triggers screens that are already open.
     (navigationRef.navigate as any)(action.screen, action.params);
 };

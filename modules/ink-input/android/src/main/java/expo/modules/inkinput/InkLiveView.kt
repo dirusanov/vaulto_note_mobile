@@ -485,6 +485,8 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    attached.removeAll { it.get() == null || it.get() === this }
+    attached.add(WeakReference(this))
     current = WeakReference(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && renderer == null) {
       renderer = makeRenderer()
@@ -492,8 +494,11 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
   }
 
   override fun onDetachedFromWindow() {
+    attached.removeAll { it.get() == null || it.get() === this }
     if (current?.get() === this) {
-      current = null
+      // Another drawing still on screen (two attached at once while screens
+      // change places) takes over instead of leaving touches with no layer.
+      current = attached.lastOrNull()
     }
     cancelStroke()
     frontRenderer?.release(true)
@@ -1147,6 +1152,9 @@ class InkLiveView(context: Context, appContext: AppContext) : ExpoView(context, 
   companion object {
     /** The view on screen, if any (one drawing editor at a time). */
     var current: WeakReference<InkLiveView>? = null
+
+    /** Views attached to a window, oldest first (main thread only). */
+    private val attached = ArrayList<WeakReference<InkLiveView>>()
 
     fun supported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 

@@ -21,7 +21,9 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { listSearchTerms } from '../utils/noteSearch';
 import { getEffectiveAIProvider } from '../services/effectiveProvider';
 import { AudioRecording } from '../services/AudioService';
-import { MaterialIcons } from '@expo/vector-icons';
+import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
+import { DRAWING_ENABLED } from '../utils/featureFlags';
+import { getStylusSeenEver } from '../drawing/drawingPrefs';
 import { UnlockSyncModal } from '../components/UnlockSyncModal';
 import { ResetEncryptionModal } from '../components/ResetEncryptionModal';
 import { UnlockingOverlay } from '../components/UnlockingOverlay';
@@ -41,6 +43,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../context/SubscriptionContext';
 import { appAlert } from '../components/AppAlert';
 import { addRecordTile, askForReview, dueReturnPrompt, pinRecordWidget, returnPromptShown } from '../services/returnPrompts';
+import { isTabletWindow } from '../utils/tabletWindow';
 
 const DOCK_PREF_KEY = 'vaulto_dock_preference';
 
@@ -374,6 +377,24 @@ export const NotesListScreen = () => {
     // A note started while the list shows one tag belongs under it.
     const handleCreateNote = () => {
         navigation.navigate('NoteEdit', activeTag ? { initialTag: activeTag } : undefined);
+    };
+
+    // A handwritten note opens straight on a blank drawing. Offered in the dock
+    // where a pen is likely: on a tablet, or once a pen has touched a drawing here.
+    const [stylusSeenEver, setStylusSeenEver] = useState(false);
+    useEffect(() => {
+        if (!isFocused || stylusSeenEver) return;
+        let cancelled = false;
+        void getStylusSeenEver().then((seen) => {
+            if (!cancelled && seen) setStylusSeenEver(true);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [isFocused, stylusSeenEver]);
+    const inkShown = DRAWING_ENABLED && (isTabletWindow(windowWidth, screenHeight) || stylusSeenEver);
+    const handleCreateHandwrittenNote = () => {
+        navigation.navigate('NoteEdit', { initialDrawing: true, ...(activeTag ? { initialTag: activeTag } : {}) });
     };
 
     const handleVoiceFinish = (recording: AudioRecording, transcribe: boolean) => {
@@ -1030,7 +1051,7 @@ export const NotesListScreen = () => {
             {/* Floating dock: hidden in selection mode and while the recorder takes its place. */}
             {!isSelectionMode && !isVoiceRecorderVisible && (
                 <View style={[styles.dockContainer, { bottom: Math.max(insets.bottom, spacing.m) + spacing.m }]} key={dockInstanceKey} pointerEvents="box-none">
-                    <View style={[styles.dock, !askShown && styles.dockCompact]}>
+                    <View style={[styles.dock, !askShown && styles.dockCompact, inkShown && (askShown ? styles.dockWithInk : styles.dockCompactWithInk)]}>
                         <View style={styles.dockButtonRow}>
                             {/* Its own glyph: the sparkle is Improve in the editor (P2-17). */}
                             {askShown && (
@@ -1050,6 +1071,18 @@ export const NotesListScreen = () => {
 
                             {/* Right Secondary Button */}
                             <SecondaryButton />
+
+                            {inkShown && (
+                                <TouchableOpacity
+                                    style={styles.dockButton}
+                                    onPress={handleCreateHandwrittenNote}
+                                    activeOpacity={0.7}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('a11y.newHandwrittenNote', 'Handwritten note')}
+                                >
+                                    <MaterialCommunityIcons name="draw" size={24} color={colors.text} />
+                                </TouchableOpacity>
+                            )}
                         </View>
                     </View>
                 </View>
@@ -1402,6 +1435,13 @@ const styles = createStyles(() => ({
     // Two buttons until there is something to ask about.
     dockCompact: {
         width: 152,
+    },
+    // One more button: the handwritten note (tablet, or after a pen was used).
+    dockWithInk: {
+        width: 324,
+    },
+    dockCompactWithInk: {
+        width: 212,
     },
     dockButtonRow: {
         flexDirection: 'row',

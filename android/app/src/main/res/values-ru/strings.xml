@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">Запись</string>
   <string name="transcription_notification_channel">Расшифровка</string>
   <string name="transcription_notification_title">Расшифровка заметки…</string>
+  <string name="shortcut_ink_short">Рукопись</string>
+  <string name="shortcut_ink_long">Рукописная заметка</string>
 </resources>

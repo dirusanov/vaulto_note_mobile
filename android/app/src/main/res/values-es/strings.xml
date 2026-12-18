@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">Grabación</string>
   <string name="transcription_notification_channel">Transcripción</string>
   <string name="transcription_notification_title">Transcribiendo la nota…</string>
+  <string name="shortcut_ink_short">A mano</string>
+  <string name="shortcut_ink_long">Nota a mano</string>
 </resources>

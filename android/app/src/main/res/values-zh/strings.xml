@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">录音</string>
   <string name="transcription_notification_channel">转写</string>
   <string name="transcription_notification_title">正在转写笔记…</string>
+  <string name="shortcut_ink_short">手写</string>
+  <string name="shortcut_ink_long">手写笔记</string>
 </resources>

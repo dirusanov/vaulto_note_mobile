@@ -1197,7 +1197,8 @@
     "quote": "引用",
     "hideKeyboard": "隐藏键盘",
     "dictateInstruction": "说出指令",
-    "tapToDismiss": "轻点以关闭"
+    "tapToDismiss": "轻点以关闭",
+    "newHandwrittenNote": "手写笔记"
   },
   "ask": {
     "title": "询问笔记",
@@ -1533,6 +1534,7 @@
       "pagesHint": "像笔记本一样逐页书写",
       "canvasHint": "向各个方向无限延伸"
     },
+    "aiHint": "用套索圈出手写内容，再点 ✨：AI 可以解题、检查、整理或翻译。",
     "ai": {
       "open": "就此页询问 AI",
       "scopeSelection": "关于所选内容",
@@ -1563,7 +1565,8 @@
         "read": "转成文字"
       },
       "needsAccount": "登录后即可在绘图中使用 AI。没有账号时，只能使用在设置中下载的模型。",
-      "needsModel": "此笔记只保存在设备上，因此 AI 也在设备上运行。请在设置中下载模型。"
+      "needsModel": "此笔记只保存在设备上，因此 AI 也在设备上运行。请在设置中下载模型。",
+      "onDevice": "在设备上：我能读取手写内容，但不能绘图。"
     }
   },
   "listen": {

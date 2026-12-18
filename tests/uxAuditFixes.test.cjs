@@ -130,3 +130,169 @@ test('recovery-key copy no longer promises that a new phone opens the notes by i
     // Sign-out: a device backup is a possibility, not a promise.
     assert.doesNotMatch(en.ui.saveRecoveryFirst, /the key is restored/);
 });
+
+test('the handwritten-note entry, the drawing AI hint and the on-device line exist in every locale', () => {
+    const keys = ['a11y.newHandwrittenNote', 'drawing.aiHint', 'drawing.ai.onDevice'];
+    for (const lang of LOCALES) {
+        for (const key of keys) {
+            const value = get(locales[lang], key);
+            assert.strictEqual(typeof value, 'string', `${lang} ${key}`);
+            assert.ok(value.trim().length > 0, `${lang} ${key}`);
+        }
+        // The hint names the same button the header shows.
+        assert.match(get(locales[lang], 'drawing.aiHint'), /✨/, lang);
+    }
+    // The launcher shortcut has its labels in every Android locale too.
+    const res = path.join(__dirname, '../android/app/src/main/res');
+    for (const lang of LOCALES) {
+        const dir = lang === 'en' ? 'values' : `values-${lang}`;
+        const xml = fs.readFileSync(path.join(res, dir, 'strings.xml'), 'utf8');
+        for (const name of ['shortcut_ink_short', 'shortcut_ink_long']) {
+            assert.match(xml, new RegExp(`<string name="${name}">[^<]+</string>`), `${dir} ${name}`);
+        }
+    }
+    const shortcuts = fs.readFileSync(path.join(res, 'xml/shortcuts.xml'), 'utf8');
+    assert.match(shortcuts, /android:data="vaultonote:\/\/ink"/);
+});
+
+// 2026-12-17 explore run: on a 411dp phone the drawing header (✕ … AI, Done)
+// overflowed: AI was cut off and Done was off screen, so a drawing could only
+// be discarded. The layout is now counted from the buttons, not a width threshold.
+const headerLayout = require('../.test-build/uxAudit/drawing/drawingHeaderLayout.js');
+const doneLabels = ['Done', 'Готово', 'Fertig', 'تم', '完了', 'Terminé', 'Listo', 'Concluído', 'पूर्ण', '完成'];
+
+/** Rendered width of the header the layout asks for (mirrors the styles in DrawingEditor). */
+const renderedHeaderWidth = ({ fontScale, doneLabel, inlineTools, recording }, layout) => {
+    const { DRAWING_HEADER_BUTTON: button, DRAWING_HEADER_GAP: gap, DRAWING_HEADER_PADDING: padding } = headerLayout;
+    const fixed = inlineTools ? 4 : 5; // ✕, Undo, Redo, ⌃, AI
+    const actions = layout.actionsInHeader ? 4 + (recording ? 2 : 0) : 0;
+    const icons = fixed + actions;
+    const done = layout.labelDone
+        ? 40 + require('../.test-build/uxAudit/utils/toolbarLayout.js').estimateLabelWidth(doneLabel, 15 * Math.max(1, fontScale))
+        : button;
+    // Children: icons, spacer, Done.
+    return 2 * padding + icons * button + done + (icons + 1) * gap;
+};
+
+test('drawing header: Close and Done always fit, 320–900dp, large text, every language', () => {
+    for (let width = 320; width <= 900; width += 1) {
+        for (const fontScale of [0.85, 1, 1.3, 2]) {
+            for (const doneLabel of doneLabels) {
+                for (const recording of [false, true]) {
+                    const input = { width, fontScale, doneLabel, inlineTools: false, recording };
+                    const layout = headerLayout.drawingHeaderLayout(input);
+                    assert.ok(
+                        renderedHeaderWidth(input, layout) <= width,
+                        `overflow at ${width}dp, font ×${fontScale}, "${doneLabel}", recording ${recording}`,
+                    );
+                }
+            }
+        }
+    }
+    assert.ok(headerLayout.drawingHeaderMinWidth() <= 320);
+});
+
+test('drawing header: a 411dp phone moves the actions to the tool row; a tablet keeps them', () => {
+    const phone = headerLayout.drawingHeaderLayout({ width: 411, fontScale: 1, doneLabel: 'Done', inlineTools: false, recording: true });
+    assert.deepStrictEqual(phone, { actionsInHeader: false, labelDone: true });
+    const tablet = headerLayout.drawingHeaderLayout({ width: 800, fontScale: 1, doneLabel: 'Готово', inlineTools: false, recording: true });
+    assert.deepStrictEqual(tablet, { actionsInHeader: true, labelDone: true });
+    // At 320dp with 200% text the word no longer fits next to the fixed buttons: ✓ instead.
+    const tiny = headerLayout.drawingHeaderLayout({ width: 320, fontScale: 2, doneLabel: 'Terminé', inlineTools: false, recording: true });
+    assert.deepStrictEqual(tiny, { actionsInHeader: false, labelDone: false });
+    // Inline tools (≥1250dp) always keep the actions in the header.
+    assert.strictEqual(headerLayout.drawingHeaderLayout({ width: 1300, fontScale: 1, doneLabel: 'Done', inlineTools: true, recording: true }).actionsInHeader, true);
+});
+
+// 2026-12-18 tablet run: at 617dp portrait the tool row scrolled with no sign of
+// it and the palette was cut off at the edge. 600–850dp tablets now split it in two.
+const toolRow = require('../.test-build/uxAudit/drawing/drawingToolRowLayout.js');
+
+test('drawing tool row: every tool and colour is on screen on 600–850dp tablets', () => {
+    // Mirrors the styles in DrawingEditor (toolButton, sizeButton, swatchButton, paletteDivider, toolRowContent).
+    assert.strictEqual(toolRow.SINGLE_ROW_WIDTH, 16 + 9 * 40 + 11 * 36 + 3 * 13 + 22 * 2);
+    for (let width = 600; width <= 1400; width += 1) {
+        const { twoRows } = toolRow.drawingToolRowLayout({ width, tablet: true });
+        const widest = twoRows ? Math.max(toolRow.TOOLS_ROW_WIDTH, toolRow.OPTIONS_ROW_WIDTH) : toolRow.SINGLE_ROW_WIDTH;
+        assert.ok(widest <= width, `cut off at ${width}dp`);
+        // Two rows only where one does not fit: wide tablets keep the single row.
+        assert.strictEqual(twoRows, width < toolRow.SINGLE_ROW_WIDTH, `${width}dp`);
+    }
+    // 600 and 700dp portrait split; the same tablets in landscape (≥ 960dp) keep one row.
+    assert.strictEqual(toolRow.drawingToolRowLayout({ width: 600, tablet: true }).twoRows, true);
+    assert.strictEqual(toolRow.drawingToolRowLayout({ width: 700, tablet: true }).twoRows, true);
+    assert.strictEqual(toolRow.drawingToolRowLayout({ width: 960, tablet: true }).twoRows, false);
+    // Phones keep the one scrolling row, portrait and landscape.
+    for (const width of [320, 360, 411, 430, 800, 900]) {
+        assert.strictEqual(toolRow.drawingToolRowLayout({ width, tablet: false }).twoRows, false, `${width}dp phone`);
+    }
+});
+
+test('drawing tool row: the styles the layout counts have not changed', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../src/drawing/DrawingEditor.tsx'), 'utf8');
+    assert.match(src, /toolButton: \{ width: 40,/);
+    assert.match(src, /sizeButton: \{ width: 36,/);
+    assert.match(src, /swatchButton: \{ width: 36,/);
+    assert.match(src, /paletteDivider: \{ width: StyleSheet\.hairlineWidth, height: 26, backgroundColor: colors\.border, marginHorizontal: 6 \}/);
+    assert.match(src, /toolRowContent: \{[^}]*paddingHorizontal: 8, gap: 2 \}/);
+});
+
+test('an exactly-600dp window that arrives as 599.99997dp still counts as a tablet', () => {
+    const { isTabletWindow } = require('../.test-build/uxAudit/utils/tabletWindow.js');
+    assert.strictEqual(isTabletWindow(1080 / 1.8000001, 2340 / 1.8000001), true);
+    assert.strictEqual(isTabletWindow(600, 960), true);
+    assert.strictEqual(isTabletWindow(599, 960), false);
+    assert.strictEqual(isTabletWindow(411, 891), false);
+});
+
+// 2026-12-18: a drawing opened by a link while the app was on the list sometimes took
+// no strokes: the native ink layer's config was sent before its view was mounted and lost.
+test('native ink layer config is retried until the view takes it', async () => {
+    const { createNativeLayerSync } = require('../.test-build/uxAudit/drawing/nativeLayerSync.js');
+    const timers = [];
+    const logs = [];
+    let calls = 0;
+    let failUntil = 2;
+    const sync = createNativeLayerSync(() => {
+        calls += 1;
+        return calls <= failUntil ? Promise.reject(new Error('Unable to find the view')) : Promise.resolve();
+    }, { delays: [10, 20, 30], schedule: (run, ms) => { timers.push({ run, ms }); return timers.length; }, unschedule: () => undefined, log: (m) => logs.push(m) });
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    sync.push();
+    await flush();
+    assert.strictEqual(timers.length, 1);
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(timers.length, 1);
+    assert.strictEqual(timers[0].ms, 20);
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(calls, 3);
+    assert.strictEqual(timers.length, 0);
+    assert.ok(logs.some((m) => m.includes('after 2 failed')));
+
+    // A newer push supersedes a pending retry; cancel drops it.
+    calls = 0; failUntil = 99;
+    sync.push();
+    await flush();
+    const stale = timers.shift();
+    sync.push();
+    await flush();
+    stale.run();
+    assert.strictEqual(calls, 2);
+    sync.cancel();
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(calls, 2);
+
+    // Gives up after the last delay; nothing to send means nothing to retry.
+    const quiet = createNativeLayerSync(() => null, { schedule: () => assert.fail('no retry') });
+    quiet.push();
+    const doomed = createNativeLayerSync(() => Promise.reject(new Error('x')), { delays: [1], schedule: (run) => { timers.push({ run }); return 1; }, log: (m) => logs.push(m) });
+    doomed.push();
+    await flush();
+    timers.shift().run();
+    await flush();
+    assert.strictEqual(timers.length, 0);
+    assert.ok(logs.some((m) => m.includes('gave up after 2 attempts')));
+});

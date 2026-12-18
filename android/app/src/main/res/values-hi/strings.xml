@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">रिकॉर्डिंग</string>
   <string name="transcription_notification_channel">टेक्स्ट में बदलना</string>
   <string name="transcription_notification_title">नोट को टेक्स्ट में बदला जा रहा है…</string>
+  <string name="shortcut_ink_short">हस्तलेख</string>
+  <string name="shortcut_ink_long">हाथ से लिखा नोट</string>
 </resources>

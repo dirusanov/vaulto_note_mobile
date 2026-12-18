@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">録音</string>
   <string name="transcription_notification_channel">文字起こし</string>
   <string name="transcription_notification_title">メモを文字起こし中…</string>
+  <string name="shortcut_ink_short">手書き</string>
+  <string name="shortcut_ink_long">手書きメモ</string>
 </resources>

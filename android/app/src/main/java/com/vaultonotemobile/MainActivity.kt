@@ -24,9 +24,16 @@ class MainActivity : ReactActivity() {
     SplashScreenManager.registerOnActivity(this)
     // @generated end expo-splashscreen
     applyOrientationPolicy(resources.configuration)
+    // The link that created this activity, for the React root started below
+    // (also when the process was already running: launcher shortcuts clear the task).
+    // A recreated activity (font size, display size or language changed) carries
+    // the same intent again: it was delivered already, so it must not reopen a
+    // drawing or import the shared file a second time.
+    val freshLaunch = savedInstanceState == null
+    if (freshLaunch) LaunchLinkStore.capture(intent)
     super.onCreate(null)
     // "Share -> Vaulto" that cold-started the app.
-    ShareIntentStore.capture(applicationContext, intent)
+    if (freshLaunch) ShareIntentStore.capture(applicationContext, intent)
   }
 
   // Folding, unfolding and window resizes arrive here (smallestScreenSize is in

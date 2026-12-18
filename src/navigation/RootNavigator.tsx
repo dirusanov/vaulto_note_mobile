@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
-import { Linking } from 'react-native';
-import { DefaultTheme, DarkTheme, NavigationContainer, NavigationState } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { Linking, NativeModules, Platform } from 'react-native';
+import { DefaultTheme, DarkTheme, NavigationContainer, NavigationContainerRef, NavigationState } from '@react-navigation/native';
 import { AppNavigator } from './AppNavigator';
 import { colors } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
@@ -20,6 +20,12 @@ import '../services/recordingPriority';
 let lastNavigationState: NavigationState | undefined;
 // The launch link is handled once, not again when a theme change remounts this.
 let initialUrlHandled = false;
+// Android: the link that created the current activity, handed out once per activity.
+// A launcher shortcut recreates the activity in the running process (CLEAR_TASK), and
+// getInitialURL above would not be read again for it.
+const takeLaunchUrl = Platform.OS === 'android'
+    ? (NativeModules.VaultoShareIntent as { takeLaunchUrl?: () => Promise<string | null> } | undefined)?.takeLaunchUrl
+    : undefined;
 
 export const RootNavigator = () => {
     const { scheme } = useTheme();
@@ -38,9 +44,29 @@ export const RootNavigator = () => {
         },
     };
 
+    // When Android recreates the activity in the running process (a launcher shortcut
+    // clears the task), the new root mounts before the old one unmounts. A plain
+    // `ref={setNavigation}` would then be reset to null by the old container, and links,
+    // shares and notification taps would wait forever for a navigator. Only the
+    // container that set the shared ref may clear it.
+    const ownNavigation = useRef<NavigationContainerRef<any> | null>(null);
+    const setNavigation = useCallback((value: NavigationContainerRef<any> | null) => {
+        if (value) {
+            ownNavigation.current = value;
+            (navigationRef as { current: unknown }).current = value;
+        } else {
+            if (navigationRef.current === ownNavigation.current) {
+                (navigationRef as { current: unknown }).current = null;
+            }
+            ownNavigation.current = null;
+        }
+    }, []);
+
     // Widget, Quick Settings tile and notification taps arrive as deep links.
     useEffect(() => {
-        if (!initialUrlHandled) {
+        if (takeLaunchUrl) {
+            void takeLaunchUrl().then(handleDeepLink).catch(() => undefined);
+        } else if (!initialUrlHandled) {
             initialUrlHandled = true;
             void Linking.getInitialURL().then(handleDeepLink).catch(() => undefined);
         }
@@ -62,7 +88,7 @@ export const RootNavigator = () => {
 
     return (
         <NavigationContainer
-            ref={navigationRef}
+            ref={setNavigation}
             theme={theme}
             initialState={lastNavigationState}
             onReady={flushPendingDeepLink}

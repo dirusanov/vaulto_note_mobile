@@ -6,6 +6,7 @@ import {
     Platform,
     Pressable,
     ScrollView,
+    StatusBar,
     StyleSheet,
     Text,
     TextInput,
@@ -34,7 +35,7 @@ import { InkImage, InkText } from './ink';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
 import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
-import { StoredDrawingPrefs, loadDrawingPrefs, saveDrawingPrefs } from './drawingPrefs';
+import { StoredDrawingPrefs, getInkAiHintSeen, loadDrawingPrefs, markStylusSeenEver, saveDrawingPrefs, setInkAiHintSeen } from './drawingPrefs';
 import { PaperPicker } from './PaperPicker';
 import { pushRecentColor } from './colorMath';
 import { measureText } from './textLayout';
@@ -43,8 +44,12 @@ import { ensureModel, recognitionAvailable, recognizeDrawing, recognizeLines } f
 import { appAlert } from '../components/AppAlert';
 import { getErrorMessage } from '../utils/errorMessage';
 import { UsageLimitError } from '../utils/aiLimitState';
+import { isOnDeviceAI } from '../services/AIService';
 import { InkAssistantSheet } from './InkAssistantSheet';
 import { useInkAssistant } from './useInkAssistant';
+import { drawingHeaderLayout } from './drawingHeaderLayout';
+import { drawingToolRowLayout } from './drawingToolRowLayout';
+import { isTabletWindow } from '../utils/tabletWindow';
 
 type Props = {
     visible: boolean;
@@ -255,10 +260,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const { width, height, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const headerWidth = width - insets.left - insets.right;
-    // Keep the save action visible as tools appear or the user enlarges text.
-    const compactDone = headerWidth < 440 || fontScale > 1.4;
-    const settingsInToolRow = headerWidth < 360;
-    const isTablet = Math.min(width, height) >= 600;
+    const isTablet = isTabletWindow(width, height);
     /**
      * Wide enough for the tools to sit in the header row itself, next to the
      * header's own buttons (share, and record + listen where recording is offered:
@@ -266,6 +268,19 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
      * bar does not jump between layouts after the first recording).
      */
     const inlineTools = headerWidth >= 1250 + (onRecordingFinish ? 2 : 0) * HEADER_BUTTON_WIDTH;
+    // Close and Done always stay in the header: the other actions move to the row
+    // under it when the buttons do not fit (counted, not a fixed width threshold).
+    const headerLayout = drawingHeaderLayout({
+        width: headerWidth,
+        fontScale,
+        doneLabel: t('drawing.done', 'Done'),
+        inlineTools,
+        recording: !!onRecordingFinish,
+    });
+    const compactDone = !headerLayout.labelDone;
+    const settingsInToolRow = !headerLayout.actionsInHeader;
+    // A 600–850dp tablet puts the options in a second row instead of cutting the palette off.
+    const toolRowSplit = !inlineTools && drawingToolRowLayout({ width: headerWidth, tablet: isTablet }).twoRows;
     const dark = isDarkScheme();
 
     // A drawing parked by a theme remount (see parkedDrawing) reopens here with
@@ -868,6 +883,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             if (!seen) {
                 // First pen contact: switch to pen-only drawing (palm rejection).
                 setStylusOnly(true);
+                markStylusSeenEver();
             }
             return true;
         });
@@ -1083,6 +1099,10 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     closeRef.current = handleClose;
     const handleShow = useCallback(() => {
         windowShown.current = true;
+        // The modal is its own window on Android and its status bar icons do not
+        // follow the app's theme: set them now that the window exists (StatusBar
+        // styles every open window). The app's <StatusBar> skips unchanged values.
+        StatusBar.setBarStyle(isDarkScheme() ? 'light-content' : 'dark-content');
         if (askOnShow.current) {
             askOnShow.current = false;
             closeRef.current();
@@ -1364,7 +1384,46 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         closePopover();
         setListening(false);
         setAiOpen(true);
+        dismissAiHint();
     };
+
+    // Once, on the first drawing where the assistant can change the page: how
+    // to use it. Without this the ✨ button is easy to miss entirely.
+    const [aiHint, setAiHint] = useState(false);
+    useEffect(() => {
+        if (!open || aiOnDeviceOnly) return;
+        let cancelled = false;
+        // Not when the phone's own model answers (device-only AI): it cannot tidy up the page.
+        void Promise.all([getInkAiHintSeen(), isOnDeviceAI().catch(() => true)]).then(([seen, local]) => {
+            if (!cancelled && !seen && !local) setAiHint(true);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, aiOnDeviceOnly]);
+    const dismissAiHint = () => {
+        if (!aiHint) return;
+        setAiHint(false);
+        void setInkAiHintSeen();
+    };
+
+    // The phone's own model reads the handwriting but cannot change the page;
+    // the panel says so instead of quietly not drawing.
+    const [aiOnDevice, setAiOnDevice] = useState(!!aiOnDeviceOnly);
+    useEffect(() => {
+        if (!open) return;
+        if (aiOnDeviceOnly) {
+            setAiOnDevice(true);
+            return;
+        }
+        let cancelled = false;
+        void isOnDeviceAI().then((local) => {
+            if (!cancelled) setAiOnDevice(local);
+        }).catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [open, aiOnDeviceOnly]);
 
     const inputAndPaperButtons = (
         <>
@@ -1444,23 +1503,23 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         </>
     );
 
-    const toolBarContent = activeTool === 'lasso'
-        ? (
-            <>
-                {toolButtons}
-                <View style={styles.paletteDivider} />
-                {recolorButtons}
-            </>
-        )
+    // The active tool's options: what the lasso's swatches recolour, or thickness and colour.
+    const toolOptions = activeTool === 'lasso'
+        ? recolorButtons
         : (
             <>
-                {toolButtons}
-                <View style={styles.paletteDivider} />
                 {sizeButtons}
                 <View style={styles.paletteDivider} />
                 {colorButtons}
             </>
         );
+    const toolBarContent = (
+        <>
+            {toolButtons}
+            <View style={styles.paletteDivider} />
+            {toolOptions}
+        </>
+    );
 
     const playerBar = listening && (
         <View style={styles.selectionBar}>
@@ -1612,16 +1671,24 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             <TouchableOpacity onPress={handleDone} style={[compactDone ? styles.headerButton : styles.doneButton, { backgroundColor: colors.primary }]} accessibilityRole="button" accessibilityLabel={t('a11y.done', 'Done')}>
                                 {compactDone
                                     ? <MaterialIcons name="check" size={24} color={colors.onPrimary} />
-                                    : <Text style={[styles.doneText, { color: colors.onPrimary }]}>{t('drawing.done', 'Done')}</Text>}
+                                    : <Text numberOfLines={1} style={[styles.doneText, { color: colors.onPrimary }]}>{t('drawing.done', 'Done')}</Text>}
                             </TouchableOpacity>
                         </View>
 
-                        {!inlineTools && !toolsHidden && (
-                            // Docked above the canvas, never over it.
+                        {!inlineTools && (!toolsHidden || settingsInToolRow) && (
+                            // Docked above the canvas, never over it. With the tools hidden it
+                            // still carries the actions the header has no room for.
                             <View style={[styles.toolRow, { borderBottomColor: colors.border }]}>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRowContent} keyboardShouldPersistTaps="handled">
                                     {settingsInToolRow && inputAndPaperButtons}
-                                    {toolBarContent}
+                                    {!toolsHidden && (toolRowSplit ? toolButtons : toolBarContent)}
+                                </ScrollView>
+                            </View>
+                        )}
+                        {toolRowSplit && !toolsHidden && (
+                            <View style={[styles.toolRow, { borderBottomColor: colors.border }]}>
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRowContent} keyboardShouldPersistTaps="handled">
+                                    {toolOptions}
                                 </ScrollView>
                             </View>
                         )}
@@ -1705,6 +1772,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                     onClose={() => setAiOpen(false)}
                                     canTakeBack={assistant.canTakeBack}
                                     onTakeBack={assistant.takeBack}
+                                    onDevice={aiOnDevice}
                                     autoListen
                                 />
                             )}
@@ -1718,6 +1786,26 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             )}
                             {popoverView}
                         </View>
+                        {/* Below the canvas, not over it: the native ink layer takes touches there. Below, not
+                            above: the page is drawn from its top edge, so the canvas only grows or shrinks
+                            at the bottom when the hint comes and goes, and the ink stays where it is. */}
+                        {aiHint && !aiOpen && !textEdit && (
+                            <View style={[styles.aiHint, { borderTopColor: colors.border }]}>
+                                <MaterialCommunityIcons name="creation" size={20} color={colors.primary} />
+                                <Text style={[styles.aiHintText, { color: colors.text }]}>
+                                    {t('drawing.aiHint', 'Circle your writing with the lasso and tap ✨: AI solves, checks, tidies up or translates it.')}
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={dismissAiHint}
+                                    style={styles.aiHintClose}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('a11y.close', 'Close')}
+                                    hitSlop={8}
+                                >
+                                    <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                            </View>
+                        )}
                     </SafeAreaView>
                     </ModalSafeAreaProvider>
                 </GestureHandlerRootView>
@@ -1801,6 +1889,17 @@ const styles = createStyles(() => ({
         backgroundColor: 'rgba(0,0,0,0.72)',
     },
     tipText: { color: '#FFFFFF', fontSize: 14, fontWeight: '500', textAlign: 'center' },
+    aiHint: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingStart: 14,
+        paddingEnd: 6,
+        paddingVertical: 6,
+        borderTopWidth: StyleSheet.hairlineWidth,
+    },
+    aiHintText: { flex: 1, fontSize: 14, lineHeight: 19 },
+    aiHintClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     modeButton: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, borderRadius: 12, paddingHorizontal: 10 },
     modeText: { fontSize: 14, fontWeight: '600' },
     sizeButton: { width: 36, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

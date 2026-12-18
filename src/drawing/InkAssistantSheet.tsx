@@ -36,6 +36,8 @@ type Props = {
     onTakeBack: (turnId: number) => void;
     /** Start listening as soon as the panel opens: say it, stop talking, done. */
     autoListen?: boolean;
+    /** Answered by the model on the phone: it reads the handwriting but cannot change the page. */
+    onDevice?: boolean;
 };
 
 type MicState = 'idle' | 'recording' | 'transcribing';
@@ -67,7 +69,7 @@ const levelOf = (db: number) => Math.min(1, Math.max(0, (db + 55) / 55));
  * in view above it. Say or type anything; ready-made requests for a start.
  */
 export const InkAssistantSheet: React.FC<Props> = ({
-    turns, busy, hasSelection, micBusy, keyboardInset, onAsk, onCancel, onClose, canTakeBack, onTakeBack, autoListen,
+    turns, busy, hasSelection, micBusy, keyboardInset, onAsk, onCancel, onClose, canTakeBack, onTakeBack, autoListen, onDevice,
 }) => {
     const { t } = useTranslation();
     const [text, setText] = useState('');
@@ -99,21 +101,22 @@ export const InkAssistantSheet: React.FC<Props> = ({
     const liveTextRef = useRef('');
     liveTextRef.current = liveText;
 
-    const suggestions = hasSelection
+    // On the device nothing is drawn, so requests that only make sense as ink are left out.
+    const suggestions = (hasSelection
         ? [
             t('drawing.ai.suggest.explain', 'Explain this'),
             t('drawing.ai.suggest.solve', 'Solve it'),
             t('drawing.ai.suggest.fix', 'Check for mistakes'),
-            t('drawing.ai.suggest.neat', 'Make it neat'),
+            !onDevice && t('drawing.ai.suggest.neat', 'Make it neat'),
             t('drawing.ai.suggest.translate', 'Translate to English'),
         ]
         : [
             t('drawing.ai.suggest.notes', 'Take notes from this page'),
             t('drawing.ai.suggest.fix', 'Check for mistakes'),
             t('drawing.ai.suggest.tasks', 'Make a task list'),
-            t('drawing.ai.suggest.finish', 'Finish the drawing'),
+            !onDevice && t('drawing.ai.suggest.finish', 'Finish the drawing'),
             t('drawing.ai.suggest.read', 'Type out what is written'),
-        ];
+        ]).filter((label): label is string => !!label);
 
     const send = useCallback((value: string) => {
         const request = value.trim();
@@ -321,6 +324,14 @@ export const InkAssistantSheet: React.FC<Props> = ({
                     <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
                 </TouchableOpacity>
             </View>
+            {onDevice && (
+                <View style={styles.deviceRow}>
+                    <MaterialCommunityIcons name="cellphone-lock" size={16} color={colors.textSecondary} />
+                    <Text style={[styles.deviceText, { color: colors.textSecondary }]}>
+                        {t('drawing.ai.onDevice', 'On the device: I read the handwriting but cannot draw.')}
+                    </Text>
+                </View>
+            )}
 
             <ScrollView ref={scrollRef} style={styles.turns} contentContainerStyle={styles.turnsContent} keyboardShouldPersistTaps="handled">
                 {turns.length === 0 && !busy && (
@@ -476,6 +487,8 @@ const styles = createStyles(() => ({
     },
     header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4 },
     scope: { flex: 1, fontSize: 13 },
+    deviceRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingStart: 4, paddingBottom: 4 },
+    deviceText: { flexShrink: 1, fontSize: 13, lineHeight: 18 },
     iconButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
     turns: { flexGrow: 0 },
     turnsContent: { paddingVertical: 4, gap: 6 },

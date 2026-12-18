@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">التسجيل</string>
   <string name="transcription_notification_channel">التفريغ النصي</string>
   <string name="transcription_notification_title">جارٍ تفريغ الملاحظة…</string>
+  <string name="shortcut_ink_short">بخط اليد</string>
+  <string name="shortcut_ink_long">ملاحظة بخط اليد</string>
 </resources>

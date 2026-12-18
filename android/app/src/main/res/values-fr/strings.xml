@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">Enregistrement</string>
   <string name="transcription_notification_channel">Transcription</string>
   <string name="transcription_notification_title">Transcription de la note…</string>
+  <string name="shortcut_ink_short">Manuscrit</string>
+  <string name="shortcut_ink_long">Note manuscrite</string>
 </resources>

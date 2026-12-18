@@ -10,4 +10,6 @@
   <string name="recording_notification_channel">Aufnahme</string>
   <string name="transcription_notification_channel">Transkription</string>
   <string name="transcription_notification_title">Notiz wird transkribiert…</string>
+  <string name="shortcut_ink_short">Handschrift</string>
+  <string name="shortcut_ink_long">Handschriftliche Notiz</string>
 </resources>

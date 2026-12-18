@@ -186,6 +186,40 @@ object ShareIntentStore {
     }
 }
 
+/**
+ * The deep link (`vaultonote://…`) that created MainActivity, handed to JS once.
+ *
+ * `Linking.getInitialURL()` is only read when the JS app starts, and `onNewIntent`
+ * only fires when the running activity is reused. A launcher shortcut starts the
+ * app with FLAG_ACTIVITY_CLEAR_TASK (Android adds it to every manifest shortcut),
+ * so while the app is in the background the activity is destroyed and created
+ * again in the same process: neither path saw that link and the list opened
+ * instead of the shortcut's screen. Every new React root takes the link from
+ * here, so a cold start, a recreated activity and a theme remount (nothing to
+ * take) each act on it at most once.
+ */
+object LaunchLinkStore {
+    @Volatile private var pending: String? = null
+
+    /** Called before the React root of a new MainActivity starts. */
+    @Synchronized
+    fun capture(intent: Intent?) {
+        pending = null
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return
+        // Reopened from Recents after the process died: Android replays the
+        // link that was already followed.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        pending = intent.dataString
+    }
+
+    @Synchronized
+    fun take(): String? {
+        val value = pending
+        pending = null
+        return value
+    }
+}
+
 class ShareIntentModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
@@ -223,6 +257,12 @@ class ShareIntentModule(private val reactContext: ReactApplicationContext) :
         } catch (error: Exception) {
             promise.reject("share_orphans", error)
         }
+    }
+
+    /** The deep link that created the current activity (once), or null. */
+    @ReactMethod
+    fun takeLaunchUrl(promise: Promise) {
+        promise.resolve(LaunchLinkStore.take())
     }
 
     // Required by NativeEventEmitter on the JS side.

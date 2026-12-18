@@ -12,4 +12,6 @@
   <string name="recording_notification_channel">Recording</string>
   <string name="transcription_notification_channel">Transcription</string>
   <string name="transcription_notification_title">Transcribing note…</string>
+  <string name="shortcut_ink_short">Handwriting</string>
+  <string name="shortcut_ink_long">Handwritten note</string>
 </resources>
