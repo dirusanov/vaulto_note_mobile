@@ -22,6 +22,8 @@ import {
     migrateGuestData,
     registerResyncCallback,
     setNoteAudioSyncState,
+    getSyncStampLocal,
+    updateSyncStateLocal,
 } from './DatabaseService';
 import { AudioService } from './AudioService';
 import { audioSyncMimeType } from '../utils/audioFormat';
@@ -500,11 +502,10 @@ class SyncService {
                 if (!server || local.dirty) continue;
                 if ((local.version ?? 0) >= (server.version ?? 0)) continue;
 
-                await saveNoteLocal(this.currentUserId, {
-                    ...local,
+                // Only the version, and only if the note was not edited meanwhile.
+                await updateSyncStateLocal(this.currentUserId, 'notes', local.id, {
                     version: server.version,
-                    server_updated_at: server.updated_at,
-                });
+                }, local.updated_at ?? null);
             }
         }
 
@@ -522,11 +523,9 @@ class SyncService {
                 if (!server || local.dirty) continue;
                 if ((local.version ?? 0) >= (server.version ?? 0)) continue;
 
-                await saveImprovementLocal(this.currentUserId, {
-                    ...local,
+                await updateSyncStateLocal(this.currentUserId, 'note_improvements', local.id, {
                     version: server.version,
-                    server_updated_at: server.updated_at,
-                });
+                }, local.updated_at ?? null);
             }
         }
     }
@@ -577,6 +576,7 @@ class SyncService {
 
         console.log(`[SyncService] Starting sync for user ${this.currentUserId}. Reason: ${reason}`);
         this.isSyncing = true;
+        let changedDuringSync = false;
         // Stamp the generation the ciphertext was produced under. Plaintext
         // (local mode) is epoch 0; encrypted writes carry the current key epoch.
         const outgoingEncEpoch = getCryptoMode() === 'e2ee' ? this.currentKeyEpoch : 0;
@@ -598,6 +598,13 @@ class SyncService {
                 })
                 : [];
             const hasLocalNotes = allNotes.some((n) => shouldSyncNote(n));
+            // updated_at of every row as this pass read it. The pass awaits the
+            // network and the crypto for a long time; a row whose stamp moved
+            // meanwhile was edited here (typing, a transcript arriving) and its
+            // snapshot must never be written back over it.
+            const noteStamps = new Map<string, string | null>(
+                allNotes.map((n) => [n.id, n.updated_at ?? null]),
+            );
 
             // 2. Prepare changes for server
             const changes: SyncChangeRequest[] = [];
@@ -800,7 +807,7 @@ class SyncService {
                 const safeIncoming = Array.from(uniqueIncoming.values()).filter(
                     (note) => !retryableNoteConflictIds.has(note.id),
                 );
-                const res = await this.applyServerChanges(safeIncoming, !uploadLocalChanges);
+                const res = await this.applyServerChanges(safeIncoming, !uploadLocalChanges, noteStamps);
                 deferredSeqs.push(...res.deferredSeqs);
             }
 
@@ -851,10 +858,10 @@ class SyncService {
                     Date.now(),
                     conflict.server_updated_at ?? serverNote?.updated_at,
                 );
-                await saveNoteLocal(this.currentUserId, {
-                    ...local,
+                // Bookkeeping only: the stored text may be newer than the copy
+                // this pass sent, and it is what the retry must carry.
+                await updateSyncStateLocal(this.currentUserId, 'notes', conflict.id, {
                     version: serverVersion,
-                    server_updated_at: conflict.server_updated_at ?? serverNote?.updated_at ?? local.server_updated_at,
                     updated_at: retryTimestamp,
                     dirty: true,
                     synced: 0,
@@ -872,10 +879,8 @@ class SyncService {
                     Date.now(),
                     conflict.server_updated_at ?? serverImprovement?.updated_at,
                 );
-                await saveImprovementLocal(this.currentUserId, {
-                    ...local,
+                await updateSyncStateLocal(this.currentUserId, 'note_improvements', conflict.id, {
                     version: serverVersion,
-                    server_updated_at: conflict.server_updated_at ?? serverImprovement?.updated_at ?? local.server_updated_at,
                     updated_at: retryTimestamp,
                     dirty: true,
                     synced: 0,
@@ -897,13 +902,11 @@ class SyncService {
 
                 if (local.pending_server_delete) {
                     if (serverNote && !serverConfirmedDelete) continue;
-                    await saveNoteLocal(this.currentUserId, {
-                        ...local,
+                    await updateSyncStateLocal(this.currentUserId, 'notes', local.id, {
                         pending_server_delete: false,
                         dirty: false,
                         synced: 0,
                         deleted: false,
-                        pending_delete: false,
                     });
                     continue;
                 }
@@ -913,13 +916,22 @@ class SyncService {
                 } else {
                     // Clear dirty regardless of whether server echoed the note back.
                     // If the server didn't return a conflict, the change was accepted.
-                    await saveNoteLocal(this.currentUserId, {
-                        ...local,
+                    // Only if the note was not edited since this pass read it:
+                    // a newer edit stays dirty (on the new base version) and
+                    // goes up with the next pass.
+                    const acceptedVersion = serverNote?.version ?? Math.max(local.version ?? 0, change.base_version ?? 0) + 1;
+                    const acked = await updateSyncStateLocal(this.currentUserId, 'notes', local.id, {
                         dirty: false,
                         synced: 1,
-                        version: serverNote?.version ?? Math.max(local.version ?? 0, change.base_version ?? 0) + 1,
-                        server_updated_at: serverNote?.updated_at ?? local.server_updated_at,
-                    });
+                        version: acceptedVersion,
+                    }, noteStamps.get(local.id) ?? null);
+                    if (!acked) {
+                        await updateSyncStateLocal(this.currentUserId, 'notes', local.id, {
+                            version: acceptedVersion,
+                        });
+                        changedDuringSync = true;
+                        console.log(`[SyncService] Note ${local.id} changed during sync; keeping it for the next push.`);
+                    }
                 }
             }
 
@@ -930,13 +942,18 @@ class SyncService {
                     if (!processedImprovementIds.has(change.id)) continue;
                     const localImprovement = improvementMap.get(change.id);
                     if (!localImprovement || !this.currentUserId) continue;
-                    await saveImprovementLocal(this.currentUserId, {
-                        ...localImprovement,
+                    const acceptedVersion = incomingImprovements.find((imp) => imp.id === change.id)?.version ?? Math.max(localImprovement.version ?? 0, change.base_version ?? 0) + 1;
+                    const acked = await updateSyncStateLocal(this.currentUserId, 'note_improvements', change.id, {
                         dirty: false,
                         synced: 1,
-                        version: incomingImprovements.find((imp) => imp.id === change.id)?.version ?? Math.max(localImprovement.version ?? 0, change.base_version ?? 0) + 1,
-                        server_updated_at: incomingImprovements.find((imp) => imp.id === change.id)?.updated_at ?? localImprovement.server_updated_at,
-                    });
+                        version: acceptedVersion,
+                    }, localImprovement.updated_at ?? null);
+                    if (!acked) {
+                        await updateSyncStateLocal(this.currentUserId, 'note_improvements', change.id, {
+                            version: acceptedVersion,
+                        });
+                        changedDuringSync = true;
+                    }
                 }
             }
 
@@ -976,6 +993,12 @@ class SyncService {
             if (throwOnError) throw e;
         } finally {
             this.isSyncing = false;
+        }
+
+        // An edit made during the pass asked for a sync that was ignored as
+        // "already in progress"; send it now instead of waiting for the poll.
+        if (changedDuringSync) {
+            this.scheduleAutoSync();
         }
 
         // Audio blobs ride behind the text sync, outside the isSyncing critical
@@ -1328,6 +1351,7 @@ class SyncService {
     private async applyServerChanges(
         serverNotes: ServerNote[],
         preserveAllDirty = false,
+        stamps: Map<string, string | null> = new Map(),
     ): Promise<{ deferredSeqs: number[] }> {
         const deferredSeqs: number[] = [];
         if (!this.currentUserId) return { deferredSeqs };
@@ -1341,6 +1365,21 @@ class SyncService {
         let processed = 0;
         let skippedExpectedDecryptFailures = 0;
         const YIELD_EVERY = 20;
+        const userId = this.currentUserId;
+        // True when the local row was edited after this pass read it (the
+        // stamp the pass started from, else the copy read above). Its newer
+        // text must not be replaced by a merge built from the old copy; the
+        // server change is pulled again next pass, after the edit is pushed.
+        const editedMeanwhile = async (id: string, existing: Note | undefined): Promise<boolean> => {
+            if (!existing) return false;
+            const expected = stamps.has(id) ? stamps.get(id) ?? null : existing.updated_at ?? null;
+            const current = await getSyncStampLocal(userId, 'notes', id);
+            return current !== null && current !== (expected ?? '');
+        };
+        const deferEdited = (serverNote: ServerNote) => {
+            console.log(`[SyncService] Note ${serverNote.id} was edited during sync; applying the server copy later.`);
+            if (serverNote.server_seq != null) deferredSeqs.push(serverNote.server_seq);
+        };
 
         for (const serverNote of serverNotes) {
             const existing = localMap.get(serverNote.id);
@@ -1350,6 +1389,10 @@ class SyncService {
                 // edit, but still rebase its server metadata. In particular,
                 // learn about a remote audio blob so it can be downloaded
                 // before the account encryption mode changes.
+                if (await editedMeanwhile(serverNote.id, existing)) {
+                    deferEdited(serverNote);
+                    continue;
+                }
                 const serverHasAudio = !serverNote.deleted && !!serverNote.audio_available;
                 const keepLocalAudio = !!existing.audio_file_path;
                 await saveNoteLocal(this.currentUserId, {
@@ -1395,6 +1438,10 @@ class SyncService {
             }
 
             if (serverNote.deleted) {
+                if (await editedMeanwhile(serverNote.id, existing)) {
+                    deferEdited(serverNote);
+                    continue;
+                }
                 await hardDeleteNoteLocal(this.currentUserId, serverNote.id);
                 localMap.delete(serverNote.id);
                 continue;
@@ -1487,8 +1534,13 @@ class SyncService {
                         synced: 1,
                         dirty: false,
                     } as any;
+                    if (await editedMeanwhile(serverNote.id, existing)) {
+                        deferEdited(serverNote);
+                        continue;
+                    }
                     try {
                         await saveNoteLocal(this.currentUserId, placeholder, { throwOnError: true });
+                        stamps.set(serverNote.id, placeholder.updated_at ?? null);
                     } catch {
                         if (serverNote.server_seq != null) deferredSeqs.push(serverNote.server_seq);
                         continue;
@@ -1565,8 +1617,13 @@ class SyncService {
                 pending_server_delete: false,
             };
 
+            if (await editedMeanwhile(serverNote.id, existing)) {
+                deferEdited(serverNote);
+                continue;
+            }
             try {
                 await saveNoteLocal(this.currentUserId, merged, { throwOnError: true });
+                stamps.set(serverNote.id, merged.updated_at ?? null);
             } catch {
                 // Not stored locally: pull it again next time instead of letting
                 // the cursor move past it (the device would never get it otherwise).
