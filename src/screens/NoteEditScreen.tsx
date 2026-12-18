@@ -1604,10 +1604,26 @@ export const NoteEditScreen = () => {
     const scheduleOfflineOffer = useCallback(() => {
         offlineOfferPendingRef.current = false;
         if (offlineOfferTimerRef.current) clearTimeout(offlineOfferTimerRef.current);
-        offlineOfferTimerRef.current = setTimeout(() => {
+        let waits = 0;
+        const offerIfStillWaiting = async () => {
             offlineOfferTimerRef.current = null;
+            // The network is back and the queued recordings are being sent: wait
+            // for that (up to ~30 s) instead of offering beside the arriving text.
+            if (pendingRetryRunningRef.current && waits < 25) {
+                waits += 1;
+                offlineOfferTimerRef.current = setTimeout(() => { void offerIfStillWaiting(); }, 1200);
+                return;
+            }
+            // The text came after all: the offer would be beside the point now
+            // (not marked as shown, so a later offline recording still gets it).
+            const { userId: scopeUser, noteId: scopeNote } = pendingRetryScopeRef.current;
+            if (scopeUser && scopeNote) {
+                const waiting = await getPendingTranscriptions(scopeUser, scopeNote).catch(() => null);
+                if (waiting && waiting.length === 0) return;
+            }
             void offerOnDeviceTranscriptionRef.current?.('offline');
-        }, 1200);
+        };
+        offlineOfferTimerRef.current = setTimeout(() => { void offerIfStillWaiting(); }, 1200);
     }, []);
     useEffect(() => {
         const unsubscribe = NetInfo.addEventListener((state) => {
