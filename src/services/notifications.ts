@@ -4,7 +4,14 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
 import { handleDeepLink } from '../navigation/deepLinks';
-import { isSameTask, reconcileTaskReminders, type ReminderNoteState, type TaskReminderEntry } from '../utils/taskReminders';
+import {
+    isSameTask,
+    reconcileTaskReminders,
+    reminderDateFor,
+    REMINDER_MIN_LEAD_MS,
+    type ReminderNoteState,
+    type TaskReminderEntry,
+} from '../utils/taskReminders';
 
 const REMINDER_CHANNEL = 'reminders';
 const DIGEST_CHANNEL = 'digest';
@@ -12,8 +19,6 @@ const DIGEST_ID_KEY = 'vaulto_digest_notification_id';
 const DIGEST_ENABLED_KEY = 'vaulto_weekly_digest_enabled';
 /** Scheduled task reminders with their note and task, so they can be cancelled. */
 const TASK_REMINDERS_KEY = 'vaulto_task_reminders';
-/** Reminders without a time ring at 9:00 on their day. */
-const DEFAULT_REMINDER_HOUR = 9;
 
 Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -46,15 +51,6 @@ export const ensureNotificationPermission = async (): Promise<boolean> => {
     if (!current.canAskAgain) return false;
     const requested = await Notifications.requestPermissionsAsync();
     return requested.granted;
-};
-
-/** When a task reminder fires: its date at its time, or 9:00 that day. */
-export const reminderDateFor = (date: string, time?: string | null): Date | null => {
-    const [year, month, day] = date.split('-').map(Number);
-    if (!year || !month || !day) return null;
-    const [hours, minutes] = (time || '').split(':').map(Number);
-    const at = new Date(year, month - 1, day, Number.isFinite(hours) ? hours : DEFAULT_REMINDER_HOUR, Number.isFinite(minutes) ? minutes : 0, 0, 0);
-    return Number.isNaN(at.getTime()) ? null : at;
 };
 
 export type ReminderResult = { id: string; at: Date } | { error: 'permission' | 'past' | 'invalid' };
@@ -97,9 +93,10 @@ export const scheduleTaskReminder = async (task: {
     noteId?: string | null;
     userId?: string | null;
 }): Promise<ReminderResult> => {
-    const at = reminderDateFor(task.date, task.time);
+    const now = Date.now();
+    const at = reminderDateFor(task.date, task.time, now);
     if (!at) return { error: 'invalid' };
-    if (at.getTime() <= Date.now() + 30_000) return { error: 'past' };
+    if (at.getTime() <= now + REMINDER_MIN_LEAD_MS) return { error: 'past' };
     if (!(await ensureNotificationPermission())) return { error: 'permission' };
     const { noteId, userId } = task;
     return withRegistry(async (entries) => {

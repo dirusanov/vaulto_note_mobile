@@ -4262,7 +4262,8 @@ export const NoteEditScreen = () => {
         return task.time ? `${label}, ${task.time}` : label;
     }, [i18n.language]);
 
-    // A local notification at the task's time (9:00 if it has only a date);
+    // A local notification at the task's time (9:00 if it has only a date, or
+    // an hour from now if that is today and 9:00 has passed);
     // tapping it opens this note. Works offline, nothing leaves the phone.
     const handleRemindTask = useCallback(async (task: ExtractedTask): Promise<{ ok: boolean; message?: string }> => {
         if (!task.date) return { ok: false };
