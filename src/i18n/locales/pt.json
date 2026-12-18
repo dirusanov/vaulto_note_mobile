@@ -1371,7 +1371,17 @@
   "meeting": {
     "transcribing": "Transcrevendo a reunião: parte {{part}} de {{total}}",
     "summaryFailed": "Não foi possível escrever a ata. Você pode usar “Ata da reunião” no menu de IA depois.",
-    "title": "Reunião · {{date}}"
+    "title": "Reunião · {{date}}",
+    "partMissing": "[Parte {{parts}} ({{start}}–{{end}}) não transcrita: {{reason}}]",
+    "partsMissing": "[Partes {{parts}} ({{start}}–{{end}}) não transcritas: {{reason}}]",
+    "partHeading": "Parte {{parts}} ({{start}}–{{end}})",
+    "partsHeading": "Partes {{parts}} ({{start}}–{{end}})",
+    "missingReason": {
+      "limit": "sem minutos na nuvem",
+      "network": "sem conexão",
+      "model": "sem modelo de voz no telefone",
+      "error": "falha na transcrição"
+    }
   },
   "paywall": {
     "headline": "Grave sem olhar para o relógio",

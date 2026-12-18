@@ -86,6 +86,8 @@ import { forgetSilentRecording, markRecordingSilent, silentRecordingPaths } from
 import { currentLocalOwner } from '../utils/localOwner';
 import { enqueuePendingTranscription, getPendingTranscriptions, removePendingTranscription } from '../services/pendingTranscriptions';
 import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionResult } from '../services/meetingTranscription';
+import { getMeetingPartial, removeMeetingPartial, saveMeetingPart } from '../services/meetingPartialStore';
+import { applyMeetingPartial, completeMeetingPartial, type MeetingPartialNote } from '../services/meetingPartialFlow';
 import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, ON_DEVICE_MODEL_REQUIRED } from '../services/TranscriptionService';
 import { getCryptoMode } from '../crypto/encryption';
 import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal } from '../services/DatabaseService';
@@ -5985,8 +5987,12 @@ export const NoteEditScreen = () => {
         try {
             // Cloud parts go up three at a time; the phone's single speech model takes them in turn.
             const onDevice = onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive();
+            // Parts an earlier attempt transcribed are not sent (or billed) again.
+            const known = (await getMeetingPartial(recordingId).catch(() => null))?.parts;
             return await transcribeMeetingParts(segments, recordingId, encrypted, {
                 concurrency: onDevice ? 1 : MEETING_CLOUD_CONCURRENCY,
+                known,
+                onPartDone: (index, part) => saveMeetingPart(recordingId, segments.length, index, part),
                 exists: async (uri) => (await FileSystem.getInfoAsync(uri)).exists,
                 decrypt: (uri, prefix) => AudioService.readAudioFile(uri, prefix),
                 remove: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
@@ -6004,12 +6010,14 @@ export const NoteEditScreen = () => {
 
     // Kept in a ref so the recording flow, started from an older render, uses
     // the current note state when it writes the summary version.
-    const runMeetingSummaryRef = useRef<(transcript: string) => Promise<void>>(async () => undefined);
-    runMeetingSummaryRef.current = async (transcript: string) => {
+    // Written only from the complete meeting: notes from a text with holes would
+    // be wrong, and a second set once the rest came would be a duplicate version.
+    const runMeetingSummaryRef = useRef<(transcript: string, allowPrompt?: boolean) => Promise<void>>(async () => undefined);
+    runMeetingSummaryRef.current = async (transcript: string, allowPrompt = true) => {
         const option = aiOptions.find((item) => item.id === 'meeting')
             || DEFAULT_IMPROVEMENT_OPTIONS.find((item) => item.id === 'meeting');
         if (!option || !transcript.trim()) return;
-        const consentGranted = await requestPrivateAIConsent();
+        const consentGranted = await requestPrivateAIConsent(allowPrompt);
         if (!consentGranted) return;
         setTrackedIsAIProcessing(true);
         setActiveImprovementTask({
@@ -6025,12 +6033,29 @@ export const NoteEditScreen = () => {
                 haptics.success();
             }
         } catch (error: any) {
+            // A quiet retry (the rest of a meeting came later) does not pop errors.
+            if (!allowPrompt) { console.warn('[Meeting] Notes not written', error); return; }
             showPrettyQuotaNotification(error, getErrorMessage(error, t('meeting.summaryFailed', 'Could not write the meeting notes. You can run "Meeting notes" from the AI menu later.')));
         } finally {
             setTrackedIsAIProcessing(false);
             setActiveImprovementTask(null);
         }
     };
+
+    /** Words and writes for a meeting whose parts came back only in part (services/meetingPartialFlow). */
+    const meetingPartialNote = (): MeetingPartialNote => ({
+        marker: (label, reason) => t(label.several ? 'meeting.partsMissing' : 'meeting.partMissing',
+            label.several ? '[Parts {{parts}} ({{start}}–{{end}}) not transcribed — {{reason}}]' : '[Part {{parts}} ({{start}}–{{end}}) not transcribed — {{reason}}]',
+            { parts: label.parts, start: label.start, end: label.end, reason: t(`meeting.missingReason.${reason}`) }),
+        heading: (label) => t(label.several ? 'meeting.partsHeading' : 'meeting.partHeading',
+            label.several ? 'Parts {{parts}} ({{start}}–{{end}})' : 'Part {{parts}} ({{start}}–{{end}})',
+            { parts: label.parts, start: label.start, end: label.end }),
+        resolveVariant: (variantId) => (variantId === 'original' || visibleImprovements.some((item) => item.id === variantId) ? variantId : 'original'),
+        append: (variantId, text) => applyPlainTextToVariant(variantId, text),
+        rewrite: (variantId, build) => setVariantContentWithOptions(variantId, build, { persist: true, updateHistory: true }),
+        toHtml: markdownToTiptapHtml,
+        modelRequiredError: ON_DEVICE_MODEL_REQUIRED,
+    });
 
     /**
      * The "transcribe free on your device" suggestion matters only once cloud
@@ -6337,6 +6362,7 @@ export const NoteEditScreen = () => {
                 // Silence or a declined upload leaves the audio available for manual transcription.
                 await removePendingTranscription(ownerId, currentNoteId, voiceId);
             }
+            if (transcription.success && recording.meeting) void removeMeetingPartial(voiceId).catch(() => undefined);
 
             // Refresh profile to update balance in UI after deduction
             if (isTranscriptionSuccess) {
@@ -6431,6 +6457,19 @@ export const NoteEditScreen = () => {
             // Keep meeting parts for a restart until every attempted segment returned.
             if (meetingParts && (isTranscriptionSuccess || noSpeech || (!shouldTranscribe && !skippedOffline))) {
                 for (const segment of meetingParts) void AudioService.deleteAudioFile(segment).catch(() => undefined);
+            }
+
+            // Some parts of a meeting failed: the rest go in now, with a marker in
+            // place of the missing ones; those stay queued and fill it in later.
+            if (!isTranscriptionSuccess && recording.meeting && transcription.partial
+                && await applyMeetingPartial(voiceId, targetVariantId, transcription, recording.duration, meetingPartialNote()).catch((error) => {
+                    console.warn('[Meeting] Partial text not added', error);
+                    return false;
+                })) {
+                const status = targetVariantId === 'original' ? 'Added to Original' : 'Added to Improved';
+                setRecordingOutcomeStatus(voiceId, status);
+                showVoiceResultStatus(status, voiceId);
+                return;
             }
 
             // 4. STOP IF NO TEXT
@@ -7540,6 +7579,12 @@ export const NoteEditScreen = () => {
 
             if (!transcription.success) {
                 setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
+                const meetingResult = transcription as MeetingTranscriptionResult;
+                if (options.segments?.length && meetingResult.partial) {
+                    // The parts that came back this time go where their markers are.
+                    await applyMeetingPartial(targetRecording.id, options.variantId ?? activeVariantIdRef.current, meetingResult, targetRecording.duration, meetingPartialNote())
+                        .catch((error) => console.warn('[Meeting] Partial text not added', error));
+                }
                 if (!options.silent) {
                     if (transcription.error === ON_DEVICE_MODEL_REQUIRED) {
                         promptOnDeviceModelRequired();
@@ -7558,6 +7603,7 @@ export const NoteEditScreen = () => {
             const text = transcription.text.trim();
             if (!text) {
                 if (userId) await removePendingTranscription(userId, targetRecording.note_id, targetRecording.id);
+                if (options.segments?.length) await removeMeetingPartial(targetRecording.id).catch(() => undefined);
                 for (const segment of options.segments ?? []) await AudioService.deleteAudioFile(segment).catch(() => undefined);
                 const message = t('voice.noSpeechDetected', 'No speech · recording saved');
                 setRecordingOutcomeStatus(targetRecording.id, message);
@@ -7569,15 +7615,22 @@ export const NoteEditScreen = () => {
 
             // The note gets the words cleaned (not a meeting); the recording keeps them as heard.
             const noteText = options.segments?.length ? text : cleanDictationIfOn(text);
-            const shouldUseAgentModeForRetry = options.micMode !== 'force_text' && (retryAgentRoute === 'cloud'
+            // Part of the meeting is already in the note: the rest goes where its markers are.
+            const meetingFilled = !!options.segments?.length && await completeMeetingPartial(
+                targetRecording.id, transcription as MeetingTranscriptionResult, targetRecording.duration, meetingPartialNote(),
+            ).catch((error) => {
+                console.warn('[Meeting] Could not fill the missing parts in place', error);
+                return false;
+            });
+            const shouldUseAgentModeForRetry = !meetingFilled && options.micMode !== 'force_text' && (retryAgentRoute === 'cloud'
                 || (retryAgentRoute === 'device' && isDeviceAgentCandidate(text)));
             const requestedVariant = options.variantId ?? activeVariantIdRef.current;
             const targetVariantId = requestedVariant === 'original' || visibleImprovements.some((item) => item.id === requestedVariant)
                 ? requestedVariant : 'original';
-            const insertedEarly = !shouldUseAgentModeForRetry
+            const insertedEarly = meetingFilled || (!shouldUseAgentModeForRetry
                 ? await applyPlainTextToVariant(targetVariantId, noteText)
-                : await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, noteText);
-            if (insertedEarly && !shouldUseAgentModeForRetry) {
+                : await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, noteText));
+            if (insertedEarly && !shouldUseAgentModeForRetry && !meetingFilled) {
                 registerTranscribedInsertion(noteText);
             }
 
@@ -7605,6 +7658,7 @@ export const NoteEditScreen = () => {
 
             await removeAudioEmbedsForRecording(targetRecording.file_path);
             if (userId && localNoteId) await removePendingTranscription(userId, localNoteId, targetRecording.id);
+            if (options.segments?.length) await removeMeetingPartial(targetRecording.id).catch(() => undefined);
             for (const segment of options.segments ?? []) await FileSystem.deleteAsync(segment, { idempotent: true }).catch(() => undefined);
 
             if (!shouldUseAgentModeForRetry) {
@@ -7619,6 +7673,8 @@ export const NoteEditScreen = () => {
                 if (inserted && !insertedEarly) {
                     registerTranscribedInsertion(noteText);
                 }
+                // The whole meeting is there now: its notes are written from all of it.
+                if (inserted && options.segments?.length) void runMeetingSummaryRef.current(text, !options.silent);
                 return true;
             }
 
@@ -7744,6 +7800,7 @@ export const NoteEditScreen = () => {
                 await removePendingTranscription(userId, localNoteId, id);
             }
         }
+        void removeMeetingPartial(id).catch(() => undefined);
         await AudioService.deleteAudioFile(path);
 
         // Calculate new list state

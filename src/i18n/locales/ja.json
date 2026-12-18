@@ -1363,7 +1363,17 @@
   "meeting": {
     "transcribing": "会議を文字起こし中：{{total}} 中 {{part}}",
     "summaryFailed": "議事録を作成できませんでした。後で AI メニューの「議事録」から実行できます。",
-    "title": "会議 · {{date}}"
+    "title": "会議 · {{date}}",
+    "partMissing": "[パート {{parts}}（{{start}}–{{end}}）は未文字起こし — {{reason}}]",
+    "partsMissing": "[パート {{parts}}（{{start}}–{{end}}）は未文字起こし — {{reason}}]",
+    "partHeading": "パート {{parts}}（{{start}}–{{end}}）",
+    "partsHeading": "パート {{parts}}（{{start}}–{{end}}）",
+    "missingReason": {
+      "limit": "クラウドの残り時間がありません",
+      "network": "接続がありません",
+      "model": "端末に音声モデルがありません",
+      "error": "文字起こしに失敗しました"
+    }
   },
   "paywall": {
     "headline": "時間を気にせず録音しよう",
