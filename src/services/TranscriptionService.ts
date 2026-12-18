@@ -37,6 +37,7 @@ import { knownLanguages, misheardLanguage, retryLanguage } from '../utils/speech
 import { normalizeVocabulary, stripPromptEcho, stripWhisperHallucinations, toWhisperLanguages, vocabularyPrompt } from '../utils/whisperText';
 import { getLocales } from 'expo-localization';
 import { clearAiLimit, isLlmLimitReason, markAiLimitReached } from '../utils/aiLimitState';
+import { cleanChecklistMarkdown } from '../utils/checklistCleanup';
 
 const MAX_RETRIES = 3;
 const INITIAL_RETRY_DELAY = 2000; // 2 seconds
@@ -1240,7 +1241,11 @@ export async function processVoiceNote(
 
             return {
                 originalText: result.raw_note || transcriptText || '',
-                processedText: result.improved_markdown,
+                // A list the agent made may repeat items; it can also be a plan the
+                // user asked it to invent, so only repeats and empty items go here.
+                processedText: (result.mode === 'todo' || result.mode === 'list') && typeof result.improved_markdown === 'string'
+                    ? cleanChecklistMarkdown(result.improved_markdown, { mode: 'plan' })
+                    : result.improved_markdown,
                 hasInstruction: typeof result.has_instruction === 'boolean' ? result.has_instruction : (result.mode !== "none"),
                 instruction: null,
                 mode: result.mode,

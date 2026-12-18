@@ -124,6 +124,7 @@ function transcription(options = {}) {
       vocabularyPrompt: (terms) => (terms.length ? `${terms.join(', ')}.` : ''),
       stripPromptEcho: (text, terms) => (terms.length && text === `${terms.join(', ')}.` ? '' : text),
     },
+    '../utils/checklistCleanup': load('src/utils/checklistCleanup.ts'),
     'expo-localization': { getLocales: () => [] },
     '../utils/openaiCompat': { buildOpenAICompatibleUrl: (base, route) => base + route }, '../utils/richContent': {},
     '../utils/uuid': { generateUUID: async () => 'qa-request' },
@@ -349,6 +350,7 @@ test('phone-only voice never selects the cloud command agent, even with only spe
     './effectiveProvider': { isLocalLLMReady: async () => state.ready },
     './LocalLLMService': { getSelectedLocalLLMModel: async () => ({ key: state.model }) },
     '../utils/voiceCommand': load('src/utils/voiceCommand.ts'),
+    '../utils/checklistCleanup': load('src/utils/checklistCleanup.ts'),
   });
   assert.equal(await resolveVoiceAgentRoute({ signedIn: true }), 'cloud');
   state.privateMode = true;
