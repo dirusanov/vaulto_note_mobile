@@ -9,6 +9,7 @@
 
 ### Fixed
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
+- "New note" on the home-screen widget, or a reminder for another note, while a note is open now opens a new screen; before, it could show the open note (or reuse its screen without saving it first).
 
 ## [1.0.125] - 2026-12-16
 

@@ -1,6 +1,7 @@
-import { createNavigationContainerRef } from '@react-navigation/native';
+import { StackActions, createNavigationContainerRef } from '@react-navigation/native';
 import i18n from 'i18next';
 import type { RootStackParamList } from './types';
+import { deepLinkStackAction } from './deepLinkTarget';
 
 /**
  * Deep links from outside the app: the home-screen widget, the Quick Settings
@@ -48,6 +49,11 @@ export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAc
 };
 
 const run = (action: DeepLinkAction) => {
+    // A note link opens its own screen: `navigate` would reuse the note that is open.
+    if (deepLinkStackAction({ name: action.screen, params: action.params }, navigationRef.getCurrentRoute()) === 'push') {
+        navigationRef.dispatch(StackActions.push(action.screen, action.params));
+        return;
+    }
     // `navigate` with a new param object re-triggers screens that are already open.
     (navigationRef.navigate as any)(action.screen, action.params);
 };
