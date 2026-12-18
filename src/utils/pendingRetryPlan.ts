@@ -32,8 +32,27 @@ export type RetryJob = {
 
 export type RetryBackoff = { attempts: number; nextAt: number };
 
-/** Pauses after a failed background attempt (the last one repeats). */
-export const BACKGROUND_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 60 * 60_000];
+/**
+ * Pauses after a failed background attempt (the last one repeats). Passes run
+ * only with the app in front, so a short cap costs little and the text comes
+ * within minutes of the server being back (Android often does not report a
+ * network change when only our server was unreachable).
+ */
+export const BACKGROUND_RETRY_DELAYS_MS = [30_000, 60_000, 2 * 60_000, 5 * 60_000];
+
+/**
+ * While anything waits in the queue and the app is in front, a pass is asked
+ * for on its own after these pauses (the last one repeats), also when nothing
+ * failed in the background: a recording the note queued ("Saved · text will
+ * appear later"), one whose note was open or busy at the last pass. Back to
+ * the start when something new is queued, the network returns or the app
+ * comes to the front.
+ */
+export const QUEUE_POLL_DELAYS_MS = [30_000, 60_000, 2 * 60_000, 5 * 60_000];
+
+/** The pause before the poll number `step` (0-based), the last one repeating. */
+export const queuePollDelay = (step: number): number =>
+    QUEUE_POLL_DELAYS_MS[Math.min(Math.max(0, Math.floor(step)), QUEUE_POLL_DELAYS_MS.length - 1)];
 /** Pause between two recordings of one pass: one upload at a time, not a burst. */
 export const BACKGROUND_RETRY_GAP_MS = 1500;
 
@@ -192,6 +211,39 @@ export const nextWakeDelay = (jobs: readonly RetryJob[], backoff: ReadonlyMap<st
         earliest = earliest === null ? wait.nextAt : Math.min(earliest, wait.nextAt);
     }
     return earliest === null ? null : earliest - now;
+};
+
+/**
+ * The note's quick retries after a dropped upload wait (without using up an
+ * attempt) while another recording or AI step of the note runs, but at most
+ * this many times in a row: a flag that never clears under load must not keep
+ * the retries, and the "text will appear later" that ends them, away for good.
+ */
+export const NOTE_RETRY_MAX_POSTPONES = 10;
+
+export const mayPostponeNoteRetry = (postponedSoFar: number): boolean => postponedSoFar < NOTE_RETRY_MAX_POSTPONES;
+
+/**
+ * When the next background pass should run, or null when nothing in the queue
+ * can go on its own: the earliest paused recording, or the queue poll
+ * (queuePollDelay) while recordings wait without a pause (queued by the note,
+ * open or claimed at the last pass). Recordings left for the note this session
+ * do not keep the poll going.
+ */
+export const nextPassDelay = (
+    jobs: readonly RetryJob[],
+    state: {
+        backoff: ReadonlyMap<string, RetryBackoff>;
+        now: number;
+        pollStep: number;
+        skippedRecordingIds?: ReadonlySet<string>;
+    },
+): number | null => {
+    const waiting = jobs.filter((job) => isBackgroundRetryable(job) && !state.skippedRecordingIds?.has(job.recordingId));
+    if (!waiting.length) return null;
+    const poll = queuePollDelay(state.pollStep);
+    const paused = nextWakeDelay(waiting, state.backoff, state.now);
+    return paused === null ? poll : Math.min(paused, poll);
 };
 
 /**

@@ -1,7 +1,9 @@
 /**
  * Recordings saved without text (no network, a dropped upload, the app closed
  * mid-way) are transcribed again without opening their note: when the app
- * starts, when the network is back and when the app returns to the screen.
+ * starts, when the network is back and when the app returns to the screen,
+ * and, while anything waits and the app is in front, on their own every
+ * 30 s … 5 min (the network may never "change": only our server was down).
  *
  * One recording at a time, with a pause between them and a growing pause after
  * a failure (utils/pendingRetryPlan). Where, as the note would: the phone's
@@ -65,6 +67,7 @@ import {
     openNoteIds,
     removePendingTranscription,
     repeatHandOff,
+    subscribePendingTranscriptions,
     tryLockRecording,
     type PendingTranscription,
 } from './pendingTranscriptions';
@@ -99,7 +102,7 @@ import {
     isLimitOrAuthFailure,
     isRateLimited,
     nextBackoff,
-    nextWakeDelay,
+    nextPassDelay,
     pendingEntryAction,
     selectBackgroundRetryJobs,
     type RetryBackoff,
@@ -117,6 +120,10 @@ const backoff = new Map<string, RetryBackoff>();
 /** Looked at and left for the note this session (protected, hidden, a request for the AI…). */
 const skipped = new Set<string>();
 let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+/** How many queue polls ran since something new was queued or the app came back (utils/pendingRetryPlan queuePollDelay). */
+let pollStep = 0;
+/** Recordings already seen in the queue: a new one starts the poll over. */
+const knownQueued = new Set<string>();
 
 /** Read anew each time: the app can leave the screen during a pass. */
 const inBackground = (): boolean => AppState.currentState === 'background';
@@ -373,11 +380,18 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
     }
 };
 
+/**
+ * The next pass on its own: when a paused recording may go, and while anything
+ * waits at all, a poll with a growing pause (30 s … 5 min): the only way the
+ * text comes when the network never "changed" (just our server was down).
+ */
 const scheduleWake = (jobs: PendingTranscription[]) => {
     if (wakeTimer) clearTimeout(wakeTimer);
     wakeTimer = null;
-    const delay = nextWakeDelay(jobs, backoff, Date.now());
+    if (!context) return;
+    const delay = nextPassDelay(jobs, { backoff, now: Date.now(), pollStep, skippedRecordingIds: skipped });
     if (delay === null) return;
+    pollStep += 1;
     wakeTimer = setTimeout(() => {
         wakeTimer = null;
         if (!inBackground()) void flight.run();
@@ -427,6 +441,8 @@ export const requestPendingTranscriptionRetry = async (
         const jobs = await getPendingTranscriptions(currentLocalOwner(context.userId)).catch(() => []);
         clearOfflineBackoff(backoff, jobs);
     }
+    // Something changed (network, the app in front, a new start): the poll starts short again.
+    if (reason !== 'resume') pollStep = 0;
     if (reason === 'resume' && noteId && context) {
         const jobs = await getPendingTranscriptions(currentLocalOwner(context.userId), noteId).catch(() => []);
         for (const job of jobs) backoff.delete(job.recordingId);
@@ -462,6 +478,8 @@ export const usePendingTranscriptionRetry = (): void => {
         if (previous && currentLocalOwner(previous.userId) !== userId) void abortBackgroundLocalWhisper();
         backoff.clear();
         skipped.clear();
+        knownQueued.clear();
+        pollStep = 0;
         context = { userId, signedIn, updateNoteWith, refreshProfile };
     });
 
@@ -485,9 +503,27 @@ export const usePendingTranscriptionRetry = (): void => {
             if (next === 'active' && previousAppState !== 'active') void requestPendingTranscriptionRetry('foreground');
             previousAppState = next;
         });
+        // Something new in the queue (the note saved it without text): the poll
+        // starts over, so it is tried within a minute even if nobody opens it.
+        const unsubscribeQueue = subscribePendingTranscriptions((owner, items) => {
+            const ctx = context;
+            if (!ctx || owner !== currentLocalOwner(ctx.userId)) return;
+            let added = false;
+            for (const item of items) {
+                if (!knownQueued.has(item.recordingId)) {
+                    knownQueued.add(item.recordingId);
+                    added = true;
+                }
+            }
+            if (!added) return;
+            pollStep = 0;
+            // A running pass schedules the next one itself when it ends.
+            if (!flight.isRunning()) scheduleWake(items);
+        });
         return () => {
             clearTimeout(startTimer);
             unsubscribeNet();
+            unsubscribeQueue();
             appStateSub.remove();
             if (wakeTimer) clearTimeout(wakeTimer);
             wakeTimer = null;

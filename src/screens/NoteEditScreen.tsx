@@ -88,7 +88,7 @@ import { forgetSilentRecording, markRecordingSilent, silentRecordingPaths } from
 import { currentLocalOwner } from '../utils/localOwner';
 import { beginTranscription, enqueuePendingTranscription, getPendingTranscriptions, handOffTranscript, hasHandedOffTranscript, isRecordingLocked, markNoteOpen, markPendingTranscriptionFailed, removePendingTranscription, subscribeHandedOffTranscripts, tryLockRecording } from '../services/pendingTranscriptions';
 import { takeTranscriptForNote } from '../services/handedOffTranscripts';
-import { isLimitOrAuthFailure } from '../utils/pendingRetryPlan';
+import { isBackgroundRetryable, isLimitOrAuthFailure, mayPostponeNoteRetry, queuePollDelay } from '../utils/pendingRetryPlan';
 import { usePendingTranscriptions } from '../hooks/useRecordingStatus';
 import { noteRecordingStatuses, recordingFailureFor } from '../utils/recordingStatus';
 import { useSettledVisibility } from '../components/statusPill';
@@ -1592,6 +1592,12 @@ export const NoteEditScreen = () => {
     /** Quick retries made for a transcription that failed while online (see the recording flow). */
     const networkRetryCountRef = useRef(0);
     const scheduleNetworkRetryRef = useRef<() => void>(() => undefined);
+    /** Times in a row a quick retry waited for another step of the note (bounded: utils/pendingRetryPlan). */
+    const networkRetryPostponedRef = useRef(0);
+    /** After the quick retries: slower ones (30 s … 5 min) while the note stays open. */
+    const scheduleSlowRetryRef = useRef<() => void>(() => undefined);
+    const slowRetryStepRef = useRef(0);
+    const slowRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const recordingFlowsInFlightRef = useRef(0);
     const pendingRetryScopeRef = useRef({ userId, noteId: localNoteId });
     pendingRetryScopeRef.current = { userId, noteId: localNoteId };
@@ -2836,6 +2842,8 @@ export const NoteEditScreen = () => {
         isMounted.current = true;
         return () => {
             isMounted.current = false;
+            if (slowRetryTimerRef.current) clearTimeout(slowRetryTimerRef.current);
+            slowRetryTimerRef.current = null;
         };
     }, []);
 
@@ -7967,9 +7975,20 @@ export const NoteEditScreen = () => {
     // few times, while the note stays open; then says so and leaves them for later.
     scheduleNetworkRetryRef.current = () => {
         const attempt = networkRetryCountRef.current;
+        if (attempt === 0) {
+            // A new round of quick retries: the slow ones wait for its end.
+            networkRetryPostponedRef.current = 0;
+            if (slowRetryTimerRef.current) clearTimeout(slowRetryTimerRef.current);
+            slowRetryTimerRef.current = null;
+        }
         if (attempt >= NETWORK_RETRY_DELAYS_MS.length) {
             if (LOCAL_WHISPER_ENABLED) scheduleOfflineOffer();
             showToast(t('voice.savedUnreachable', 'Saved · text will appear later'), 4500);
+            // Android may never report the network as changed (only our server
+            // was unreachable): keep trying, slower and slower, while the note
+            // is open. Once it closes, the background retry polls the queue.
+            slowRetryStepRef.current = 0;
+            scheduleSlowRetryRef.current();
             return;
         }
         networkRetryCountRef.current = attempt + 1;
@@ -7979,15 +7998,37 @@ export const NoteEditScreen = () => {
                 || pendingRetryScopeRef.current.noteId !== scope.noteId) return;
             // Another recording or AI step still runs (a retry would just return):
             // wait for it without using up an attempt.
-            if (pendingRetryRunningRef.current || recordingFlowsInFlightRef.current > 0 || isTranscribingRef.current) {
+            // At most NOTE_RETRY_MAX_POSTPONES times in a row: under load a flag can
+            // stay set for long, and the retries must still end (and go on slowly).
+            const busy = pendingRetryRunningRef.current || recordingFlowsInFlightRef.current > 0 || isTranscribingRef.current;
+            if (busy && mayPostponeNoteRetry(networkRetryPostponedRef.current)) {
+                networkRetryPostponedRef.current += 1;
                 networkRetryCountRef.current = attempt;
                 scheduleNetworkRetryRef.current();
                 return;
             }
+            networkRetryPostponedRef.current = 0;
             await retryPendingTranscriptionsRef.current?.();
             const left = await getPendingTranscriptions(scope.userId, scope.noteId).catch(() => []);
             if (left.length > 0 && isMounted.current) scheduleNetworkRetryRef.current();
         }, NETWORK_RETRY_DELAYS_MS[attempt]);
+    };
+
+    scheduleSlowRetryRef.current = () => {
+        if (slowRetryTimerRef.current) clearTimeout(slowRetryTimerRef.current);
+        const scope = { userId, noteId: localNoteId };
+        const step = slowRetryStepRef.current;
+        slowRetryStepRef.current = step + 1;
+        slowRetryTimerRef.current = setTimeout(async () => {
+            slowRetryTimerRef.current = null;
+            if (!isMounted.current || !scope.userId || !scope.noteId
+                || pendingRetryScopeRef.current.noteId !== scope.noteId) return;
+            // Busy right now: this tick does nothing, the next one comes anyway.
+            if (AppState.currentState === 'active') await retryPendingTranscriptionsRef.current?.();
+            const left = await getPendingTranscriptions(scope.userId, scope.noteId).catch(() => []);
+            // Only what waits for the network keeps it going (used-up minutes wait for the person).
+            if (left.some(isBackgroundRetryable) && isMounted.current) scheduleSlowRetryRef.current();
+        }, queuePollDelay(step));
     };
 
     useEffect(() => {

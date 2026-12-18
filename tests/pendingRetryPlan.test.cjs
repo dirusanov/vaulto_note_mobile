@@ -23,6 +23,11 @@ const {
     BACKGROUND_RETRY_DELAYS_MS,
     BACKGROUND_YIELD_PAUSE_MS,
     MAX_INTERRUPTED_DEVICE_ATTEMPTS,
+    QUEUE_POLL_DELAYS_MS,
+    queuePollDelay,
+    nextPassDelay,
+    mayPostponeNoteRetry,
+    NOTE_RETRY_MAX_POSTPONES,
 } = require('../.test-build/pendingRetry/pendingRetryPlan.js');
 const { createWhisperPriority, awaitStoppableRun, LOCAL_WHISPER_YIELDED } = require('../.test-build/pendingRetry/whisperPriority.js');
 const { createKeyedQueue, updateFromLatest, ReentrantNoteWriteError } = require('../.test-build/pendingRetry/noteWriteQueue.js');
@@ -651,4 +656,46 @@ test('a write queued for a note from inside its own running write is refused, no
     await new Promise((resolve) => setImmediate(resolve));
     release();
     assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
+});
+
+test('a failed background attempt waits 30 s, 1 min, 2 min, then every 5 min', () => {
+    let entry;
+    const seen = [];
+    for (let i = 0; i < 7; i++) {
+        entry = nextBackoff(entry, 0);
+        seen.push(entry.nextAt);
+    }
+    assert.deepEqual(seen, [30_000, 60_000, 120_000, 300_000, 300_000, 300_000, 300_000]);
+});
+
+test('the queue poll: 30 s, 1 min, 2 min, 5 min, then 5 min for good', () => {
+    assert.deepEqual(QUEUE_POLL_DELAYS_MS, [30_000, 60_000, 120_000, 300_000]);
+    assert.deepEqual([0, 1, 2, 3, 4, 50].map(queuePollDelay), [30_000, 60_000, 120_000, 300_000, 300_000, 300_000]);
+    assert.equal(queuePollDelay(-1), 30_000);
+});
+
+test('the next pass comes on its own while something waits, even with no failure in the background', () => {
+    const base = { backoff: new Map(), now: 1000, pollStep: 0 };
+    // Queued by the note ("Saved · text will appear later"): no pause known here, the poll wakes it.
+    assert.equal(nextPassDelay([job({ failure: 'network' })], base), 30_000);
+    assert.equal(nextPassDelay([job()], { ...base, pollStep: 2 }), 120_000);
+    assert.equal(nextPassDelay([job()], { ...base, pollStep: 9 }), 300_000);
+    // A paused recording that may go sooner wins over the poll.
+    const backoff = new Map([['r1', { attempts: 1, nextAt: 11_000 }]]);
+    assert.equal(nextPassDelay([job()], { ...base, backoff, pollStep: 3 }), 10_000);
+    // ...and the poll caps a long pause (an old 60-min backoff never holds it longer).
+    const long = new Map([['r1', { attempts: 9, nextAt: 1000 + 3_600_000 }]]);
+    assert.equal(nextPassDelay([job()], { ...base, backoff: long, pollStep: 3 }), 300_000);
+    // Nothing that may go on its own: no timer at all.
+    assert.equal(nextPassDelay([], base), null);
+    assert.equal(nextPassDelay([job({ failure: 'limit' }), job({ recordingId: 'm', failure: 'model' })], base), null);
+    assert.equal(nextPassDelay([job({ transcript: 'x', failure: 'awaitingNote' })], base), null);
+    assert.equal(nextPassDelay([job()], { ...base, skippedRecordingIds: new Set(['r1']) }), null);
+});
+
+test('a busy note postpones its quick retry only a bounded number of times', () => {
+    let postponed = 0;
+    while (mayPostponeNoteRetry(postponed)) postponed += 1;
+    assert.equal(postponed, NOTE_RETRY_MAX_POSTPONES);
+    assert.ok(NOTE_RETRY_MAX_POSTPONES > 0 && NOTE_RETRY_MAX_POSTPONES <= 20);
 });
