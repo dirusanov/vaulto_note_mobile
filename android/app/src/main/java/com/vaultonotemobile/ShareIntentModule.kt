@@ -1,8 +1,10 @@
 package com.vaultonotemobile
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Parcelable
 import android.provider.OpenableColumns
 import android.util.Log
 import com.facebook.react.bridge.Arguments
@@ -177,6 +179,47 @@ class ShareIntentModule(private val reactContext: ReactApplicationContext) :
         val map: WritableMap = Arguments.createMap()
         payload.forEach { (key, value) -> if (value != null) map.putString(key, value) else map.putNull(key) }
         promise.resolve(map)
+    }
+
+    /**
+     * "Send text…": the system chooser for text/plain, like react-native's Share.share,
+     * but without Vaulto itself. Vaulto accepts shared text, so the chooser offered it
+     * and picking it saved the note's text again as a new note. Unlike a shared file,
+     * shared text carries nothing that says it came from us, so it is kept out of the
+     * list rather than recognised on arrival. Resolves once the chooser is open.
+     */
+    @ReactMethod
+    fun shareText(text: String, subject: String?, dialogTitle: String?, promise: Promise) {
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                setTypeAndNormalize("text/plain")
+                putExtra(Intent.EXTRA_TEXT, text)
+                if (!subject.isNullOrEmpty()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            }
+            val chooser = Intent.createChooser(send, dialogTitle)
+            val own = ownTargets(send)
+            if (own.isNotEmpty()) chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, own)
+            val activity = reactContext.currentActivity
+            if (activity != null) {
+                activity.startActivity(chooser)
+            } else {
+                reactContext.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            promise.resolve(null)
+        } catch (error: Exception) {
+            promise.reject("E_SHARE_TEXT", "Failed to open share dialog", error)
+        }
+    }
+
+    /** This app's own activities that would accept [intent]. */
+    private fun ownTargets(intent: Intent): Array<Parcelable> = try {
+        reactContext.packageManager.queryIntentActivities(intent, 0)
+            .map { it.activityInfo }
+            .filter { it.packageName == reactContext.packageName }
+            .map { ComponentName(it.packageName, it.name) as Parcelable }
+            .toTypedArray()
+    } catch (_: Exception) {
+        emptyArray()
     }
 
     // Required by NativeEventEmitter on the JS side.

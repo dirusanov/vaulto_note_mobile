@@ -16,7 +16,6 @@ import {
     TouchableWithoutFeedback,
     Keyboard,
     Dimensions,
-    Share,
     Animated,
     AppState,
     Linking,
@@ -27,6 +26,7 @@ import * as Sharing from 'expo-sharing';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Sound } from '../services/audioPlayback';
+import { shareText } from '../services/shareText';
 import { captureRef } from 'react-native-view-shot';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -1174,10 +1174,7 @@ export const NoteEditScreen = () => {
 
         const fullText = `${exportTitle}\n\n${contentWithoutAudio}`;
         try {
-            await Share.share({
-                message: fullText,
-                title: exportTitle || t("notes.note", "Note"),
-            });
+            await shareText(fullText, exportTitle || t("notes.note", "Note"));
         } catch (error) {
             console.error('Error sharing note:', error);
         }
