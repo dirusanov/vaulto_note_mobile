@@ -557,15 +557,23 @@ export const saveNoteLocal = async (
          * locked") instead of skipping that change for good.
          */
         throwOnError?: boolean;
+        /**
+         * Compare-and-set: overwrite an existing row only if its updated_at
+         * is still this value (no edit landed since it was read). A missing
+         * row is inserted as usual.
+         */
+        expectedUpdatedAt?: string | null;
     } = {},
-): Promise<void> => {
+): Promise<boolean> => {
     userId = currentLocalOwner(userId);
-    if (!userId || !note || !note.id) return;
+    if (!userId || !note || !note.id) return false;
+    const casStamp = options.expectedUpdatedAt === undefined ? undefined : options.expectedUpdatedAt ?? '';
 
     if (Platform.OS === 'web') {
         const requestedPrivacy = normalizePrivacy(note.privacy);
         const notes = getWebStore(userId);
         const index = notes.findIndex(n => n.id === note.id);
+        if (casStamp !== undefined && index >= 0 && (notes[index].updated_at ?? '') !== casStamp) return false;
         const storageScope = normalizeStorageScope(note.storage_scope);
         const encryptedTitle = (typeof note.title === 'string' && (note.title.length > 0 || !note.encrypted_title))
             ? await encryptForPrivacy(note.title)
@@ -606,7 +614,7 @@ export const saveNoteLocal = async (
             notes.push(safeNote);
         }
         saveWebStore(userId, notes);
-        return;
+        return true;
     }
 
     try {
@@ -628,7 +636,7 @@ export const saveNoteLocal = async (
             : note.encrypted_transcription;
 
         const updatedAt = note.updated_at || new Date().toISOString();
-        await withDbRetry('save note', (database) => (
+        const result = await withDbRetry('save note', (database) => (
             database.runAsync(
                 `INSERT INTO notes (
                     id, user_id, encrypted_title, encrypted_content, created_at, updated_at,
@@ -663,6 +671,7 @@ export const saveNoteLocal = async (
                     audio_remote=excluded.audio_remote,
                     -- A caller that does not know the content date keeps the stored one.
                     content_updated_at=COALESCE(?, notes.content_updated_at, excluded.content_updated_at)
+                ${casStamp !== undefined ? "WHERE COALESCE(notes.updated_at, '') = ?" : ''}
                 `,
                 [
                     note.id, userId, encryptedTitle || '', encryptedContent,
@@ -675,14 +684,17 @@ export const saveNoteLocal = async (
                     note.is_protected ? 1 : 0,
                     note.content_updated_at || updatedAt,
                     note.content_updated_at || null,
+                    ...(casStamp !== undefined ? [casStamp] : []),
                 ]
             )
         ));
+        return casStamp === undefined || (result?.changes ?? 0) > 0;
     } catch (e) {
         console.error('[DatabaseService] Failed to save note', e);
         if (options.throwOnError) {
             throw e;
         }
+        return false;
     }
 };
 

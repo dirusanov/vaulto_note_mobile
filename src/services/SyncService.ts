@@ -1389,12 +1389,19 @@ class SyncService {
         // stamp the pass started from, else the copy read above). Its newer
         // text must not be replaced by a merge built from the old copy; the
         // server change is pulled again next pass, after the edit is pushed.
+        const expectedStamp = (id: string, existing: Note): string | null => (
+            stamps.has(id) ? stamps.get(id) ?? null : existing.updated_at ?? null
+        );
         const editedMeanwhile = async (id: string, existing: Note | undefined): Promise<boolean> => {
             if (!existing) return false;
-            const expected = stamps.has(id) ? stamps.get(id) ?? null : existing.updated_at ?? null;
             const current = await getSyncStampLocal(userId, 'notes', id);
-            return current !== null && current !== (expected ?? '');
+            return current !== null && current !== (expectedStamp(id, existing) ?? '');
         };
+        // The check and the write in one statement (compare-and-set), so an
+        // edit cannot land between them.
+        const casOptions = (id: string, existing: Note | undefined) => (
+            existing ? { expectedUpdatedAt: expectedStamp(id, existing) } : {}
+        );
         const deferEdited = (serverNote: ServerNote) => {
             console.log(`[SyncService] Note ${serverNote.id} was edited during sync; applying the server copy later.`);
             if (serverNote.server_seq != null) deferredSeqs.push(serverNote.server_seq);
@@ -1408,13 +1415,9 @@ class SyncService {
                 // edit, but still rebase its server metadata. In particular,
                 // learn about a remote audio blob so it can be downloaded
                 // before the account encryption mode changes.
-                if (await editedMeanwhile(serverNote.id, existing)) {
-                    deferEdited(serverNote);
-                    continue;
-                }
                 const serverHasAudio = !serverNote.deleted && !!serverNote.audio_available;
                 const keepLocalAudio = !!existing.audio_file_path;
-                await saveNoteLocal(this.currentUserId, {
+                const rebased = await saveNoteLocal(this.currentUserId, {
                     ...existing,
                     version: Math.max(existing.version ?? 0, serverNote.version ?? 0),
                     server_updated_at: serverNote.updated_at,
@@ -1428,7 +1431,8 @@ class SyncService {
                         ? 0
                         : existing.audio_synced,
                     dirty: true,
-                });
+                }, casOptions(serverNote.id, existing));
+                if (!rebased) deferEdited(serverNote);
                 continue;
             }
 
@@ -1553,12 +1557,15 @@ class SyncService {
                         synced: 1,
                         dirty: false,
                     } as any;
-                    if (await editedMeanwhile(serverNote.id, existing)) {
-                        deferEdited(serverNote);
-                        continue;
-                    }
                     try {
-                        await saveNoteLocal(this.currentUserId, placeholder, { throwOnError: true });
+                        const stored = await saveNoteLocal(this.currentUserId, placeholder, {
+                            throwOnError: true,
+                            ...casOptions(serverNote.id, existing),
+                        });
+                        if (!stored) {
+                            deferEdited(serverNote);
+                            continue;
+                        }
                         stamps.set(serverNote.id, placeholder.updated_at ?? null);
                     } catch {
                         if (serverNote.server_seq != null) deferredSeqs.push(serverNote.server_seq);
@@ -1636,12 +1643,15 @@ class SyncService {
                 pending_server_delete: false,
             };
 
-            if (await editedMeanwhile(serverNote.id, existing)) {
-                deferEdited(serverNote);
-                continue;
-            }
             try {
-                await saveNoteLocal(this.currentUserId, merged, { throwOnError: true });
+                const stored = await saveNoteLocal(this.currentUserId, merged, {
+                    throwOnError: true,
+                    ...casOptions(serverNote.id, existing),
+                });
+                if (!stored) {
+                    deferEdited(serverNote);
+                    continue;
+                }
                 stamps.set(serverNote.id, merged.updated_at ?? null);
             } catch {
                 // Not stored locally: pull it again next time instead of letting

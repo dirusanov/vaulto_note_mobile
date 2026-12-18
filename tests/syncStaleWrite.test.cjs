@@ -283,3 +283,17 @@ test('a sync skipped for a pending encryption migration releases the lock', asyn
     } finally { await a.close(); }
 });
 
+test('saveNoteLocal with an expected stamp does not overwrite a row edited since', async () => {
+    const a = app();
+    try {
+        await a.db.saveNoteLocal(USER, { id: 'n1', title: '', content: 'Old', version: 1, updated_at: '2026-12-18T19:00:00.000Z', synced: 1 });
+        await a.editLocally('n1', 'Newer local text');
+        const stored = await a.db.saveNoteLocal(USER, { id: 'n1', title: '', content: 'Server copy', version: 2, updated_at: '2026-12-18T20:00:00.000Z', synced: 1 }, { expectedUpdatedAt: '2026-12-18T19:00:00.000Z' });
+        assert.equal(stored, false);
+        assert.equal((await a.note('n1')).content, 'Newer local text');
+        const current = (await a.note('n1')).updated_at;
+        assert.equal(await a.db.saveNoteLocal(USER, { id: 'n1', title: '', content: 'Server copy', version: 2, updated_at: '2026-12-18T20:00:00.000Z', synced: 1 }, { expectedUpdatedAt: current }), true);
+        assert.equal((await a.note('n1')).content, 'Server copy');
+        assert.equal(await a.db.saveNoteLocal(USER, { id: 'n2', title: '', content: 'New', updated_at: '2026-12-18T20:00:00.000Z' }, { expectedUpdatedAt: 'x' }), true, 'a missing row is inserted');
+    } finally { await a.close(); }
+});
