@@ -48,8 +48,10 @@ function audioStore() {
     '../utils/recordingClock': load('src/utils/recordingClock.ts'),
     '../utils/recordingRecovery': load('src/utils/recordingRecovery.ts'),
     './recordingJournal': {
-      loadRecoveryState: async () => ({ sessions: [], handled: {} }),
+      loadRecoveryState: async () => ({ sessions: [], handled: {}, joins: {} }),
       noteRecordingHandled: async () => {},
+      noteRecordingJoin: async () => {},
+      noteRecordingMode: async () => {},
       noteRecordingPart: async () => {},
     },
     '../crypto/encryption': {

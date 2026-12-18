@@ -15,7 +15,7 @@ import { encrypt, decrypt } from '../crypto/encryption';
 import { audioExtension } from '../utils/audioFormat';
 import { ActiveClock, msToStoredSeconds, resolveRecordedMs } from '../utils/recordingClock';
 import { fileNameOf, isRecorderOutputName, shouldSweepRecorderOutput, RAW_AUDIO_MAX_AGE_MS } from '../utils/recordingRecovery';
-import { loadRecoveryState, noteRecordingHandled, noteRecordingPart } from './recordingJournal';
+import { loadRecoveryState, noteRecordingHandled, noteRecordingJoin, noteRecordingMode, noteRecordingPart } from './recordingJournal';
 
 export const MAX_RECORDING_DURATION_MS = 5 * 60 * 1000; // 5 minutes in milliseconds
 
@@ -34,6 +34,11 @@ export interface AudioRecording {
     meeting?: boolean;
     /** Meeting mode: the short files `uri` was joined from, in order (for transcription). */
     segments?: string[];
+    /**
+     * An unfinished recording saved after a kill: every recorder file it was
+     * recovered from. Once the note stores it they are never offered again.
+     */
+    recoveredFrom?: string[];
     /**
      * The microphone heard (almost) only silence and the user kept it anyway:
      * the note says so instead of showing an empty page.
@@ -297,6 +302,19 @@ class AudioServiceClass {
         void noteRecordingPart(this.session, uri);
     }
 
+    /**
+     * The recording in progress became a meeting (the "Meeting" switch turned
+     * on mid-recording, "Continue as a meeting") or went back to a note before
+     * its first part closed. The next parts and the recovery journal follow it,
+     * so a meeting cut off by a kill is offered back as a meeting.
+     */
+    setRecordingMode(mode: 'note' | 'meeting'): void {
+        this.lastRecordingMode = mode;
+        if (!this.session || this.session.mode === mode) return;
+        this.session = { ...this.session, mode };
+        void noteRecordingMode(this.session.id, mode);
+    }
+
     /** Names of recorder files written since the app started. */
     getFilesRecordedThisRun(): Set<string> {
         return new Set(this.filesThisRun);
@@ -409,7 +427,10 @@ class AudioServiceClass {
         if (uris.length === 1) return uris[0];
         const native = NativeModules.AudioConcat as { concatM4a?: (uris: string[]) => Promise<string> } | undefined;
         if (Platform.OS === 'android' && native?.concatM4a) {
-            return native.concatM4a(uris);
+            const joined = await native.concatM4a(uris);
+            // Storing the join stores its parts: they are not offered back after a kill.
+            await noteRecordingJoin(joined, uris).catch(() => undefined);
+            return joined;
         }
         throw new Error('Joining audio segments is not supported on this platform yet');
     }

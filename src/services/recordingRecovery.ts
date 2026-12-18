@@ -89,10 +89,15 @@ const deleteFiles = async (uris: string[]) => {
     for (const uri of uris) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
 };
 
-/** Hands the playable parts to the usual recording flow (stored, then transcribed). */
-const saveAsNote = async (group: RecoveryGroup, uris: string[], seconds: number) => {
+/**
+ * Hands the playable parts to the usual recording flow (stored, then
+ * transcribed). Several parts are a meeting (summary, per-part transcription)
+ * whatever the journal said: only a meeting is recorded in parts.
+ * `sources`: every file of the group, marked as handled once the note stores it.
+ */
+const saveAsNote = async (uris: string[], sources: string[], seconds: number) => {
     let uri = uris[0];
-    const meeting = group.meeting && uris.length > 1;
+    const meeting = uris.length > 1;
     if (uris.length > 1) {
         try {
             uri = await AudioService.concatSegments(uris);
@@ -107,6 +112,7 @@ const saveAsNote = async (group: RecoveryGroup, uris: string[], seconds: number)
             duration: seconds,
             mimeType: 'audio/m4a',
             ...(meeting ? { meeting: true, segments: uris } : {}),
+            recoveredFrom: sources,
         },
         initialTranscribe: true,
         // Recovered speech is plain text, never voice commands.
@@ -150,9 +156,10 @@ const recoverInterruptedRecordings = async () => {
         // The part cut off mid-write cannot be played or repaired here.
         await deleteFiles(brokenUris);
         await updateRecoveryState((s) => withHandled(s, broken, Date.now()));
-        // Marked as handled when the note stores them (AudioService.saveAudioFile):
-        // if that does not happen, they are offered again next time.
-        await saveAsNote(group, playable.map((name) => `${dir}${name}`), seconds);
+        // Every file of the group (and the join) is marked as handled when the
+        // note stores the recording (NoteEditScreen, AudioService.saveAudioFile):
+        // if the app dies before that, they are offered again next time.
+        await saveAsNote(playable.map((name) => `${dir}${name}`), uris, seconds);
     }
 };
 
