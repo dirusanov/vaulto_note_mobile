@@ -25,17 +25,32 @@ object ShareIntentStore {
         "audio/wav" to "wav", "audio/x-wav" to "wav", "audio/wave" to "wav", "audio/vnd.wave" to "wav",
         "audio/mpeg" to "mp3", "audio/mp3" to "mp3",
         "audio/mp4" to "m4a", "audio/m4a" to "m4a", "audio/x-m4a" to "m4a",
-        "audio/ogg" to "ogg", "audio/opus" to "ogg",
+        "audio/ogg" to "ogg", "audio/opus" to "ogg", "application/ogg" to "ogg", "audio/x-ogg" to "ogg",
         "audio/flac" to "flac", "audio/x-flac" to "flac",
         "audio/webm" to "webm", "audio/aac" to "aac", "audio/amr" to "amr", "audio/3gpp" to "3gp",
     )
 
-    /** Extensions that already name the detected container: no rename needed. */
+    /**
+     * Extensions that already name the detected container: no rename needed. Ogg keeps
+     * only ".ogg": Telegram voice messages arrive as ".oga" or ".opus", which some speech
+     * services do not accept, while ".ogg" works for both Opus and Vorbis.
+     */
     private val SAME_CONTAINER = mapOf(
         "m4a" to setOf("mp4", "m4b", "3gp", "mov"),
         "mp3" to setOf("mpga", "mpeg"),
-        "ogg" to setOf("oga", "opus"),
     )
+
+    /** Telegram and file managers share Ogg voice messages as "application/ogg", not "audio/...". */
+    internal fun isAudioType(type: String): Boolean {
+        val lower = type.lowercase()
+        return lower.startsWith("audio/") || lower == "application/ogg"
+    }
+
+    /** The extension to save under: the hint, unless the first bytes name another container. */
+    internal fun savedExtension(hinted: String, head: ByteArray): String {
+        val actual = sniffAudioExtension(head) ?: return hinted
+        return if (actual == hinted || hinted in (SAME_CONTAINER[actual] ?: emptySet())) hinted else actual
+    }
 
     /**
      * Shares JS has not taken yet, oldest first. A queue, not one slot: a second
@@ -66,7 +81,7 @@ object ShareIntentStore {
         val type = intent.type ?: return
         // Consume the intent so a rotation or relaunch does not import it twice.
         intent.action = null
-        if (type.startsWith("audio/")) {
+        if (isAudioType(type)) {
             @Suppress("DEPRECATION")
             val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             // Copying a large file must not block the UI thread (ANR).
@@ -172,8 +187,8 @@ object ShareIntentStore {
             } ?: return null
             val head = ByteArray(16)
             val read = target.inputStream().use { it.read(head) }
-            val actual = sniffAudioExtension(if (read > 0) head.copyOf(read) else ByteArray(0))
-            if (actual != null && actual != hinted && hinted !in (SAME_CONTAINER[actual] ?: emptySet())) {
+            val actual = savedExtension(hinted, if (read > 0) head.copyOf(read) else ByteArray(0))
+            if (actual != hinted) {
                 val renamed = File(dir, "shared_$stamp.$actual")
                 markProduced(renamed)
                 if (target.renameTo(renamed)) target = renamed
