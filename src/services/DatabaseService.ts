@@ -557,15 +557,23 @@ export const saveNoteLocal = async (
          * locked") instead of skipping that change for good.
          */
         throwOnError?: boolean;
+        /**
+         * Compare-and-set: overwrite an existing row only if its updated_at
+         * is still this value (no edit landed since it was read). A missing
+         * row is inserted as usual.
+         */
+        expectedUpdatedAt?: string | null;
     } = {},
-): Promise<void> => {
+): Promise<boolean> => {
     userId = currentLocalOwner(userId);
-    if (!userId || !note || !note.id) return;
+    if (!userId || !note || !note.id) return false;
+    const casStamp = options.expectedUpdatedAt === undefined ? undefined : options.expectedUpdatedAt ?? '';
 
     if (Platform.OS === 'web') {
         const requestedPrivacy = normalizePrivacy(note.privacy);
         const notes = getWebStore(userId);
         const index = notes.findIndex(n => n.id === note.id);
+        if (casStamp !== undefined && index >= 0 && (notes[index].updated_at ?? '') !== casStamp) return false;
         const storageScope = normalizeStorageScope(note.storage_scope);
         const encryptedTitle = (typeof note.title === 'string' && (note.title.length > 0 || !note.encrypted_title))
             ? await encryptForPrivacy(note.title)
@@ -606,7 +614,7 @@ export const saveNoteLocal = async (
             notes.push(safeNote);
         }
         saveWebStore(userId, notes);
-        return;
+        return true;
     }
 
     try {
@@ -628,7 +636,7 @@ export const saveNoteLocal = async (
             : note.encrypted_transcription;
 
         const updatedAt = note.updated_at || new Date().toISOString();
-        await withDbRetry('save note', (database) => (
+        const result = await withDbRetry('save note', (database) => (
             database.runAsync(
                 `INSERT INTO notes (
                     id, user_id, encrypted_title, encrypted_content, created_at, updated_at,
@@ -663,6 +671,7 @@ export const saveNoteLocal = async (
                     audio_remote=excluded.audio_remote,
                     -- A caller that does not know the content date keeps the stored one.
                     content_updated_at=COALESCE(?, notes.content_updated_at, excluded.content_updated_at)
+                ${casStamp !== undefined ? "WHERE COALESCE(notes.updated_at, '') = ?" : ''}
                 `,
                 [
                     // The owner as of the write, not as of the call: the guest session
@@ -677,15 +686,107 @@ export const saveNoteLocal = async (
                     note.is_protected ? 1 : 0,
                     note.content_updated_at || updatedAt,
                     note.content_updated_at || null,
+                    ...(casStamp !== undefined ? [casStamp] : []),
                 ]
             )
         ));
+        return casStamp === undefined || (result?.changes ?? 0) > 0;
     } catch (e) {
         console.error('[DatabaseService] Failed to save note', e);
         if (options.throwOnError) {
             throw e;
         }
+        return false;
     }
+};
+
+export type SyncStampTable = 'notes' | 'note_improvements';
+
+/**
+ * The stored updated_at of a note or version, or null when the row is gone.
+ * Every local edit moves it, so the sync engine compares it with the value it
+ * read at the start of a pass to tell whether the row changed in between.
+ */
+export const getSyncStampLocal = async (
+    userId: string,
+    table: SyncStampTable,
+    id: string,
+): Promise<string | null> => {
+    userId = currentLocalOwner(userId);
+    if (!userId || !id) return null;
+    if (Platform.OS === 'web') {
+        const row = getWebStore(userId).find((n) => n.id === id);
+        return row ? row.updated_at ?? '' : null;
+    }
+    const row = await withDbRetry('get sync stamp', (database) => (
+        database.getFirstAsync<{ updated_at: string | null }>(
+            `SELECT updated_at FROM ${table} WHERE id = ? AND user_id = ?`,
+            [id, userId],
+        )
+    ));
+    return row ? row.updated_at ?? '' : null;
+};
+
+/**
+ * Writes only sync bookkeeping (version, flags, the retry timestamp) and never
+ * the text, so a sync pass cannot put back an older copy of a row it read
+ * before a local edit. With expectedUpdatedAt the write is a compare-and-set:
+ * it applies only if no local edit landed since that stamp was read.
+ * Returns whether a row was updated.
+ */
+export const updateSyncStateLocal = async (
+    userId: string,
+    table: SyncStampTable,
+    id: string,
+    state: {
+        version?: number;
+        updated_at?: string;
+        dirty?: boolean;
+        synced?: number;
+        deleted?: boolean;
+        pending_server_delete?: boolean;
+    },
+    expectedUpdatedAt?: string | null,
+): Promise<boolean> => {
+    userId = currentLocalOwner(userId);
+    if (!userId || !id) return false;
+    const stampMatches = (stored: string | null | undefined) =>
+        expectedUpdatedAt === undefined || (stored ?? '') === (expectedUpdatedAt ?? '');
+    if (Platform.OS === 'web') {
+        const notes = getWebStore(userId);
+        const index = notes.findIndex((n) => n.id === id);
+        if (index < 0 || !stampMatches(notes[index].updated_at)) return false;
+        const next: any = { ...notes[index] };
+        for (const [key, value] of Object.entries(state)) {
+            if (value !== undefined) next[key] = value;
+        }
+        if (state.deleted === false) next.pending_delete = false;
+        notes[index] = next;
+        saveWebStore(userId, notes);
+        return true;
+    }
+    const assignments: string[] = [];
+    const params: any[] = [];
+    if (state.version !== undefined) { assignments.push('version = ?'); params.push(state.version); }
+    if (state.updated_at !== undefined) { assignments.push('updated_at = ?'); params.push(state.updated_at); }
+    if (state.dirty !== undefined) { assignments.push('dirty = ?'); params.push(state.dirty ? 1 : 0); }
+    if (state.synced !== undefined) { assignments.push('synced = ?'); params.push(state.synced); }
+    if (state.deleted !== undefined) { assignments.push('deleted = ?'); params.push(state.deleted ? 1 : 0); }
+    if (state.pending_server_delete !== undefined && table === 'notes') {
+        assignments.push('pending_server_delete = ?');
+        params.push(state.pending_server_delete ? 1 : 0);
+    }
+    if (assignments.length === 0) return false;
+    let where = 'id = ? AND user_id = ?';
+    params.push(id, userId);
+    if (expectedUpdatedAt !== undefined) {
+        where += " AND COALESCE(updated_at, '') = ?";
+        params.push(expectedUpdatedAt ?? '');
+    }
+    const result = await withDbRetry('update sync state', (database) => (
+        database.runAsync(`UPDATE ${table} SET ${assignments.join(', ')} WHERE ${where}`, params)
+    ));
+    return (result?.changes ?? 0) > 0;
 };
 
 /**
