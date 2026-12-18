@@ -4,6 +4,7 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { navigationRef } from '../navigation/deepLinks';
 import { Sound } from './audioPlayback';
 import { haptics } from '../utils/haptics';
+import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive } from './transcriptionForeground';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
@@ -45,6 +46,10 @@ export const useShareIntake = (
             try {
                 const payload = await native.takePendingShare();
                 if (!payload) return;
+                // Copying, converting and transcribing a shared file takes a minute or
+                // more, and users often leave right after sharing. Android lets the
+                // foreground service start only now, while Vaulto is in front.
+                if (payload.kind === 'audio') holdSharedAudioKeepAlive();
                 // The navigator mounts a moment after the providers.
                 for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
                     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -65,6 +70,7 @@ export const useShareIntake = (
                     }));
                 }
             } catch (error) {
+                releaseSharedAudioKeepAlive();
                 console.warn('[ShareIntake] Could not import shared content', error);
             } finally {
                 busyRef.current = false;

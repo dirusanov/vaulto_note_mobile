@@ -1,6 +1,6 @@
 import i18n from 'i18next';
-import { NativeModules, Platform } from 'react-native';
-import { createTranscriptionKeepAlive, KeepAliveNative } from '../utils/transcriptionKeepAlive';
+import { AppState, NativeModules, Platform } from 'react-native';
+import { createTranscriptionKeepAlive, KeepAliveHold, KeepAliveNative } from '../utils/transcriptionKeepAlive';
 
 /**
  * Android: a foreground service (type dataSync) with a "Transcribing note… N%"
@@ -55,4 +55,50 @@ const keepAlive = createTranscriptionKeepAlive(nativeAdapter);
 /** Keeps the app alive for the length of `task`; `progress` takes Whisper's 0-100. */
 export const withTranscriptionKeepAlive = keepAlive.run;
 
-export { shouldKeepAliveForUpload } from '../utils/transcriptionKeepAlive';
+/**
+ * Holds the service from now until `release()`: taken as soon as a recording or
+ * a shared file arrives, while the app is surely in front (a start from the
+ * background is refused on Android 12+), and kept through saving, conversion,
+ * model loading and the transcription itself.
+ */
+export const holdTranscriptionKeepAlive = (): KeepAliveHold => keepAlive.acquire();
+
+/** Listens for a refused start (the work then runs unprotected); returns the unsubscribe. */
+export const onTranscriptionKeepAliveRefused = keepAlive.onRefused;
+
+/** Some transcription work in this process still holds the service. */
+export const isTranscriptionKeepAliveHeld = (): boolean => keepAlive.holders() > 0;
+
+// Back in front, a start refused in the background is allowed: the work still
+// running (the process was frozen, not killed) gets its protection after all.
+if (Platform.OS === 'android') {
+    AppState.addEventListener('change', (state) => {
+        if (state === 'active') void keepAlive.retryStart();
+    });
+}
+
+/**
+ * "Share -> Vaulto" with audio: the shared file is held from the moment it is
+ * taken until the note screen takes over (`adoptSharedAudioKeepAlive`), or two
+ * minutes at most should it never get there.
+ */
+let sharedHold: { hold: KeepAliveHold; timer: ReturnType<typeof setTimeout> } | null = null;
+const SHARED_HOLD_MAX_MS = 2 * 60 * 1000;
+
+export const holdSharedAudioKeepAlive = (): void => {
+    releaseSharedAudioKeepAlive();
+    const hold = keepAlive.acquire();
+    sharedHold = { hold, timer: setTimeout(releaseSharedAudioKeepAlive, SHARED_HOLD_MAX_MS) };
+};
+
+export const hasSharedAudioKeepAlive = (): boolean => sharedHold !== null;
+
+/** Call after the note screen took its own hold: the service keeps running. */
+export function releaseSharedAudioKeepAlive(): void {
+    if (!sharedHold) return;
+    clearTimeout(sharedHold.timer);
+    sharedHold.hold.release();
+    sharedHold = null;
+}
+
+export { shouldKeepAliveForRecording, shouldKeepAliveForUpload } from '../utils/transcriptionKeepAlive';

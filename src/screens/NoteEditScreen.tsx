@@ -87,6 +87,8 @@ import { currentLocalOwner } from '../utils/localOwner';
 import { enqueuePendingTranscription, getPendingTranscriptions, removePendingTranscription } from '../services/pendingTranscriptions';
 import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionResult } from '../services/meetingTranscription';
 import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, ON_DEVICE_MODEL_REQUIRED } from '../services/TranscriptionService';
+import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudioKeepAlive, shouldKeepAliveForRecording } from '../services/transcriptionForeground';
+import { watchTranscriptionForResume } from '../services/transcriptionResume';
 import { getCryptoMode } from '../crypto/encryption';
 import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal } from '../services/DatabaseService';
 import { getLocalLLMModelStatus, isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
@@ -6103,8 +6105,24 @@ export const NoteEditScreen = () => {
         transcribe: boolean = true,
         micMode: MicInputMode = 'agent',
         /** `onSaved`: the recording is stored and its card is in the note (before transcription). */
-        options: { onSaved?: (path: string) => void } = {},
+        options: { onSaved?: (path: string) => void; adoptSharedHold?: boolean } = {},
     ) => {
+        // Android: the foreground service is taken now, before saving, conversion
+        // and model loading (a minute or more for a long file on a slow phone),
+        // while the app is surely in front: once the user has left, Android 12+
+        // refuses to start it and the work could be killed. A shared file comes
+        // with its own hold, handed over here.
+        const keepAliveHold = transcribe && (options.adoptSharedHold || shouldKeepAliveForRecording(recording.duration))
+            ? holdTranscriptionKeepAlive()
+            : null;
+        if (options.adoptSharedHold) releaseSharedAudioKeepAlive();
+        // Set once the recording is queued: a refused service start then marks the
+        // note to be reopened (and transcribed again) should the process die.
+        let stopResumeWatch: (() => void) | null = null;
+        const endKeepAlive = () => {
+            keepAliveHold?.release();
+            stopResumeWatch?.();
+        };
         setShowVoiceRecorder(false);
         recordingFlowsInFlightRef.current++;
         setIsRecordingFlowActive(true);
@@ -6269,6 +6287,7 @@ export const NoteEditScreen = () => {
                     console.warn('[Transcription] Audio saved, but could not queue retry', error);
                     showToast(t('voice.retryManually', 'Saved · transcribe it from Recordings'), 4500);
                 }
+                if (shouldTranscribe) stopResumeWatch = watchTranscriptionForResume(userId, currentNoteId);
             }
 
             // 1. TRY TO TRANSCRIBE (But don't fail if it doesn't work)
@@ -6295,6 +6314,7 @@ export const NoteEditScreen = () => {
                 transcription = { success: false, text: '', error: 'Unexpected transcription error' };
             } finally {
                 setTrackedIsTranscribing(false);
+                endKeepAlive();
             }
 
             // The note may have moved from a provisional id to the guest while the
@@ -6619,6 +6639,7 @@ export const NoteEditScreen = () => {
             setErrorModalVisible(true);
         } finally {
             if (earlyTranscribingShown) setTrackedIsTranscribing(false);
+            endKeepAlive();
             recordingFlowsInFlightRef.current--;
             setIsRecordingFlowActive(recordingFlowsInFlightRef.current > 0);
         }
@@ -7435,7 +7456,10 @@ export const NoteEditScreen = () => {
             const micMode: MicInputMode = route.params.initialDictateOnly || !getAgentModeEnabledCached()
                 ? 'force_text'
                 : 'agent';
-            handleRecordingFinish(route.params.initialRecording, route.params.initialTranscribe ?? true, micMode);
+            // Shared audio: the service held since the share is handed over.
+            handleRecordingFinish(route.params.initialRecording, route.params.initialTranscribe ?? true, micMode, {
+                adoptSharedHold: hasSharedAudioKeepAlive(),
+            });
             // Clear the params to prevent double execution (e.g. from StrictMode or navigation updates)
             updateRouteParamsIfCurrent({ initialRecording: undefined, initialTranscribe: undefined, initialDictateOnly: undefined });
         }
@@ -7528,6 +7552,12 @@ export const NoteEditScreen = () => {
         if (!onDeviceOnly && !(await isOnDeviceTranscriptionActive()) && !(await requestPrivateAIConsent(!options.silent))) return false;
         const retryAgentRoute = await resolveAgentRoute();
 
+        // As for a new recording: a long one keeps the foreground service from the
+        // decryption on, and a refused start marks the note for another try.
+        const keepAliveHold = shouldKeepAliveForRecording(targetRecording.duration) || options.segments?.length
+            ? holdTranscriptionKeepAlive()
+            : null;
+        const stopResumeWatch = userId ? watchTranscriptionForResume(userId, targetRecording.note_id) : null;
         setTrackedIsTranscribing(true);
         setTranscribingRecordingId(targetRecording.id);
         setRecordingOutcomeStatus(targetRecording.id, 'Transcribing...');
@@ -7643,6 +7673,8 @@ export const NoteEditScreen = () => {
             }
             return false;
         } finally {
+            keepAliveHold?.release();
+            stopResumeWatch?.();
             if (sourceUri) await FileSystem.deleteAsync(sourceUri, { idempotent: true }).catch(() => undefined);
             setTrackedIsTranscribing(false);
             setTranscribingRecordingId(null);
