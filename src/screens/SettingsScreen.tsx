@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Switch, Linking, Modal, Pressable, Platform, Image, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Switch, Linking, Modal, Pressable, Platform, Image, StyleSheet, useWindowDimensions, KeyboardAvoidingView } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { useAuth } from '../hooks/useAuth';
+import { useFormKeyboard } from '../hooks/useFormKeyboard';
 import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import {
     AIProvider,
@@ -40,7 +41,7 @@ import { resolveVoiceAgentRoute } from '../services/voiceAgent';
 import { formatModelSize } from '../components/OnDeviceModelSection';
 import { attachOfflineDownload, cancelOfflineDownload, downloadOfflineModels, getModelChoices, getOfflineDownloadProgress, getOfflineStatus, ModelTier, OfflinePlan, OfflineStatus, planModelSwitch, planOfflineModels, removeOfflineModels } from '../services/offlineMode';
 import { offersSpeechOnly } from '../utils/offlineChoice';
-import { formatVocabulary, normalizeVocabulary, VOCABULARY_MAX_CHARS } from '../utils/whisperText';
+import { checkVocabulary, formatVocabulary, normalizeVocabulary, VOCABULARY_MAX_CHARS } from '../utils/whisperText';
 import { ModelPickerSheet } from '../components/ModelPickerSheet';
 import { resetCloudAIConsent } from '../services/cloudAIConsent';
 import { testOpenAIConnection } from '../services/TranscriptionService';
@@ -125,6 +126,8 @@ const Divider = () => <View style={styles.divider} />;
 interface RowProps {
     title: string;
     detail?: string | null;
+    /** Cuts a long detail (a user's list) to this many lines with an ellipsis. */
+    detailLines?: number;
     /** A small amber dot by the title: needs attention, not an error. */
     attention?: boolean;
     value?: string | null;
@@ -139,7 +142,7 @@ interface RowProps {
 }
 
 const Row: React.FC<RowProps> = ({
-    title, detail, attention, value, tone = 'default', onPress, disabled, accessory, external, accessibilityLabel,
+    title, detail, detailLines, attention, value, tone = 'default', onPress, disabled, accessory, external, accessibilityLabel,
 }) => {
     const showChevron = !!onPress && accessory === undefined && tone !== 'danger';
     // A row with a switch is announced as one switch with its state; the inner
@@ -162,7 +165,7 @@ const Row: React.FC<RowProps> = ({
                     </Text>
                     {attention && <View style={styles.attentionDot} />}
                 </View>
-                {!!detail && <Text style={styles.rowDetail}>{detail}</Text>}
+                {!!detail && <Text style={styles.rowDetail} numberOfLines={detailLines}>{detail}</Text>}
             </View>
             {!!value && <Text style={styles.rowValue} numberOfLines={1}>{value}</Text>}
             {switchProps ? (
@@ -303,7 +306,11 @@ const SubscriptionRows: React.FC<SubscriptionRowsProps> = ({
 export const SettingsScreen = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
-    const scrollRef = useRef<ScrollView>(null);
+    // The "Words to recognize" editor is the one field in the list: the window does not
+    // shrink for the keyboard (edge to edge), so make room and scroll the editor into view.
+    const form = useFormKeyboard();
+    const scrollRef = form.scrollRef;
+    const vocabularyEditorRef = useRef<View>(null);
     const voiceSectionYRef = useRef<number | null>(null);
     const syncSectionYRef = useRef<number | null>(null);
     const requestedSectionRef = useRef<string | undefined>(route.params?.section);
@@ -1241,6 +1248,7 @@ export const SettingsScreen = () => {
                     </Text>
                 )}
             </View>
+            <KeyboardAvoidingView behavior={form.keyboardBehavior} style={styles.keyboardArea}>
             <ScrollView
                 ref={scrollRef}
                 contentContainerStyle={styles.scrollContent}
@@ -1388,13 +1396,18 @@ export const SettingsScreen = () => {
                     <Row
                         title={t('settings.voice.vocabulary', 'Words to recognize')}
                         detail={speechVocabulary || t('settings.voice.vocabularyDesc', 'Names and terms to spell right')}
+                        detailLines={2}
                         onPress={vocabularyDraft === null ? () => setVocabularyDraft(speechVocabulary) : commitVocabularyDraft}
                     />
-                    {vocabularyDraft !== null && (
-                        <View style={styles.vocabularyEditor}>
+                    {vocabularyDraft !== null && (() => {
+                        const check = checkVocabulary(vocabularyDraft);
+                        const over = check.dropped.length > 0;
+                        return (
+                        <View ref={vocabularyEditorRef} collapsable={false} style={styles.vocabularyEditor}>
                             <TextInput
                                 value={vocabularyDraft}
                                 onChangeText={setVocabularyDraft}
+                                onFocus={() => form.onFieldFocus(vocabularyEditorRef)}
                                 onBlur={commitVocabularyDraft}
                                 placeholder={t('settings.voice.vocabularyPlaceholder', 'Vaulto, Kubernetes, Anna Kowalski')}
                                 placeholderTextColor={colors.textSecondary}
@@ -1409,15 +1422,25 @@ export const SettingsScreen = () => {
                                 <Text style={styles.vocabularyHint}>
                                     {t('settings.voice.vocabularyHint', 'Separate with commas. Speech recognition will expect these spellings.')}
                                 </Text>
-                                <Text style={styles.vocabularyHint}>
-                                    {`${formatVocabulary(normalizeVocabulary(vocabularyDraft)).length}/${VOCABULARY_MAX_CHARS}`}
+                                <Text
+                                    style={[styles.vocabularyCounter, over && styles.vocabularyOver]}
+                                    numberOfLines={1}
+                                    accessibilityLabel={`${check.length} / ${VOCABULARY_MAX_CHARS}`}
+                                >
+                                    {`${check.length}/${VOCABULARY_MAX_CHARS}`}
                                 </Text>
                             </View>
+                            {over && (
+                                <Text style={[styles.vocabularyHint, styles.vocabularyOver]} accessibilityLiveRegion="polite">
+                                    {t('settings.voice.vocabularyDropped', 'Won’t fit and won’t be saved: {{words}}', { words: check.dropped.join(', ') })}
+                                </Text>
+                            )}
                             <TouchableOpacity onPress={commitVocabularyDraft} hitSlop={12} accessibilityRole="button" style={styles.vocabularyDone}>
                                 <Text style={styles.voiceProgressCancel}>{t('common.done', 'Done')}</Text>
                             </TouchableOpacity>
                         </View>
-                    )}
+                        );
+                    })()}
                     {LOCAL_WHISPER_ENABLED && (
                         <>
                             <Divider />
@@ -1869,6 +1892,7 @@ export const SettingsScreen = () => {
                     </View>
                 </View>
             </ScrollView>
+            </KeyboardAvoidingView>
 
             <Modal
                 visible={showMinutesSheet}
@@ -2225,6 +2249,9 @@ const styles = createStyles(() => ({
         paddingHorizontal: spacing.xs,
         marginBottom: spacing.s,
     },
+    keyboardArea: {
+        flex: 1,
+    },
     scrollContent: {
         width: '100%',
         maxWidth: 680,
@@ -2517,6 +2544,8 @@ const styles = createStyles(() => ({
     },
     vocabularyInput: {
         minHeight: 72,
+        // A full list scrolls inside the field, so the hint and Done stay above the keyboard.
+        maxHeight: 168,
         textAlignVertical: 'top',
     },
     vocabularyFooter: {
@@ -2529,6 +2558,18 @@ const styles = createStyles(() => ({
         fontSize: 12,
         color: colors.textSecondary,
         flexShrink: 1,
+    },
+    vocabularyCounter: {
+        ...typography.caption,
+        fontSize: 12,
+        color: colors.textSecondary,
+        flexShrink: 0,
+        minWidth: 56,
+        textAlign: 'right',
+        fontVariant: ['tabular-nums'],
+    },
+    vocabularyOver: {
+        color: colors.error,
     },
     vocabularyDone: {
         alignSelf: 'flex-end',

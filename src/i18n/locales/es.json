@@ -393,7 +393,8 @@
       "vocabulary": "Palabras a reconocer",
       "vocabularyDesc": "Nombres y términos que deben escribirse bien",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, Ana García",
-      "vocabularyHint": "Sepáralas con comas. El reconocimiento de voz esperará esta ortografía."
+      "vocabularyHint": "Sepáralas con comas. El reconocimiento de voz esperará esta ortografía.",
+      "vocabularyDropped": "No cabe y no se guardará: {{words}}"
     },
     "models": {
       "row": "Modelos",

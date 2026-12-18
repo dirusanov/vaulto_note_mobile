@@ -393,7 +393,8 @@
       "vocabulary": "Palavras para reconhecer",
       "vocabularyDesc": "Nomes e termos para escrever corretamente",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, Ana Souza",
-      "vocabularyHint": "Separe com vírgulas. O reconhecimento de voz vai esperar esta grafia."
+      "vocabularyHint": "Separe com vírgulas. O reconhecimento de voz vai esperar esta grafia.",
+      "vocabularyDropped": "Não cabe e não será salvo: {{words}}"
     },
     "models": {
       "row": "Modelos",

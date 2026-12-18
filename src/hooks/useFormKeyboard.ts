@@ -15,13 +15,14 @@ const FIELD_MARGIN_TOP = 96;
 export const useFormKeyboard = () => {
     const insets = useSafeAreaInsets();
     const scrollRef = useRef<ScrollView>(null);
-    /** Wraps everything inside the ScrollView: offsets are measured against it. */
+    /** Wraps everything inside the ScrollView: offsets are measured against it.
+     *  Optional: without it they are measured against the ScrollView's own content view. */
     const contentRef = useRef<View>(null);
-    const focused = useRef<RefObject<TextInput | null> | null>(null);
+    const focused = useRef<RefObject<TextInput | View | null> | null>(null);
 
     const reveal = useCallback(() => {
         const input = focused.current?.current as any;
-        const content = contentRef.current as any;
+        const content = (contentRef.current ?? (scrollRef.current as any)?.getInnerViewRef?.()) as any;
         if (!input?.measureLayout || !content) return;
         input.measureLayout(
             content,
@@ -41,8 +42,8 @@ export const useFormKeyboard = () => {
         return () => subscription.remove();
     }, [reveal]);
 
-    /** Pass to a field's onFocus. */
-    const onFieldFocus = useCallback((input: RefObject<TextInput | null>) => {
+    /** Pass to a field's onFocus: the field itself, or a View around it and its buttons. */
+    const onFieldFocus = useCallback((input: RefObject<TextInput | View | null>) => {
         focused.current = input;
         // The keyboard may already be open (moving from one field to the next).
         if (Keyboard.isVisible()) setTimeout(reveal, 50);

@@ -392,7 +392,8 @@
       "vocabulary": "認識させたい単語",
       "vocabularyDesc": "正しく表記したい名前や用語",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, 佐藤花子",
-      "vocabularyHint": "カンマで区切ってください。音声認識がこの表記を優先します。"
+      "vocabularyHint": "カンマで区切ってください。音声認識がこの表記を優先します。",
+      "vocabularyDropped": "上限を超えるため保存されません：{{words}}"
     },
     "models": {
       "row": "モデル",

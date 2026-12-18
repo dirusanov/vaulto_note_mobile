@@ -393,7 +393,8 @@
       "vocabulary": "Mots à reconnaître",
       "vocabularyDesc": "Noms et termes à bien orthographier",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, Anne Dubois",
-      "vocabularyHint": "Séparez-les par des virgules. La reconnaissance vocale attendra cette orthographe."
+      "vocabularyHint": "Séparez-les par des virgules. La reconnaissance vocale attendra cette orthographe.",
+      "vocabularyDropped": "Ne tient pas et ne sera pas enregistré : {{words}}"
     },
     "models": {
       "row": "Modèles",

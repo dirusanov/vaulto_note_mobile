@@ -393,7 +393,8 @@
       "vocabulary": "كلمات للتعرّف عليها",
       "vocabularyDesc": "أسماء ومصطلحات يجب كتابتها بشكل صحيح",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, ليلى حسن",
-      "vocabularyHint": "افصل بينها بفواصل. سيتوقع التعرّف على الكلام هذه الكتابة."
+      "vocabularyHint": "افصل بينها بفواصل. سيتوقع التعرّف على الكلام هذه الكتابة.",
+      "vocabularyDropped": "لا يتسع ولن يُحفظ: {{words}}"
     },
     "models": {
       "row": "النماذج",

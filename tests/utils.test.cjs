@@ -249,6 +249,31 @@ test('my words: split on commas and lines, trimmed, deduplicated, capped', () =>
     assert.equal(vocabularyPrompt([]), '');
 });
 
+test('my words: terms past the limit are reported as dropped, not lost silently', () => {
+    const { checkVocabulary, normalizeVocabulary, formatVocabulary, VOCABULARY_MAX_CHARS } = require('../.test-build/utils/whisperText');
+    const short = checkVocabulary('Vaulto, Анна Ковальчук, vaulto');
+    assert.deepEqual(short.terms, ['Vaulto', 'Анна Ковальчук']);
+    assert.deepEqual(short.dropped, []);
+    assert.equal(short.length, 'Vaulto, Анна Ковальчук'.length);
+    // 8 terms of 48 characters joined with ", " take 398 of 400.
+    const base = Array.from({ length: 8 }, (_, i) => `${'x'.repeat(47)}${i}`);
+    const raw = [...base, 'Redash', 'Go'].join(', ');
+    const check = checkVocabulary(raw);
+    assert.equal(formatVocabulary(base).length, 398);
+    assert.deepEqual(check.terms, base);
+    // "Redash" does not fit; "Go" would, but the list is kept in order, so it goes too and is named.
+    assert.deepEqual(check.dropped, ['Redash', 'Go']);
+    assert.equal(check.length, raw.length);
+    assert.ok(check.length > VOCABULARY_MAX_CHARS);
+    assert.deepEqual(normalizeVocabulary(raw), check.terms);
+    // Duplicates past the limit are not reported as dropped: they are already in the list.
+    assert.deepEqual(checkVocabulary(`${raw}, ${base[0].toUpperCase()}, redash`).dropped, ['Redash', 'Go']);
+    // Exactly at the limit: nothing dropped.
+    const exact = [...base.slice(0, 7), 'x'.repeat(50)];
+    assert.equal(formatVocabulary(exact).length, VOCABULARY_MAX_CHARS);
+    assert.deepEqual(checkVocabulary(exact.join(', ')).dropped, []);
+});
+
 test('my words: the prompt read back on silence is dropped, real speech with the words kept', () => {
     const { stripPromptEcho } = require('../.test-build/utils/whisperText');
     const terms = ['Vaulto', 'Кубернетес', 'Анна Ковальчук'];
