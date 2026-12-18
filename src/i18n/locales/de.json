@@ -396,7 +396,12 @@
       "commandsUnavailable": "Mit dieser KI-Einstellung nicht verfügbar",
       "commandsNeedAI": "Braucht KI auf dem Gerät",
       "cleanup": "Diktat bereinigen",
-      "cleanupDesc": "Entfernt „äh“, Füllwörter und Versprecher; Listen werden Checklisten"
+      "cleanupDesc": "Entfernt „äh“, Füllwörter und Versprecher; Listen werden Checklisten",
+      "vocabulary": "Wörter zum Erkennen",
+      "vocabularyDesc": "Namen und Begriffe, die richtig geschrieben werden sollen",
+      "vocabularyPlaceholder": "Vaulto, Kubernetes, Anna Schneider",
+      "vocabularyHint": "Durch Kommas trennen. Die Spracherkennung erwartet diese Schreibweise.",
+      "vocabularyDropped": "Passt nicht und wird nicht gespeichert: {{words}}"
     },
     "models": {
       "row": "Modelle",

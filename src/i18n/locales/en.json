@@ -396,7 +396,12 @@
       "commandsUnavailable": "Not available with this AI setup",
       "commandsNeedAI": "Needs AI on this device",
       "cleanup": "Clean up dictation",
-      "cleanupDesc": "Drops “um”, “like” and slips; spoken lists become checklists"
+      "cleanupDesc": "Drops “um”, “like” and slips; spoken lists become checklists",
+      "vocabulary": "Words to recognize",
+      "vocabularyDesc": "Names and terms to spell right",
+      "vocabularyPlaceholder": "Vaulto, Kubernetes, Anna Kowalski",
+      "vocabularyHint": "Separate with commas. Speech recognition will expect these spellings.",
+      "vocabularyDropped": "Won’t fit and won’t be saved: {{words}}"
     },
     "models": {
       "row": "Models",

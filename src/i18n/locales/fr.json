@@ -396,7 +396,12 @@
       "commandsUnavailable": "Indisponible avec ces réglages d’IA",
       "commandsNeedAI": "Nécessite l’IA sur l’appareil",
       "cleanup": "Nettoyer la dictée",
-      "cleanupDesc": "Retire « euh », les tics et les lapsus ; les listes deviennent des checklists"
+      "cleanupDesc": "Retire « euh », les tics et les lapsus ; les listes deviennent des checklists",
+      "vocabulary": "Mots à reconnaître",
+      "vocabularyDesc": "Noms et termes à bien orthographier",
+      "vocabularyPlaceholder": "Vaulto, Kubernetes, Anne Dubois",
+      "vocabularyHint": "Séparez-les par des virgules. La reconnaissance vocale attendra cette orthographe.",
+      "vocabularyDropped": "Ne tient pas et ne sera pas enregistré : {{words}}"
     },
     "models": {
       "row": "Modèles",

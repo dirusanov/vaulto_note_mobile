@@ -396,7 +396,12 @@
       "commandsUnavailable": "No disponible con esta configuración de IA",
       "commandsNeedAI": "Requiere IA en el dispositivo",
       "cleanup": "Limpiar dictado",
-      "cleanupDesc": "Quita muletillas y lapsus; las listas dictadas se vuelven checklists"
+      "cleanupDesc": "Quita muletillas y lapsus; las listas dictadas se vuelven checklists",
+      "vocabulary": "Palabras a reconocer",
+      "vocabularyDesc": "Nombres y términos que deben escribirse bien",
+      "vocabularyPlaceholder": "Vaulto, Kubernetes, Ana García",
+      "vocabularyHint": "Sepáralas con comas. El reconocimiento de voz esperará esta ortografía.",
+      "vocabularyDropped": "No cabe y no se guardará: {{words}}"
     },
     "models": {
       "row": "Modelos",

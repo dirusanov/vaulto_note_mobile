@@ -395,7 +395,12 @@
       "commandsUnavailable": "当前 AI 设置下不可用",
       "commandsNeedAI": "需要设备上的 AI",
       "cleanup": "整理口述",
-      "cleanupDesc": "去掉“嗯”“那个”等口头语和口误；口述的列表变成清单"
+      "cleanupDesc": "去掉“嗯”“那个”等口头语和口误；口述的列表变成清单",
+      "vocabulary": "需识别的词语",
+      "vocabularyDesc": "需要正确拼写的名字和术语",
+      "vocabularyPlaceholder": "Vaulto, Kubernetes, 王小明",
+      "vocabularyHint": "用逗号分隔。语音识别会优先采用这些写法。",
+      "vocabularyDropped": "超出上限，不会保存：{{words}}"
     },
     "models": {
       "row": "模型",

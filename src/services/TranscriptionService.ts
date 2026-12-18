@@ -13,6 +13,7 @@ import {
     getOpenAIApiKey,
     getOpenAIBaseUrl,
     getTranscriptionLanguage,
+    getSpeechVocabulary,
     getOnDeviceTranscription,
     getLocalModelsEnabled,
     getDictationCleanupEnabledCached,
@@ -33,7 +34,7 @@ import { recordLocalTranscription } from './localSpeechSpeed';
 import { shouldKeepAliveForUpload, withTranscriptionKeepAlive } from './transcriptionForeground';
 import { getHeardLanguages, noteHeardSpeech, phoneLocaleTags } from './heardLanguages';
 import { knownLanguages, misheardLanguage, retryLanguage } from '../utils/speechLanguage';
-import { stripWhisperHallucinations, toWhisperLanguages } from '../utils/whisperText';
+import { normalizeVocabulary, stripPromptEcho, stripWhisperHallucinations, toWhisperLanguages, vocabularyPrompt } from '../utils/whisperText';
 import { getLocales } from 'expo-localization';
 import { clearAiLimit, isLlmLimitReason, markAiLimitReached } from '../utils/aiLimitState';
 
@@ -324,11 +325,15 @@ const appendAudioFilePart = (formData: FormData, audioUri: string) => {
     formData.append('file', file as unknown as Blob, file.name);
 };
 
-const buildBackendTranscriptionFormData = (audioUri: string, language?: string): FormData => {
+const buildBackendTranscriptionFormData = (audioUri: string, language?: string, prompt?: string): FormData => {
     const formData = new FormData();
     appendAudioFilePart(formData, audioUri);
     if (language) {
         formData.append('language', language);
+    }
+    // "Words to recognize" as Whisper's initial prompt; servers that do not pass it on ignore it.
+    if (prompt) {
+        formData.append('prompt', prompt);
     }
     // Opt-in: servers that know it add phrase timestamps; older ones ignore it.
     formData.append('timestamps', 'segment');
@@ -341,6 +346,7 @@ async function performBackendTranscriptionRequest(
     idempotencyKey: string,
     accessToken: string,
     language?: string,
+    prompt?: string,
 ): Promise<Response> {
     // Use fetch for native multipart audio uploads to avoid Axios adapter issues and the shared 30s client timeout.
     return fetchWithTimeout(
@@ -352,7 +358,7 @@ async function performBackendTranscriptionRequest(
                 Authorization: `Bearer ${accessToken}`,
                 'Idempotency-Key': idempotencyKey,
             },
-            body: buildBackendTranscriptionFormData(audioUri, language),
+            body: buildBackendTranscriptionFormData(audioUri, language, prompt),
         },
         BACKEND_TRANSCRIBE_TIMEOUT_MS,
     );
@@ -363,6 +369,7 @@ async function fetchBackendTranscriptionWithAuth(
     idempotencyKey: string,
     language?: string,
     allowConsentPrompt?: boolean,
+    prompt?: string,
 ): Promise<Response> {
     const authorized = await authorizeBackendCall(allowConsentPrompt);
     const { accessToken } = authorized;
@@ -373,6 +380,7 @@ async function fetchBackendTranscriptionWithAuth(
         idempotencyKey,
         accessToken,
         language,
+        prompt,
     );
 
     // The server switched AI providers after we asked (412, nothing was
@@ -386,6 +394,7 @@ async function fetchBackendTranscriptionWithAuth(
             idempotencyKey,
             accessToken,
             language,
+            prompt,
         );
     }
 
@@ -404,6 +413,7 @@ async function fetchBackendTranscriptionWithAuth(
         idempotencyKey,
         refreshedAccessToken,
         language,
+        prompt,
     );
 }
 
@@ -707,9 +717,10 @@ async function transcribeAudioOnce(
     } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
+    const vocabulary = await loadSpeechVocabulary();
     const local = () => {
         options.onMode?.('device');
-        return transcribeViaLocalWhisper(audioUri, selectedLanguage, !!options.background, options.yieldWhen);
+        return transcribeViaLocalWhisper(audioUri, selectedLanguage, !!options.background, options.yieldWhen, vocabulary);
     };
     const localReadyForFallback = async () => !options.cloudOnly && await isLocalSpeechReady();
     if (options.cloudOnly && (options.onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive())) {
@@ -735,7 +746,7 @@ async function transcribeAudioOnce(
         // A downloaded model handles exhausted minutes or a lost connection.
         // Keep the cloud preference for the next request after reconnection.
         const localReady = await localReadyForFallback();
-        const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey });
+        const cloud = await transcribeViaBackend(audioUri, selectedLanguage, { announceLimit: !localReady, allowConsentPrompt: options.allowConsentPrompt, idempotencyKey: options.idempotencyKey, vocabulary });
         if (localReady && (cloud.error === USAGE_LIMIT_REACHED || cloud.errorKind === 'network' || cloud.errorKind === 'cloudConsent')) {
             return local();
         }
@@ -791,6 +802,10 @@ async function transcribeAudioOnce(
             if (selectedLanguage) {
                 formData.append('language', selectedLanguage);
             }
+            const prompt = vocabularyPrompt(vocabulary);
+            if (prompt) {
+                formData.append('prompt', prompt);
+            }
 
             const baseUrl = await getOpenAIBaseUrl();
             const whisperUrl = buildOpenAICompatibleUrl(baseUrl || DEFAULT_OPENAI_BASE_URL, '/audio/transcriptions');
@@ -813,7 +828,7 @@ async function transcribeAudioOnce(
 
             const result = await response.json();
             return {
-                text: stripWhisperHallucinations(result.text || ''),
+                text: stripPromptEcho(stripWhisperHallucinations(result.text || ''), vocabulary),
                 success: true,
             };
         } catch (error) {
@@ -855,6 +870,11 @@ function deviceSpeechLanguages(): string[] {
     }
 }
 
+/** The user's "Words to recognize", cleaned; empty when none are set. */
+async function loadSpeechVocabulary(): Promise<string[]> {
+    return normalizeVocabulary(await getSpeechVocabulary().catch(() => ''));
+}
+
 async function resolvePreferredTranscriptionLanguage(): Promise<string | undefined> {
     const language = await getTranscriptionLanguage();
     return language === 'auto' ? undefined : language;
@@ -877,8 +897,8 @@ const WAV_BYTES_PER_MS = 32;
  * (Android) so leaving the app does not get the work killed or frozen. Covers the
  * conversion to WAV too, which alone takes a while on a slow phone.
  */
-function transcribeViaLocalWhisper(audioUri: string, language?: string, background = false, yieldWhen?: () => boolean): Promise<TranscriptionResult> {
-    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress, background, yieldWhen));
+function transcribeViaLocalWhisper(audioUri: string, language?: string, background = false, yieldWhen?: () => boolean, vocabulary: string[] = []): Promise<TranscriptionResult> {
+    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress, background, yieldWhen, vocabulary));
 }
 
 async function transcribeViaLocalWhisperInner(
@@ -887,6 +907,7 @@ async function transcribeViaLocalWhisperInner(
     onProgress: (percent: number) => void,
     background: boolean,
     yieldWhen?: () => boolean,
+    vocabulary: string[] = [],
 ): Promise<TranscriptionResult> {
     let preparedAudioUri: string | null = null;
     try {
@@ -916,6 +937,7 @@ async function transcribeViaLocalWhisperInner(
             onProgress,
             ...(background ? { background: true } : {}),
             ...(yieldWhen && !background ? { yieldWhen } : {}),
+            vocabulary,
         });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {
@@ -951,8 +973,9 @@ const USAGE_LIMIT_REACHED = 'Usage limit reached';
 async function transcribeViaBackend(
     audioUri: string,
     language?: string,
-    options: { announceLimit?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string } = {},
+    options: { announceLimit?: boolean; allowConsentPrompt?: boolean; idempotencyKey?: string; vocabulary?: string[] } = {},
 ): Promise<TranscriptionResult> {
+    const vocabulary = options.vocabulary ?? [];
     const idempotencyKey = options.idempotencyKey || await generateUUID();
 
     try {
@@ -971,7 +994,7 @@ async function transcribeViaBackend(
 
         // A long recording's upload and the server's work take long enough for a
         // backgrounded app to be killed meanwhile.
-        const request = () => fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt);
+        const request = () => fetchBackendTranscriptionWithAuth(audioUri, idempotencyKey, language, options.allowConsentPrompt, vocabularyPrompt(vocabulary));
         const response = shouldKeepAliveForUpload(sizeBytes)
             ? await withTranscriptionKeepAlive(request)
             : await request();
@@ -1023,13 +1046,15 @@ async function transcribeViaBackend(
         }
 
         const result = await response.json();
-        const segments = parseServerSegments(result?.segments);
+        // Cloud models loop and invent subtitle credits too, only less often.
+        const text = stripPromptEcho(stripWhisperHallucinations(result.text || ''), vocabulary);
+        // Nothing left once the read-back hint is gone: its timestamps are of silence.
+        const segments = text ? parseServerSegments(result?.segments) : [];
         const duration = typeof result?.duration === 'number' && Number.isFinite(result.duration) && result.duration > 0
             ? result.duration
             : undefined;
         return {
-            // Cloud models loop and invent subtitle credits too, only less often.
-            text: stripWhisperHallucinations(result.text || ''),
+            text,
             success: true,
             ...(segments.length ? { segments, segmentsSource: result?.segments_source === 'aligned' ? 'aligned' as const : 'cloud' as const } : {}),
             ...(duration ? { durationSeconds: duration } : {}),
