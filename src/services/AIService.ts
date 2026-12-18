@@ -14,6 +14,7 @@ import {
 } from '../utils/aiLimitState';
 import { fetchWithSession } from '../api/sessionFetch';
 import { generateWithLocalLLM } from './LocalLLMService';
+import { buildLocalAskPrompt, LOCAL_ASK_MAX_TOKENS, LOCAL_ASK_SYSTEM_PROMPT } from '../utils/localAsk';
 import { getEffectiveAIProvider } from './effectiveProvider';
 import { authorizeVaultoAIRequest, requireCloudAIConsent } from './cloudAIConsent';
 
@@ -500,6 +501,24 @@ export async function answerFromNotes(
         onDeviceOnly: options.onDeviceOnly,
         announceLimit: false,
     });
+}
+
+/**
+ * Ask your notes on the on-device model: its own prompt (answer in the question's
+ * language, NOT_FOUND when the excerpts do not say), a short answer, the text
+ * streamed as it is written, and a stop. Returns the raw reply; see parseLocalAskAnswer.
+ */
+export async function answerFromNotesOnDevice(
+    question: string,
+    sourcesText: string,
+    options: { onPartial?: (text: string) => void; signal?: AbortSignal } = {},
+): Promise<string> {
+    return (await generateWithLocalLLM(buildLocalAskPrompt(question, sourcesText), {
+        systemPrompt: LOCAL_ASK_SYSTEM_PROMPT,
+        maxTokens: LOCAL_ASK_MAX_TOKENS,
+        onPartial: options.onPartial,
+        signal: options.signal,
+    })).trim();
 }
 
 const TASKS_RESPONSE_SCHEMA = {

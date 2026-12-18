@@ -1219,7 +1219,13 @@
     "lockedPlaceholder": "Melde dich an oder richte KI ein, um zu fragen",
     "limitGeneric": "Ein Nutzungslimit wurde erreicht, deshalb gibt es keine Antwort. Versuche es später erneut.",
     "aiLimitDate": "Das KI-Kontingent für diesen Monat ist aufgebraucht, deshalb gibt es keine Antwort. Es wird am {{date}} zurückgesetzt.",
-    "aiLimit": "Das KI-Kontingent für diesen Monat ist aufgebraucht, deshalb gibt es keine Antwort. Es wird zu Beginn des nächsten Zeitraums zurückgesetzt."
+    "aiLimit": "Das KI-Kontingent für diesen Monat ist aufgebraucht, deshalb gibt es keine Antwort. Es wird zu Beginn des nächsten Zeitraums zurückgesetzt.",
+    "notFound": "Dazu steht offenbar nichts in deinen Notizen.",
+    "closestNotes": "Passendste Notizen",
+    "stopped": "Angehalten",
+    "stop": "Anhalten",
+    "readingOnDevice": "Lese diese Notizen auf dem Gerät…",
+    "fragmentsIntro": "Das steht in deinen Notizen. Das Modell auf dem Gerät ist zu klein, um Antworten zu schreiben; ein größeres kann das."
   },
   "localAI": {
     "modelMissingTitle": "KI-Modell herunterladen",

@@ -1214,7 +1214,13 @@
     "lockedPlaceholder": "登录或设置 AI 后即可提问",
     "limitGeneric": "已达到使用上限，此问题未获回答。请稍后再试。",
     "aiLimitDate": "本月的 AI 额度已用完，此问题未获回答。额度将于 {{date}} 重置。",
-    "aiLimit": "本月的 AI 额度已用完，此问题未获回答。额度将在下一个周期开始时重置。"
+    "aiLimit": "本月的 AI 额度已用完，此问题未获回答。额度将在下一个周期开始时重置。",
+    "notFound": "你的笔记里似乎没有提到这一点。",
+    "closestNotes": "最相关的笔记",
+    "stopped": "已停止",
+    "stop": "停止",
+    "readingOnDevice": "正在本机读取这些笔记…",
+    "fragmentsIntro": "以下是笔记中的内容。设备上的模型太小，无法撰写回答；更大的模型可以。"
   },
   "localAI": {
     "modelMissingTitle": "下载 AI 模型",

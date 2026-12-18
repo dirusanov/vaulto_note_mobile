@@ -1222,7 +1222,13 @@
     "lockedPlaceholder": "Connectez-vous ou configurez l’IA pour poser une question",
     "limitGeneric": "Une limite d’utilisation a été atteinte, cette question est donc restée sans réponse. Réessayez plus tard.",
     "aiLimitDate": "Le quota d’IA de ce mois est épuisé, cette question est donc restée sans réponse. Il sera renouvelé le {{date}}.",
-    "aiLimit": "Le quota d’IA de ce mois est épuisé, cette question est donc restée sans réponse. Il sera renouvelé au début de la prochaine période."
+    "aiLimit": "Le quota d’IA de ce mois est épuisé, cette question est donc restée sans réponse. Il sera renouvelé au début de la prochaine période.",
+    "notFound": "Vos notes ne semblent pas en parler.",
+    "closestNotes": "Notes les plus proches",
+    "stopped": "Arrêté",
+    "stop": "Arrêter",
+    "readingOnDevice": "Lecture de ces notes sur l’appareil…",
+    "fragmentsIntro": "Voici ce que disent vos notes. Le modèle sur l’appareil est trop petit pour rédiger des réponses ; un modèle plus grand le peut."
   },
   "localAI": {
     "modelMissingTitle": "Téléchargez le modèle d’IA",

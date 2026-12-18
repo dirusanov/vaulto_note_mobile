@@ -1222,7 +1222,13 @@
     "lockedPlaceholder": "Inicie sessão ou configure a IA para perguntar",
     "limitGeneric": "Um limite de uso foi atingido, então esta pergunta ficou sem resposta. Tente mais tarde.",
     "aiLimitDate": "A cota de IA deste mês acabou, então esta pergunta ficou sem resposta. Ela será renovada em {{date}}.",
-    "aiLimit": "A cota de IA deste mês acabou, então esta pergunta ficou sem resposta. Ela será renovada no início do próximo período."
+    "aiLimit": "A cota de IA deste mês acabou, então esta pergunta ficou sem resposta. Ela será renovada no início do próximo período.",
+    "notFound": "Suas notas não parecem mencionar isso.",
+    "closestNotes": "Notas mais próximas",
+    "stopped": "Interrompido",
+    "stop": "Parar",
+    "readingOnDevice": "Lendo estas notas no dispositivo…",
+    "fragmentsIntro": "Isto é o que suas notas dizem. O modelo no dispositivo é pequeno demais para escrever respostas; um maior consegue."
   },
   "localAI": {
     "modelMissingTitle": "Baixe o modelo de IA",

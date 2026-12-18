@@ -22,11 +22,20 @@ import { LimitModal } from '../components/LimitModal';
 import { SignInRequiredModal } from '../components/SignInRequiredModal';
 import { clearAuthReturn, rememberAuthReturn, takeAuthReturnDraft } from '../utils/authReturn';
 import { useNotesContext } from '../contexts/NotesContext';
-import { answerFromNotes, isOnDeviceAI } from '../services/AIService';
+import { answerFromNotes, answerFromNotesOnDevice, isOnDeviceAI } from '../services/AIService';
 import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { deriveAutoTitleFromPlainText, richContentToAgentMarkdown, richContentToPlainText } from '../utils/richContent';
-import { buildNoteSources, formatSourcesForModel, NoteSource, renderAnswerCitations, SearchableNote } from '../utils/noteSearch';
+import {
+    buildNoteSources,
+    formatSourcesForModel,
+    NoteSource,
+    queryTerms,
+    renderAnswerCitations,
+    SearchableNote,
+    splitSearchHighlights,
+} from '../utils/noteSearch';
+import { askFragments, parseLocalAskAnswer, planLocalAsk, streamingAnswerPreview, usesFragmentsOnly } from '../utils/localAsk';
 import { getPrivateAIAllowed } from '../utils/storage';
 import { useAuth } from '../hooks/useAuth';
 import { getErrorMessage, isNetworkError } from '../utils/errorMessage';
@@ -35,14 +44,28 @@ import { createStyles } from '../theme/createStyles';
 import { haptics } from '../utils/haptics';
 import { rtlFlip } from '../i18n/direction';
 import { getEffectiveAIProvider } from '../services/effectiveProvider';
-import { isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
+import { getSelectedLocalLLMModel, isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
 import { LOCAL_MODELS_ENABLED } from '../utils/featureFlags';
 import { contentDateOf } from '../utils/contentDate';
 import { LLM_LIMIT_REASON, usageLimitReasonOf } from '../utils/aiLimitState';
 
 type Message =
     | { id: string; role: 'user'; text: string }
-    | { id: string; role: 'assistant'; text: string; sources: NoteSource[] }
+    | {
+        id: string;
+        role: 'assistant';
+        text: string;
+        sources: NoteSource[];
+        /** The on-device model is still reading or writing (the sources are already shown). */
+        pending?: boolean;
+        /** A line under the answer: "Stopped". */
+        notice?: string;
+        /** Shown above the chips when they are not what the answer cites. */
+        sourcesLabel?: string;
+        /** Found passages shown instead of an answer (the smallest on-device model). */
+        fragments?: { source: NoteSource; text: string }[];
+        highlight?: string[];
+    }
     | { id: string; role: 'error'; text: string; offline?: boolean }
     // A usage limit answered in the chat, with a way forward, instead of silence.
     | { id: string; role: 'limit'; text: string; upgrade: boolean };
@@ -64,6 +87,9 @@ export const AskNotesScreen = () => {
     const [input, setInput] = useState(() => takeAuthReturnDraft());
     const [messages, setMessages] = useState<Message[]>([]);
     const [busy, setBusy] = useState(false);
+    // The on-device model is writing an answer: the send button becomes "Stop".
+    const [streaming, setStreaming] = useState(false);
+    const stopRef = useRef<AbortController | null>(null);
     const [privateAllowed, setPrivateAllowed] = useState(false);
     const [onDeviceAI, setOnDeviceAI] = useState(false);
     // Vaulto AI answers signed-in users only (the server rejects guests). A guest
@@ -124,6 +150,103 @@ export const AskNotesScreen = () => {
         .filter((note) => note.text.trim().length > 0), [getAllNotes, notes, privateAllowed]);
     const searchable = useMemo(() => allSearchable.filter((note) => note.cloudAllowed), [allSearchable]);
 
+    // Leaving the screen stops the model: otherwise it keeps the phone busy and
+    // Improve or Find tasks wait behind an answer nobody will read.
+    useEffect(() => () => { stopRef.current?.abort(); }, []);
+
+    /**
+     * On-device answer: notes that cannot answer skip the model, the sources show
+     * at once, the answer streams in and can be stopped.
+     */
+    const askOnDevice = useCallback(async (
+        question: string,
+        stamp: string,
+        notesToSearch: SearchableNote[],
+        recentOnly: boolean,
+    ) => {
+        const id = `a-${stamp}`;
+        const add = (message: Message) => setMessages((prev) => [...prev, message]);
+        const plan = planLocalAsk(notesToSearch, question, { recentOnly });
+        if (plan.kind === 'no-notes') {
+            add({ id, role: 'assistant', text: t('ask.noNotes', 'There are no notes to search yet.'), sources: [] });
+            return;
+        }
+        if (plan.kind === 'not-found') {
+            add({ id, role: 'assistant', text: t('ask.notFound', 'Your notes don\'t seem to mention this.'), sources: [] });
+            return;
+        }
+        const model = await getSelectedLocalLLMModel().catch(() => null);
+        if (usesFragmentsOnly(model?.key)) {
+            add({
+                id,
+                role: 'assistant',
+                text: t('ask.fragmentsIntro', 'Here is what your notes say. The on-device model is too small to write answers; a larger one can.'),
+                sources: [],
+                fragments: askFragments(plan.sources, question),
+                highlight: queryTerms(question),
+            });
+            return;
+        }
+        const count = plan.sources.length;
+        const update = (patch: Partial<Extract<Message, { role: 'assistant' }>>) => setMessages((prev) => prev.map(
+            (message) => (message.id === id && message.role === 'assistant' ? { ...message, ...patch } : message),
+        ));
+        add({ id, role: 'assistant', text: '', sources: plan.sources, pending: true });
+        const controller = new AbortController();
+        stopRef.current = controller;
+        setStreaming(true);
+        let latest = '';
+        let shownAt = 0;
+        try {
+            const answer = answerFromNotesOnDevice(question, formatSourcesForModel(plan.sources), {
+                signal: controller.signal,
+                onPartial: (partial) => {
+                    latest = partial;
+                    // A re-render per token is wasted work on a phone that is busy generating.
+                    const now = Date.now();
+                    if (now - shownAt < 120) return;
+                    shownAt = now;
+                    update({ text: renderAnswerCitations(streamingAnswerPreview(partial), count).text });
+                },
+            });
+            // "Stop" answers at once, even while the model is still loading or
+            // another generation holds it; the text so far stays.
+            const stopped = new Promise<null>((resolve) => {
+                controller.signal.addEventListener('abort', () => resolve(null));
+            });
+            answer.catch(() => undefined);
+            const raw = await Promise.race([answer.catch((error) => {
+                if (controller.signal.aborted) return null;
+                throw error;
+            }), stopped]);
+            const wasStopped = raw === null || controller.signal.aborted;
+            const parsed = parseLocalAskAnswer(raw ?? latest);
+            if (parsed.notFound && !wasStopped) {
+                update({
+                    pending: false,
+                    text: t('ask.notFound', 'Your notes don\'t seem to mention this.'),
+                    sourcesLabel: t('ask.closestNotes', 'Closest notes'),
+                });
+                return;
+            }
+            const rendered = renderAnswerCitations(parsed.notFound ? '' : parsed.text, count);
+            const cited = plan.sources.filter((source) => rendered.cited.includes(source.index));
+            update({
+                pending: false,
+                text: rendered.text || (wasStopped ? '' : t('ask.emptyAnswer', 'No answer came back. Try rephrasing the question.')),
+                sources: cited.length > 0 ? cited : plan.sources,
+                notice: wasStopped ? t('ask.stopped', 'Stopped') : undefined,
+            });
+        } catch (error) {
+            // The error bubble below replaces the empty answer.
+            setMessages((prev) => prev.filter((message) => message.id !== id));
+            throw error;
+        } finally {
+            if (stopRef.current === controller) stopRef.current = null;
+            setStreaming(false);
+        }
+    }, [t]);
+
     const ask = useCallback(async (raw: string, options: { recentDays?: number } = {}) => {
         const question = raw.trim();
         if (!question || busy) return;
@@ -148,9 +271,11 @@ export const AskNotesScreen = () => {
             const recent = <T extends { updatedAt?: string }>(list: T[]) => (cutoff
                 ? list.filter((note) => note.updatedAt && new Date(note.updatedAt).getTime() >= cutoff)
                 : list);
-            const sources = onDevice
-                ? buildNoteSources(recent(allSearchable), question, { limit: 4, perNoteChars: 900, totalChars: 3200 })
-                : buildNoteSources(recent(searchable), question, cutoff ? { limit: 10 } : undefined);
+            if (onDevice) {
+                await askOnDevice(question, stamp, recent(allSearchable), cutoff > 0);
+                return;
+            }
+            const sources = buildNoteSources(recent(searchable), question, cutoff ? { limit: 10 } : undefined);
             if (sources.length === 0) {
                 setMessages((prev) => [...prev, {
                     id: `a-${stamp}`,
@@ -160,9 +285,7 @@ export const AskNotesScreen = () => {
                 }]);
                 return;
             }
-            // Sources picked for on-device AI may include protected notes: keep the
-            // answer on the phone even if the network returns meanwhile.
-            const answer = await answerFromNotes(question, formatSourcesForModel(sources), { onDeviceOnly: onDevice });
+            const answer = await answerFromNotes(question, formatSourcesForModel(sources));
             // "[1]" markers become superscripts matching the chips. Only list the
             // notes the answer actually cites; fall back to all used.
             const rendered = renderAnswerCitations(answer, sources.length);
@@ -201,7 +324,7 @@ export const AskNotesScreen = () => {
         } finally {
             setBusy(false);
         }
-    }, [allSearchable, busy, checkAILocked, isGuestUser, searchable, t, user]);
+    }, [allSearchable, askOnDevice, busy, checkAILocked, isGuestUser, searchable, t, user]);
 
     useEffect(() => {
         const initial = route.params?.question as string | undefined;
@@ -350,7 +473,38 @@ export const AskNotesScreen = () => {
                         }
                         return (
                             <View key={message.id} style={styles.answer}>
-                                <MarkdownPreview content={message.text} fontSize={15} selectable />
+                                {message.pending && !message.text ? (
+                                    <View style={styles.reading}>
+                                        <ActivityIndicator size="small" color={colors.primary} />
+                                        <Text style={styles.thinkingText}>
+                                            {t('ask.readingOnDevice', 'Reading these notes on this device…')}
+                                        </Text>
+                                    </View>
+                                ) : message.text ? (
+                                    <MarkdownPreview content={message.text} fontSize={15} selectable />
+                                ) : null}
+                                {message.notice ? <Text style={styles.notice}>{message.notice}</Text> : null}
+                                {message.fragments?.map(({ source, text }) => (
+                                    <TouchableOpacity
+                                        key={source.id}
+                                        style={styles.fragment}
+                                        onPress={() => navigation.navigate('NoteEdit', { noteId: source.id })}
+                                        activeOpacity={0.6}
+                                        accessibilityRole="link"
+                                    >
+                                        <Text style={styles.fragmentTitle} numberOfLines={1}>
+                                            {source.title || t('ask.untitled', 'Untitled')}
+                                        </Text>
+                                        <Text style={styles.fragmentText} selectable>
+                                            {splitSearchHighlights(text, message.highlight || []).map((piece, index) => (
+                                                <Text key={index} style={piece.match ? styles.fragmentMatch : undefined}>{piece.text}</Text>
+                                            ))}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                                {message.sourcesLabel && message.sources.length > 0 ? (
+                                    <Text style={styles.sourcesLabel}>{message.sourcesLabel}</Text>
+                                ) : null}
                                 {message.sources.length > 0 && (
                                     <View style={styles.sources}>
                                         {message.sources.map((source) => (
@@ -372,7 +526,7 @@ export const AskNotesScreen = () => {
                             </View>
                         );
                     })}
-                    {busy && (
+                    {busy && !streaming && (
                         <View style={styles.thinking}>
                             <ActivityIndicator size="small" color={colors.primary} />
                             <Text style={styles.thinkingText}>{t('ask.thinking', 'Looking through your notes…')}</Text>
@@ -408,15 +562,26 @@ export const AskNotesScreen = () => {
                                 blurOnSubmit
                                 returnKeyType="send"
                             />
-                            <TouchableOpacity
-                                style={[styles.sendButton, (!input.trim() || busy) && styles.sendButtonDisabled]}
-                                onPress={() => { void ask(input); }}
-                                disabled={!input.trim() || busy}
-                                accessibilityRole="button"
-                                accessibilityLabel={t('ask.send', 'Ask')}
-                            >
-                                <MaterialIcons name="arrow-upward" size={22} color={colors.onPrimary} />
-                            </TouchableOpacity>
+                            {streaming ? (
+                                <TouchableOpacity
+                                    style={styles.sendButton}
+                                    onPress={() => { haptics.light(); stopRef.current?.abort(); }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('ask.stop', 'Stop')}
+                                >
+                                    <MaterialIcons name="stop" size={22} color={colors.onPrimary} />
+                                </TouchableOpacity>
+                            ) : (
+                                <TouchableOpacity
+                                    style={[styles.sendButton, (!input.trim() || busy) && styles.sendButtonDisabled]}
+                                    onPress={() => { void ask(input); }}
+                                    disabled={!input.trim() || busy}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('ask.send', 'Ask')}
+                                >
+                                    <MaterialIcons name="arrow-upward" size={22} color={colors.onPrimary} />
+                                </TouchableOpacity>
+                            )}
                         </>
                     )}
                 </View>
@@ -671,6 +836,42 @@ const styles = createStyles(() => ({
     thinkingText: {
         fontSize: 14,
         color: colors.textSecondary,
+    },
+    reading: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.s,
+    },
+    notice: {
+        marginTop: spacing.xs,
+        fontSize: 13,
+        color: colors.textTertiary,
+    },
+    sourcesLabel: {
+        marginTop: spacing.s,
+        fontSize: 13,
+        color: colors.textSecondary,
+    },
+    fragment: {
+        marginTop: spacing.s,
+        padding: spacing.s,
+        borderRadius: 12,
+        backgroundColor: colors.backgroundSecondary,
+        gap: spacing.xxs,
+    },
+    fragmentTitle: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: colors.text,
+    },
+    fragmentText: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: colors.textSecondary,
+    },
+    fragmentMatch: {
+        color: colors.text,
+        fontWeight: '600',
     },
     inputBar: {
         width: '100%',
