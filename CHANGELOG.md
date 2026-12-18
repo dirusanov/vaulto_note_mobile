@@ -9,6 +9,7 @@
 
 ### Fixed
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
+- Android: a long recording transcribed on the phone (or uploaded for transcription) keeps going when you leave the app; a "Transcribing note… N%" notification shows while it runs. Before, the system could kill the backgrounded app and the transcription started over.
 
 ## [1.0.125] - 2026-12-16
 

@@ -8,4 +8,6 @@
   <string name="recording_notification_title">Vaultoが録音中</string>
   <string name="recording_notification_text">タップして録音に戻る</string>
   <string name="recording_notification_channel">録音</string>
+  <string name="transcription_notification_channel">文字起こし</string>
+  <string name="transcription_notification_title">メモを文字起こし中…</string>
 </resources>

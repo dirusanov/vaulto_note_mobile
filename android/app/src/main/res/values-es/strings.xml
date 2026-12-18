@@ -8,4 +8,6 @@
   <string name="recording_notification_title">Vaulto está grabando</string>
   <string name="recording_notification_text">Toca para volver a la grabación</string>
   <string name="recording_notification_channel">Grabación</string>
+  <string name="transcription_notification_channel">Transcripción</string>
+  <string name="transcription_notification_title">Transcribiendo la nota…</string>
 </resources>

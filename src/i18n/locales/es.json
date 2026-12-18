@@ -966,7 +966,10 @@
     "micAllowText": "Vaulto necesita el micrófono para grabar",
     "micOpenSettings": "Abrir ajustes",
     "transcribing": "Transcribiendo…",
-    "liveTranscriptLabel": "Transcripción en vivo"
+    "liveTranscriptLabel": "Transcripción en vivo",
+    "bgTranscribing": "Transcribiendo la nota…",
+    "bgTranscribingProgress": "{{percent}} % completado",
+    "bgTranscribingHint": "Continúa aunque salgas de la app"
   },
   "aux": {
     "emailVerified": "¡Correo verificado!",

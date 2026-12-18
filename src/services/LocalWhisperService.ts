@@ -447,6 +447,8 @@ type LocalTranscribeOptions = {
     language?: string;
     /** The user's languages (device locales as Whisper codes): a detected language outside them is retried. */
     userLanguages?: string[];
+    /** whisper.rn's progress, 0-100 per pass (a language retry starts again from 0). */
+    onProgress?: (percent: number) => void;
 };
 
 /**
@@ -478,6 +480,7 @@ const runLocalTranscription = async (
                 language,
                 translate: false,
                 ...decodingOptions(),
+                ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
             });
             return hasAsyncTranscript(response)
                 ? (await response.promise) ?? {}

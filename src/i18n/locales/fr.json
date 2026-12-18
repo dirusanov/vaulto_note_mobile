@@ -966,7 +966,10 @@
     "micAllowText": "Vaulto a besoin du micro pour enregistrer",
     "micOpenSettings": "Ouvrir les réglages",
     "transcribing": "Transcription…",
-    "liveTranscriptLabel": "Transcription en direct"
+    "liveTranscriptLabel": "Transcription en direct",
+    "bgTranscribing": "Transcription de la note…",
+    "bgTranscribingProgress": "{{percent}} % terminé",
+    "bgTranscribingHint": "Continue même si vous quittez l’app"
   },
   "aux": {
     "emailVerified": "E-mail vérifié !",

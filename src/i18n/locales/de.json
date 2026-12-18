@@ -965,7 +965,10 @@
     "micAllowText": "Zum Aufnehmen braucht Vaulto das Mikrofon",
     "micOpenSettings": "Einstellungen öffnen",
     "transcribing": "Transkribiere…",
-    "liveTranscriptLabel": "Live-Transkript"
+    "liveTranscriptLabel": "Live-Transkript",
+    "bgTranscribing": "Notiz wird transkribiert…",
+    "bgTranscribingProgress": "{{percent}} % erledigt",
+    "bgTranscribingHint": "Läuft weiter, auch wenn du die App verlässt"
   },
   "aux": {
     "emailVerified": "E-Mail bestätigt!",

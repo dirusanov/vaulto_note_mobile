@@ -965,7 +965,10 @@
     "micAllowText": "रिकॉर्ड करने के लिए माइक्रोफ़ोन चाहिए",
     "micOpenSettings": "सेटिंग्स खोलें",
     "transcribing": "लिख रहा है…",
-    "liveTranscriptLabel": "लाइव ट्रांसक्रिप्ट"
+    "liveTranscriptLabel": "लाइव ट्रांसक्रिप्ट",
+    "bgTranscribing": "नोट को टेक्स्ट में बदला जा रहा है…",
+    "bgTranscribingProgress": "{{percent}}% पूरा",
+    "bgTranscribingHint": "ऐप छोड़ने पर भी जारी रहेगा"
   },
   "aux": {
     "emailVerified": "ईमेल सत्यापित!",
