@@ -111,6 +111,27 @@ export const movePendingTranscriptions = (fromUserId: string, toUserId: string):
     await write(fromUserId, []);
 });
 
+// Recordings whose transcript an opened note put back into its empty text
+// (utils/pendingRetryPlan transcriptsToRestore): once only, so words the person
+// deletes afterwards stay deleted. Identifiers only.
+const RESTORED_PREFIX = 'vaulto_restored_transcripts_v1:';
+const RESTORED_MAX = 500;
+
+export const getRestoredTranscripts = async (userId: string): Promise<ReadonlySet<string>> => {
+    try {
+        const items: unknown = JSON.parse((await AsyncStorage.getItem(RESTORED_PREFIX + userId)) || '[]');
+        return new Set(Array.isArray(items) ? items.filter((id): id is string => typeof id === 'string') : []);
+    } catch {
+        return new Set();
+    }
+};
+
+export const markTranscriptRestored = (userId: string, recordingId: string): Promise<void> => serialized(async () => {
+    const ids = [...(await getRestoredTranscripts(userId))].filter((id) => id !== recordingId);
+    ids.push(recordingId);
+    await AsyncStorage.setItem(RESTORED_PREFIX + userId, JSON.stringify(ids.slice(-RESTORED_MAX)));
+});
+
 /** Follows every change to a user's queue (hooks/useRecordingStatus). */
 export const subscribePendingTranscriptions = (listener: (userId: string, items: PendingTranscription[]) => void): (() => void) => {
     listeners.add(listener);

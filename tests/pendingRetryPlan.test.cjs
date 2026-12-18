@@ -13,6 +13,9 @@ const {
     isRateLimited,
     failureStatus,
     pendingEntryAction,
+    bodyHasTranscript,
+    transcriptDeliveryAfterLeaving,
+    transcriptsToRestore,
     commitTranscript,
     backgroundMayWriteNote,
     backgroundInsertsDirectly,
@@ -461,7 +464,9 @@ test('a transcript kept for the note is never sent again by the background', () 
     // After a cold start nothing about it is in memory: the entry itself says so.
     assert.equal(pendingEntryAction({ recordingHasText: false, transcriptKept: true }), 'leaveForNote');
     assert.equal(pendingEntryAction({ recordingHasText: false, transcriptKept: false }), 'transcribe');
-    assert.equal(pendingEntryAction({ recordingHasText: true, transcriptKept: true }), 'drop');
+    // A kept transcript means the note was never written: it still goes in.
+    assert.equal(pendingEntryAction({ recordingHasText: true, transcriptKept: true }), 'leaveForNote');
+    assert.equal(pendingEntryAction({ recordingHasText: true, transcriptKept: false }), 'drop');
 });
 
 test('limits and sign-in are known by status or exact error, not by a word in the message', () => {
@@ -532,6 +537,72 @@ test('a note that may not be written now gets the transcript kept, then the reco
     const failed = [];
     await assert.rejects(commitTranscript(commitSteps(failed, { insert: async () => { throw new Error('db busy'); } })), /db busy/);
     assert.deepEqual(failed, ['markTranscribed', 'insert', 'keepForNote', 'unmarkTranscribed']);
+});
+
+test('a crash between keeping the transcript and putting the recording back still inserts it once', async () => {
+    let recordingHasText = false;
+    let kept = false;
+    let body = '';
+    const words = 'Buy milk and bread';
+    const steps = {
+        markTranscribed: async () => { recordingHasText = true; },
+        insert: async () => false,
+        keepForNote: async () => { kept = true; },
+        unmarkTranscribed: async () => { throw new Error('killed'); },
+        dequeue: async () => undefined,
+    };
+    await assert.rejects(commitTranscript(steps), /killed/);
+    // Next look at the entry: the words are with the recording AND kept: the note takes them.
+    assert.equal(pendingEntryAction({ recordingHasText, transcriptKept: kept }), 'leaveForNote');
+    // The note inserts unless its text already has them; a second open does nothing.
+    for (let open = 0; open < 2; open++) {
+        if (!bodyHasTranscript(body, words)) body = body ? `${body}\n${words}` : words;
+    }
+    assert.equal(body, words);
+});
+
+test('a transcript is in the note text across formatting, case and punctuation', () => {
+    assert.equal(bodyHasTranscript('Intro\n\nAnd so, my fellow Americans: ask not!', 'and so my fellow americans ask not'), true);
+    assert.equal(bodyHasTranscript('**And so** my fellow\nAmericans', 'And so my fellow Americans.'), true);
+    assert.equal(bodyHasTranscript('Привет, мир!', 'привет мир'), true);
+    assert.equal(bodyHasTranscript('', 'And so my fellow Americans'), false);
+    assert.equal(bodyHasTranscript('And so my fellow', 'And so my fellow Americans'), false);
+    // Nothing to look for is never "there" (an empty transcript is never inserted anyway).
+    assert.equal(bodyHasTranscript('anything', '  ...  '), false);
+});
+
+test('a transcript that came back after the note was left goes into the stored note, once', () => {
+    // The person left before the words went in: written into the stored original.
+    assert.equal(transcriptDeliveryAfterLeaving({ variantId: 'original', forNoteAI: false, textInBody: false }), 'write');
+    // They went in before the person left: nothing more.
+    assert.equal(transcriptDeliveryAfterLeaving({ variantId: 'original', forNoteAI: false, textInBody: true }), 'inBody');
+    // A version only the note edits, or a request for the note's AI: kept for the note.
+    assert.equal(transcriptDeliveryAfterLeaving({ variantId: 'imp-1', forNoteAI: false, textInBody: false }), 'keepForNote');
+    assert.equal(transcriptDeliveryAfterLeaving({ variantId: 'original', forNoteAI: true, textInBody: false }), 'keepForNote');
+    // Kept for the note: the next look at the entry leaves it for the note, never drops it,
+    // although the note screen already saved the words with the recording.
+    assert.equal(pendingEntryAction({ recordingHasText: true, transcriptKept: true }), 'leaveForNote');
+});
+
+test('opening an empty note whose recording kept its text puts the text in once, oldest first', () => {
+    const recordings = [
+        { id: 'r2', transcription: 'second', created_at: '2026-12-18T20:05:00Z' },
+        { id: 'r1', transcription: 'first', created_at: '2026-12-18T20:00:00Z' },
+        { id: 'r3', transcription: '   ', created_at: '2026-12-18T20:06:00Z' },
+        { id: 'r4', transcription: undefined, created_at: '2026-12-18T20:07:00Z' },
+    ];
+    const base = { recordings, noteEmpty: true, hasVersions: false, queuedRecordingIds: new Set(), restoredRecordingIds: new Set() };
+    assert.deepEqual(transcriptsToRestore(base).map((r) => r.id), ['r1', 'r2']);
+    // The note has text (the person's, or the words already went in): nothing.
+    assert.deepEqual(transcriptsToRestore({ ...base, noteEmpty: false }), []);
+    // Versions may hold the words: nothing.
+    assert.deepEqual(transcriptsToRestore({ ...base, hasVersions: true }), []);
+    // Still queued: the queue inserts it.
+    assert.deepEqual(transcriptsToRestore({ ...base, queuedRecordingIds: new Set(['r1']) }).map((r) => r.id), ['r2']);
+    // Restored once and deleted again by the person: stays deleted.
+    assert.deepEqual(transcriptsToRestore({ ...base, restoredRecordingIds: new Set(['r1', 'r2']) }), []);
+    // A request the note's AI carried out ("rename the note…") left the text empty on purpose.
+    assert.deepEqual(transcriptsToRestore({ ...base, isRequest: (words) => words === 'first' }).map((r) => r.id), ['r2']);
 });
 
 // A note store with one record, reads and writes that take a moment.

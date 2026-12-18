@@ -86,9 +86,10 @@ import { notesPendingDelete } from '../utils/notesPendingDelete';
 import { AudioService, AudioRecording } from '../services/AudioService';
 import { forgetSilentRecording, markRecordingSilent, silentRecordingPaths } from '../services/silentRecordings';
 import { currentLocalOwner } from '../utils/localOwner';
-import { beginTranscription, enqueuePendingTranscription, getPendingTranscriptions, handOffTranscript, hasHandedOffTranscript, isRecordingLocked, markNoteOpen, markPendingTranscriptionFailed, removePendingTranscription, subscribeHandedOffTranscripts, tryLockRecording } from '../services/pendingTranscriptions';
-import { takeTranscriptForNote } from '../services/handedOffTranscripts';
-import { isBackgroundRetryable, isLimitOrAuthFailure, mayPostponeNoteRetry, queuePollDelay } from '../utils/pendingRetryPlan';
+import { isUnreadableNote } from '../utils/unreadableNote';
+import { beginTranscription, enqueuePendingTranscription, getPendingTranscriptions, getRestoredTranscripts, handOffTranscript, hasHandedOffTranscript, isRecordingLocked, markNoteOpen, markPendingTranscriptionFailed, markTranscriptRestored, removePendingTranscription, subscribeHandedOffTranscripts, tryLockRecording } from '../services/pendingTranscriptions';
+import { deliverTranscriptAfterLeaving, takeTranscriptForNote } from '../services/handedOffTranscripts';
+import { bodyHasTranscript, isBackgroundRetryable, isLimitOrAuthFailure, mayPostponeNoteRetry, pendingEntryAction, queuePollDelay, transcriptsToRestore } from '../utils/pendingRetryPlan';
 import { usePendingTranscriptions } from '../hooks/useRecordingStatus';
 import { noteRecordingStatuses, recordingFailureFor } from '../utils/recordingStatus';
 import { useSettledVisibility } from '../components/statusPill';
@@ -97,7 +98,7 @@ import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, isLoc
 import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudioKeepAlive, shouldKeepAliveForRecording } from '../services/transcriptionForeground';
 import { watchTranscriptionForResume } from '../services/transcriptionResume';
 import { getCryptoMode } from '../crypto/encryption';
-import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal, noteHasVoiceRecordings } from '../services/DatabaseService';
+import { saveVoiceRecordingLocal, getVoiceRecordingsLocal, deleteVoiceRecordingLocal, getNoteById, noteHasVoiceRecordings } from '../services/DatabaseService';
 import { getLocalLLMModelStatus, isLocalLLMRuntimeAvailable } from '../services/LocalLLMService';
 import { Note, NotePrivacy, StorageScope, VoiceRecording } from '../api/notes';
 import * as Haptics from 'expo-haptics';
@@ -835,6 +836,7 @@ export const NoteEditScreen = () => {
     const {
         createNote,
         updateNote,
+        updateNoteWith,
         deleteNote,
         batchDeleteNotes,
         getAllNotes,
@@ -6639,6 +6641,7 @@ export const NoteEditScreen = () => {
                 }
             }
 
+            let leftBeforeInsert = false;
             if (ownerId && isTranscriptionSuccess) {
                 await saveVoiceRecordingLocal(ownerId, {
                     ...voiceRecording,
@@ -6648,12 +6651,33 @@ export const NoteEditScreen = () => {
                 setVoiceRecordings(await getVoiceRecordingsLocal(ownerId, currentNoteId));
                 await updateNote(currentNoteId, { encrypted_transcription: rawTranscript, has_audio: true });
                 await removeAudioEmbedsForRecording(savedPath);
-                await removePendingTranscription(ownerId, currentNoteId, voiceId);
+                // The person left the note (or the screen shows another one) while it was
+                // being transcribed: the editor below is gone, and what it "inserts" never
+                // reaches the stored note. The words go there directly, or stay queued
+                // with the recording for the note to insert when opened; the queue entry
+                // goes only once they are in the note's text.
+                if (!isMounted.current || localNoteIdRef.current !== currentNoteId) {
+                    const forNoteAI = !instantTick && !instantList && !insertedPlainTextEarly
+                        && shouldUseAgentModeForThisRecording && !shouldBypassAgentForThisRecording;
+                    const delivered = await deliverTranscriptAfterLeaving({
+                        owner: ownerId,
+                        job: { noteId: currentNoteId, recordingId: voiceId, variantId: targetVariantId, micMode: recording.meeting ? 'force_text' : micMode },
+                        noteText: instantTick ? cleanDictationIfOn(rawTranscript) : noteText,
+                        result: transcription,
+                        forNoteAI,
+                        updateNoteWith,
+                    });
+                    console.log(`[Transcription] The note was left before its text went in: ${delivered}`);
+                    leftBeforeInsert = true;
+                } else {
+                    await removePendingTranscription(ownerId, currentNoteId, voiceId);
+                }
             }
             // Keep meeting parts for a restart until every attempted segment returned.
             if (meetingParts && (isTranscriptionSuccess || noSpeech || (!shouldTranscribe && !skippedOffline))) {
                 for (const segment of meetingParts) void AudioService.deleteAudioFile(segment).catch(() => undefined);
             }
+            if (leftBeforeInsert) return;
 
             // 4. STOP IF NO TEXT
             if (!isTranscriptionSuccess) {
@@ -7861,15 +7885,21 @@ export const NoteEditScreen = () => {
 
             // The note gets the words cleaned (not a meeting); the recording keeps them as heard.
             const noteText = options.segments?.length ? text : cleanDictationIfOn(text);
-            const shouldUseAgentModeForRetry = options.micMode !== 'force_text' && (retryAgentRoute === 'cloud'
-                || (retryAgentRoute === 'device' && isDeviceAgentCandidate(text)));
             const requestedVariant = options.variantId ?? activeVariantIdRef.current;
             const targetVariantId = requestedVariant === 'original' || visibleImprovements.some((item) => item.id === requestedVariant)
                 ? requestedVariant : 'original';
-            const insertedEarly = !shouldUseAgentModeForRetry
+            // A kept transcript may already be in the note (inserted, then the app died
+            // before its queue entry went): never a second time.
+            const alreadyInNote = !!handedOff && (
+                bodyHasTranscript(richContentToPlainText(resolveVariantContent(targetVariantId)), noteText)
+                || (targetVariantId === 'original' && bodyHasTranscript(richContentToPlainText(existingNote?.content || ''), noteText))
+            );
+            const shouldUseAgentModeForRetry = !alreadyInNote && options.micMode !== 'force_text' && (retryAgentRoute === 'cloud'
+                || (retryAgentRoute === 'device' && isDeviceAgentCandidate(text)));
+            const insertedEarly = alreadyInNote || (!shouldUseAgentModeForRetry
                 ? await applyPlainTextToVariant(targetVariantId, noteText)
-                : await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, noteText);
-            if (insertedEarly && !shouldUseAgentModeForRetry) {
+                : await insertPendingTranscriptionToVariant(targetVariantId, targetRecording.id, noteText));
+            if (insertedEarly && !alreadyInNote && !shouldUseAgentModeForRetry) {
                 registerTranscribedInsertion(noteText);
             }
 
@@ -7896,8 +7926,23 @@ export const NoteEditScreen = () => {
             }
 
             await removeAudioEmbedsForRecording(targetRecording.file_path);
-            if (userId && localNoteId) await removePendingTranscription(userId, localNoteId, targetRecording.id);
             for (const segment of options.segments ?? []) await FileSystem.deleteAsync(segment, { idempotent: true }).catch(() => undefined);
+            // Left the note while it was being transcribed: the editor is gone, the
+            // words go into the stored note or stay queued for it (as for a new recording).
+            if (userId && (!isMounted.current || localNoteIdRef.current !== targetRecording.note_id)) {
+                const delivered = await deliverTranscriptAfterLeaving({
+                    owner: currentLocalOwner(userId),
+                    job: { noteId: targetRecording.note_id, recordingId: targetRecording.id, variantId: targetVariantId, ...(options.micMode ? { micMode: options.micMode } : {}) },
+                    noteText,
+                    result: { ...transcription, text },
+                    forNoteAI: shouldUseAgentModeForRetry,
+                    updateNoteWith,
+                });
+                console.log(`[Transcription] The note was left before its text went in: ${delivered}`);
+                // Kept for the note: the caller must not take the recording out of the queue.
+                return delivered !== 'keptForNote';
+            }
+            if (userId && localNoteId) await removePendingTranscription(userId, localNoteId, targetRecording.id);
 
             if (!shouldUseAgentModeForRetry) {
                 const inserted = insertedEarly
@@ -7952,10 +7997,51 @@ export const NoteEditScreen = () => {
 
     retryTranscriptionRef.current = handleRetryTranscription;
 
+    /**
+     * Notes an earlier version left with the words only in the recording (the
+     * person left before they went in, and the queue entry was dropped): an
+     * empty note puts them in once when opened (utils/pendingRetryPlan
+     * transcriptsToRestore). Read from the stored note, not the editor, so a
+     * note still loading never looks empty.
+     */
+    const restoreLostTranscripts = async () => {
+        if (!userId || !localNoteId) return;
+        // Something on screen already: nothing to restore (and no database read).
+        if (hasMeaningfulRichContent(stripAudioEmbedsFromRichContent(currentContentRef.current || ''))) return;
+        const owner = currentLocalOwner(userId);
+        const noteId = localNoteId;
+        const stored = await getNoteById(owner, noteId).catch(() => null);
+        if (!stored || stored.locked || stored.deleted || isUnreadableNote(stored)) return;
+        const noteEmpty = !hasMeaningfulRichContent(stored.content || '')
+            && !hasMeaningfulRichContent(stripAudioEmbedsFromRichContent(currentContentRef.current || ''));
+        if (!noteEmpty) return;
+        const recordings = await getVoiceRecordingsLocal(owner, noteId);
+        if (!recordings.some((recording) => recording.transcription?.trim())) return;
+        const restore = transcriptsToRestore({
+            recordings,
+            noteEmpty,
+            hasVersions: (stored.improvements || []).some((imp) => !imp.deleted) || noteImprovements.length > 0,
+            queuedRecordingIds: new Set((await getPendingTranscriptions(owner, noteId)).map((job) => job.recordingId)),
+            restoredRecordingIds: await getRestoredTranscripts(owner),
+            isRequest: looksLikeVoiceCommand,
+        });
+        for (const recording of restore) {
+            if (!isMounted.current || localNoteIdRef.current !== noteId || activeVariantIdRef.current !== 'original') return;
+            if (isRecordingLocked(recording.id)) continue;
+            const words = cleanDictationIfOn(recording.transcription || '');
+            if (await applyPlainTextToVariant('original', words)) {
+                registerTranscribedInsertion(words);
+                await markTranscriptRestored(owner, recording.id);
+                console.log('[Transcription] Put a recording\'s text back into its empty note');
+            }
+        }
+    };
+
     retryPendingTranscriptionsRef.current = async () => {
         if (!userId || !localNoteId || pendingRetryRunningRef.current || recordingFlowsInFlightRef.current > 0 || isTranscribingRef.current || isAIProcessing) return;
         pendingRetryRunningRef.current = true;
         try {
+            await restoreLostTranscripts();
             // Offline only a transcript the background retry already got can go in.
             const offlineNow = (await isDeviceOffline()) && !(await isOnDeviceTranscriptionActive());
             const jobs = (await getPendingTranscriptions(userId, localNoteId))
@@ -7969,8 +8055,14 @@ export const NoteEditScreen = () => {
                 // Kept from the cloud by the person: only the phone, and only with its model ready.
                 const declined = job.failure === 'declined' && !recording.transcription?.trim();
                 if (declined && !declinedRetryRoute({ localSpeechReady: await isLocalSpeechReady() })) continue;
-                // A crash after saving the transcript must not insert or bill it twice.
-                if (recording.transcription?.trim() || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted, ...(declined ? { onDevice: true } : {}) })) {
+                // A crash after saving the transcript must not insert or bill it twice;
+                // a transcript kept for the note (it was left before the words went in)
+                // still goes in, also when the recording holds the words too.
+                const entryAction = pendingEntryAction({
+                    recordingHasText: !!recording.transcription?.trim(),
+                    transcriptKept: !!job.transcript || hasHandedOffTranscript(job.recordingId),
+                });
+                if (entryAction === 'drop' || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted, ...(declined ? { onDevice: true } : {}) })) {
                     networkRetryCountRef.current = 0;
                     await removePendingTranscription(userId, localNoteId, job.recordingId);
                     if (job.segmentsEncrypted) for (const path of job.segments ?? []) await AudioService.deleteAudioFile(path).catch(() => undefined);

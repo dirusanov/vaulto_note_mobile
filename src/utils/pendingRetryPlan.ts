@@ -344,9 +344,82 @@ export const backgroundMayWriteNote = async (
 };
 
 export const pendingEntryAction = (entry: { recordingHasText: boolean; transcriptKept: boolean }): PendingEntryAction => {
-    if (entry.recordingHasText) return 'drop';
+    // A transcript is kept with the entry only when the note could not be
+    // written (commitTranscript, or a note left before its text went in): it
+    // still has to go in, also when the recording holds the words as well (a
+    // crash between keeping it and putting the recording back, or the note
+    // screen saving the recording first). The note checks its text before
+    // inserting, so the words never go in twice.
     if (entry.transcriptKept) return 'leaveForNote';
+    if (entry.recordingHasText) return 'drop';
     return 'transcribe';
+};
+
+/** Letters and digits only, lower case, single spaces: text compared across formatting. */
+const comparableWords = (text: string): string =>
+    (text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * Whether a note's text (plain, as shown) already holds these words: the
+ * guard that keeps a transcript from going into a note twice.
+ */
+export const bodyHasTranscript = (bodyPlainText: string, words: string): boolean => {
+    const needle = comparableWords(words);
+    return !!needle && comparableWords(bodyPlainText).includes(needle);
+};
+
+/**
+ * What happens to a transcript that came back after the person left its note
+ * (or the screen moved to another note): the editor that would insert it is
+ * gone, so its result means nothing.
+ * - 'inBody': the stored note already has the words (inserted before leaving);
+ * - 'write': the words go into the stored note directly (its original text,
+ *   at the end, as the editor would add them);
+ * - 'keepForNote': kept (encrypted) with the queue entry, the note inserts it
+ *   when opened: a version other than the original (only the note edits
+ *   those), or words meant for the note's AI.
+ */
+export type TranscriptDelivery = 'inBody' | 'write' | 'keepForNote';
+
+export const transcriptDeliveryAfterLeaving = (state: {
+    variantId: string;
+    /** The words go to the note's AI (a request), not in as text. */
+    forNoteAI: boolean;
+    /** The stored text of the target already holds the words. */
+    textInBody: boolean;
+}): TranscriptDelivery => {
+    if (state.variantId !== 'original' || state.forNoteAI) return 'keepForNote';
+    return state.textInBody ? 'inBody' : 'write';
+};
+
+/**
+ * Notes left by the defect this fixes: the transcript saved with the
+ * recording, the queue entry gone, the note's text empty. Opening such a note
+ * puts the words in once, oldest recording first. Only when the note is
+ * empty (nothing the person wrote or kept can be doubled) and has no versions
+ * (their words may live there), never a recording still queued (the queue
+ * inserts it), never one restored before (deleting the words again keeps
+ * them deleted), and never words that were a request for the note's AI ("rename
+ * the note…" leaves the text empty on purpose).
+ */
+export const transcriptsToRestore = <T extends { id: string; transcription?: string | null; created_at?: string | null }>(state: {
+    recordings: readonly T[];
+    /** The stored original text and the text on screen are both empty. */
+    noteEmpty: boolean;
+    hasVersions: boolean;
+    queuedRecordingIds: ReadonlySet<string>;
+    restoredRecordingIds: ReadonlySet<string>;
+    /** Words that read as a request for the note's AI (utils/voiceCommand looksLikeVoiceCommand). */
+    isRequest?: (words: string) => boolean;
+}): T[] => {
+    if (!state.noteEmpty || state.hasVersions) return [];
+    return state.recordings
+        .filter((recording) => !!recording.transcription?.trim()
+            && !state.queuedRecordingIds.has(recording.id)
+            && !state.restoredRecordingIds.has(recording.id)
+            && !state.isRequest?.(recording.transcription))
+        .slice()
+        .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
 };
 
 /**
