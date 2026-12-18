@@ -47,7 +47,7 @@ test('only a 428 integrity_required error carries a challenge', () => {
             data: { detail: 'x', code: 'integrity_required', meta: { challenge: '1.a.b', cloud_project_number: '123' } },
         },
     };
-    assert.deepEqual(integrityChallengeOf(error), { challenge: '1.a.b', cloudProjectNumber: '123' });
+    assert.deepEqual(integrityChallengeOf(error), { challenge: '1.a.b', cloudProjectNumber: '123', mode: null });
     assert.equal(
         integrityChallengeOf({ response: { status: 428, data: { code: 'integrity_required', meta: { challenge: 'c', cloud_project_number: null } } } }).cloudProjectNumber,
         null,

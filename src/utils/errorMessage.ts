@@ -83,6 +83,10 @@ const describeKnownFailure = (error: unknown): string | null => {
     if (name === 'SessionExpiredError' || message === 'session_expired' || message === 'Session expired. Please sign in again.') {
         return SESSION_EXPIRED_COPY();
     }
+    // A new guest's session did not arrive in time (see utils/guestSession.ts).
+    if (name === 'GuestSessionUnavailableError' || message === 'guest_session_unavailable') {
+        return translate('errors.guestSessionUnavailable', "Couldn't connect to Vaulto yet. The audio is saved; try again in a moment.");
+    }
     if (name === 'ServerUnreachableError' || message === 'server_unreachable') {
         return translate('errors.unreachable', 'Could not reach the server. Try again in a moment.');
     }

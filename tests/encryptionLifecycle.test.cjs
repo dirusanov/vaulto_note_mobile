@@ -79,6 +79,8 @@ function app() {
         [path.join(root, 'src/api/e2ee.ts')]: { e2eeApi: {} },
         [path.join(root, 'src/api/tokenRefresh.ts')]: { freshAccessToken: async () => null, RESUME_REFRESH_MARGIN_MS: 120000, REQUEST_REFRESH_MARGIN_MS: 60000 },
         [path.join(root, 'src/api/notes.ts')]: { notesApi: {} },
+        [path.join(root, 'src/services/guestAttestation.ts')]: { warmUpGuestAttestation: () => {} },
+        [path.join(root, 'src/services/cloudAIConsent.ts')]: { prefetchCloudAIProvider: () => {} },
     };
     function load(file) {
         const resolved = path.resolve(root, file);

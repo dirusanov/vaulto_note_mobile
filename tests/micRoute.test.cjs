@@ -26,6 +26,7 @@ function load(file, imports = {}, globals = {}) {
 const micRoute = load('src/utils/micRoute.ts');
 const voiceCommand = load('src/utils/voiceCommand.ts');
 const sessionErrors = load('src/utils/sessionErrors.ts');
+const guestSession = load('src/utils/guestSession.ts', {}, { Promise, setTimeout, clearTimeout });
 
 // ─── Transcription route parity ─────────────────────────────────────────────
 
@@ -55,6 +56,7 @@ function transcriptionService(state) {
     // The upload asks for a token renewed ahead of expiry; the account check is the real, dependency-free code.
     '../api/tokenRefresh': { freshAccessToken: async () => 'synthetic-token', REQUEST_REFRESH_MARGIN_MS: 60000 },
     '../utils/sessionErrors': sessionErrors,
+    '../utils/guestSession': guestSession,
     '../utils/connectivity': { isDeviceOffline: async () => state.offline },
     '../utils/limitEvents': { onLimitReached: { emit: () => {} } },
     '../utils/aiLimitState': { clearAiLimit: () => {}, isLlmLimitReason: () => false, markAiLimitReached: () => {} },

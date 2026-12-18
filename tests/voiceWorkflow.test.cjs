@@ -13,6 +13,7 @@ function load(file, imports = {}, globals = {}) {
 }
 const policy = load('src/services/offlineModelPolicy.ts');
 const sessionErrors = load('src/utils/sessionErrors.ts');
+const guestSession = load('src/utils/guestSession.ts', {}, { Promise, setTimeout, clearTimeout });
 const caps = (ram, low = false) => ({ totalMemoryBytes: ram, cpuCount: 4, isLowRamDevice: low });
 test('automatic offline downloads keep weak/unknown devices to speech, without blocking explicit capable-device AI', () => {
   assert.equal(policy.recommendSpeechModel(caps(0)), 'base');
@@ -111,6 +112,7 @@ function transcription(options = {}) {
     // The upload asks for a token renewed ahead of expiry; the account check is the real, dependency-free code.
     '../api/tokenRefresh': { freshAccessToken: async () => 'synthetic-token', REQUEST_REFRESH_MARGIN_MS: 60000 },
     '../utils/sessionErrors': sessionErrors,
+    '../utils/guestSession': guestSession,
     '../utils/connectivity': { isDeviceOffline: async () => state.offline },
     '../utils/limitEvents': { onLimitReached: { emit: () => { calls.limit++; } } },
     '../utils/aiLimitState': { clearAiLimit: () => {}, isLlmLimitReason: () => false, markAiLimitReached: () => {} },
@@ -610,6 +612,7 @@ test('inline player dispatches distinct waveform, track, speed and transport act
 
 function cloudConsentHarness(platform = 'ios', currentProvider = 'vaulto_local') {
   const dialogs = [];
+  const lookups = { count: 0 };
   let stored = null;
   const consent = load('src/services/cloudAIConsent.ts', {
     '@react-native-async-storage/async-storage': { getItem: async () => stored, setItem: async (_key, value) => { stored = value; }, removeItem: async () => { stored = null; } },
@@ -617,15 +620,17 @@ function cloudConsentHarness(platform = 'ios', currentProvider = 'vaulto_local')
     'react-native': { Platform: { OS: platform } },
     '../utils/env': { API_URL: 'https://qa.invalid' },
     '../components/AppAlert': { appAlert: (...args) => dialogs.push(args) },
+    '../utils/cachedLookup': load('src/utils/cachedLookup.ts'),
   }, {
     URL,
     fetch: async (url, options) => {
+      lookups.count += 1;
       assert.equal(url, 'https://qa.invalid/ai/provider');
       assert.equal(options.body, undefined);
       return { ok: true, json: async () => ({ provider: currentProvider }) };
     },
   });
-  return { consent, dialogs };
+  return { consent, dialogs, lookups };
 }
 
 const flushDialogs = () => new Promise(resolve => setImmediate(resolve));
@@ -707,6 +712,20 @@ test('iOS asks before sending to OpenAI and ties requests to that answer', async
   await flushDialogs();
   refused.dialogs[0][2][0].onPress();
   await assert.rejects(declined, { name: 'CloudAIConsentRequired' });
+});
+
+test('the provider is asked ahead once and reused; a 412 makes the next request ask again', async () => {
+  const run = cloudConsentHarness('android', 'vaulto_local');
+  run.consent.prefetchCloudAIProvider();
+  const first = run.consent.authorizeVaultoAIRequest(false).catch((error) => error);
+  const second = run.consent.authorizeVaultoAIRequest(false).catch((error) => error);
+  await Promise.all([first, second]);
+  assert.equal(run.lookups.count, 1, 'the prefetch is joined, not repeated');
+  await run.consent.authorizeVaultoAIRequest(false).catch(() => undefined);
+  assert.equal(run.lookups.count, 1, 'reused while fresh');
+  run.consent.forgetCloudAIProvider();
+  await run.consent.authorizeVaultoAIRequest(false).catch(() => undefined);
+  assert.equal(run.lookups.count, 2);
 });
 
 test('an unknown provider sends nothing and asks nothing', async () => {

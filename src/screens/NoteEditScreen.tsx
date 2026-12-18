@@ -140,6 +140,7 @@ import { looksLikeVoiceCommand, shouldHintAiForRequest, voiceRequestKind } from 
 import { ErrorModal } from '../components/ErrorModal';
 import { SignInRequiredModal } from '../components/SignInRequiredModal';
 import { getErrorMessage, isNetworkError } from '../utils/errorMessage';
+import { isGuestSessionUnavailable } from '../utils/guestSession';
 import { DRAWING_ENABLED, LOCAL_MODELS_ENABLED, LOCAL_WHISPER_ENABLED } from '../utils/featureFlags';
 import { DrawingEditor } from '../drawing/DrawingEditor';
 import { DRAWING_MARKER, DrawingDocument, buildDrawingSrc } from '../drawing/drawingEmbeds';
@@ -6401,10 +6402,15 @@ export const NoteEditScreen = () => {
                         offlineOfferPendingRef.current = true;
                     }
                     showToast(t('voice.savedOffline', 'Saved · text once online'), 4500);
-                } else if (isNetworkError(transcription.error)) {
+                } else if (isNetworkError(transcription.error) || isGuestSessionUnavailable(transcription.error)) {
                     // Online, yet the request broke on the way (a dropped connection,
                     // a weak signal): not "no internet". The recording waits as a
                     // pending transcription and is tried again shortly, a few times.
+                    // A new guest whose session is still on its way is said so at
+                    // once (it used to end silently without text), then retried alike.
+                    if (isGuestSessionUnavailable(transcription.error)) {
+                        showToast(t('voice.savedConnecting', 'Saved · connecting to Vaulto, text will follow'), 4500);
+                    }
                     networkRetryCountRef.current = 0;
                     // Retried quietly; only the final outcome is said.
                     scheduleNetworkRetryRef.current();
