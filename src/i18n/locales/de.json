@@ -1403,7 +1403,11 @@
     "remindersChannel": "Aufgaben-Erinnerungen",
     "digestChannel": "Wochenrückblick",
     "reminderBody": "Erinnerung aus deiner Notiz",
-    "protectedReminder": "Erinnerung aus einer geschützten Notiz"
+    "protectedReminder": "Erinnerung aus einer geschützten Notiz",
+    "askTitle": "Benachrichtigungen erlauben?",
+    "askReminder": "Damit die Erinnerung zur Zeit der Aufgabe kommt. Vaulto benachrichtigt dich nur über Erinnerungen, die du stellst, und über den Wochenrückblick, wenn du ihn einschaltest.",
+    "askDigest": "Damit der Wochenrückblick am Sonntagabend kommt. Vaulto benachrichtigt dich nur darüber und über Erinnerungen, die du stellst.",
+    "askContinue": "Weiter"
   },
   "digest": {
     "title": "Deine Woche in Notizen",

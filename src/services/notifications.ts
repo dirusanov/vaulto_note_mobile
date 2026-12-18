@@ -4,6 +4,8 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
 import { handleDeepLink } from '../navigation/deepLinks';
+import { appAlert } from '../components/AppAlert';
+import { notificationAskStep } from '../utils/notificationAsk';
 import { isSameTask, reconcileTaskReminders, type ReminderNoteState, type TaskReminderEntry } from '../utils/taskReminders';
 
 const REMINDER_CHANNEL = 'reminders';
@@ -38,14 +40,38 @@ const ensureChannels = async () => {
     channelsReady = true;
 };
 
-/** Asks for permission only when the user turns something on. */
-export const ensureNotificationPermission = async (): Promise<boolean> => {
+export type NotificationReason = 'reminder' | 'digest';
+/** granted; denied (only Settings can turn them on now); declined: "Not now" to our explanation. */
+export type NotificationPermission = 'granted' | 'denied' | 'declined';
+
+/** Why Vaulto is about to ask, before the system dialog; resolves to "go on". */
+const explainNotifications = (reason: NotificationReason): Promise<boolean> =>
+    new Promise((resolve) => {
+        appAlert(
+            i18n.t('notify.askTitle', 'Allow notifications?'),
+            reason === 'reminder'
+                ? i18n.t('notify.askReminder', 'So the reminder can ring at the task’s time. Vaulto only notifies you about reminders you set and the weekly summary if you turn it on.')
+                : i18n.t('notify.askDigest', 'So the weekly summary can arrive on Sunday evening. Vaulto only notifies you about it and about reminders you set.'),
+            [
+                { text: i18n.t('common.notNow', 'Not now'), style: 'cancel', onPress: () => resolve(false) },
+                { text: i18n.t('notify.askContinue', 'Continue'), onPress: () => resolve(true) },
+            ],
+            { cancelable: true, onDismiss: () => resolve(false) },
+        );
+    });
+
+/**
+ * Asks only when the user turns something on that needs notifications (never
+ * when recording: see utils/backgroundRecording.ts), and says why first.
+ */
+export const ensureNotificationPermission = async (reason: NotificationReason): Promise<NotificationPermission> => {
     await ensureChannels();
-    const current = await Notifications.getPermissionsAsync();
-    if (current.granted) return true;
-    if (!current.canAskAgain) return false;
+    const step = notificationAskStep(await Notifications.getPermissionsAsync());
+    if (step === 'granted') return 'granted';
+    if (step === 'blocked') return 'denied';
+    if (!(await explainNotifications(reason))) return 'declined';
     const requested = await Notifications.requestPermissionsAsync();
-    return requested.granted;
+    return requested.granted ? 'granted' : 'denied';
 };
 
 /** When a task reminder fires: its date at its time, or 9:00 that day. */
@@ -57,7 +83,7 @@ export const reminderDateFor = (date: string, time?: string | null): Date | null
     return Number.isNaN(at.getTime()) ? null : at;
 };
 
-export type ReminderResult = { id: string; at: Date } | { error: 'permission' | 'past' | 'invalid' };
+export type ReminderResult = { id: string; at: Date } | { error: 'permission' | 'declined' | 'past' | 'invalid' };
 
 const readReminders = async (): Promise<TaskReminderEntry[]> => {
     try {
@@ -100,7 +126,8 @@ export const scheduleTaskReminder = async (task: {
     const at = reminderDateFor(task.date, task.time);
     if (!at) return { error: 'invalid' };
     if (at.getTime() <= Date.now() + 30_000) return { error: 'past' };
-    if (!(await ensureNotificationPermission())) return { error: 'permission' };
+    const permission = await ensureNotificationPermission('reminder');
+    if (permission !== 'granted') return { error: permission === 'declined' ? 'declined' : 'permission' };
     const { noteId, userId } = task;
     return withRegistry(async (entries) => {
         // Reminding the same task again moves its reminder instead of adding a second one.
@@ -157,9 +184,10 @@ export const isWeeklyDigestEnabled = async (): Promise<boolean> =>
 
 /**
  * Weekly summary: Sunday 18:00 a notification opens the notes chat with the
- * "what happened this week" question. Returns false if permission was refused.
+ * "what happened this week" question. Returns false if notifications are off
+ * (only Settings can turn them on), 'declined' after "Not now" to our explanation.
  */
-export const setWeeklyDigestEnabled = async (enabled: boolean): Promise<boolean> => {
+export const setWeeklyDigestEnabled = async (enabled: boolean): Promise<boolean | 'declined'> => {
     const previous = await AsyncStorage.getItem(DIGEST_ID_KEY).catch(() => null);
     if (previous) {
         await Notifications.cancelScheduledNotificationAsync(previous).catch(() => undefined);
@@ -169,9 +197,10 @@ export const setWeeklyDigestEnabled = async (enabled: boolean): Promise<boolean>
         await AsyncStorage.setItem(DIGEST_ENABLED_KEY, 'false').catch(() => undefined);
         return true;
     }
-    if (!(await ensureNotificationPermission())) {
+    const permission = await ensureNotificationPermission('digest');
+    if (permission !== 'granted') {
         await AsyncStorage.setItem(DIGEST_ENABLED_KEY, 'false').catch(() => undefined);
-        return false;
+        return permission === 'declined' ? 'declined' : false;
     }
     const id = await Notifications.scheduleNotificationAsync({
         content: {

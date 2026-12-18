@@ -109,3 +109,35 @@ test('the length limit is announced 30 s ahead, not after the stop', () => {
     // A custom window.
     assert.equal(recordingLimitState(240, 300, 60).warning, true);
 });
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { backgroundRecordingPlan } = require('../.test-build/recorderAudio/backgroundRecording.js');
+const { notificationAskStep } = require('../.test-build/recorderAudio/notificationAsk.js');
+
+test('recording keeps going in the background on Android and iOS, whatever notifications say; web does not', () => {
+    // The 1-star review: "does not record with the screen off". The foreground
+    // service runs without POST_NOTIFICATIONS; only its notification is hidden.
+    assert.deepEqual(backgroundRecordingPlan({ platform: 'android' }), { background: true, askNotifications: false });
+    assert.deepEqual(backgroundRecordingPlan({ platform: 'ios' }), { background: true, askNotifications: false });
+    assert.equal(backgroundRecordingPlan({ platform: 'web' }).background, false);
+});
+
+test('the first recording asks only for the microphone, never for notifications', () => {
+    // First-run audit: a second, unexplained system dialog right after the microphone one.
+    const audio = fs.readFileSync(path.join(__dirname, '../src/services/AudioService.ts'), 'utf8');
+    assert.doesNotMatch(audio, /POST_NOTIFICATIONS|PermissionsAndroid|expo-notifications|requestPermissionsAsync\(/);
+    const recorder = fs.readFileSync(path.join(__dirname, '../src/components/VoiceRecorder.tsx'), 'utf8');
+    assert.doesNotMatch(recorder, /POST_NOTIFICATIONS|ensureNotificationPermission|expo-notifications/);
+});
+
+test('notifications are asked with an explanation first, only while the system dialog can still appear', () => {
+    assert.equal(notificationAskStep({ granted: true, canAskAgain: true }), 'granted');
+    assert.equal(notificationAskStep({ granted: true, canAskAgain: false }), 'granted');
+    assert.equal(notificationAskStep({ granted: false, canAskAgain: true }), 'explain');
+    assert.equal(notificationAskStep({ granted: false, canAskAgain: false }), 'blocked');
+    const service = fs.readFileSync(path.join(__dirname, '../src/services/notifications.ts'), 'utf8');
+    const explainAt = service.indexOf('await explainNotifications(reason)');
+    const requestAt = service.indexOf('Notifications.requestPermissionsAsync()');
+    assert.ok(explainAt > 0 && requestAt > explainAt, 'the explanation comes before the system dialog');
+});

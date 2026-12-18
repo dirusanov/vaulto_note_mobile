@@ -1406,7 +1406,11 @@
     "remindersChannel": "Recordatorios de tareas",
     "digestChannel": "Resumen semanal",
     "reminderBody": "Recordatorio de tu nota",
-    "protectedReminder": "Recordatorio de una nota protegida"
+    "protectedReminder": "Recordatorio de una nota protegida",
+    "askTitle": "¿Permitir notificaciones?",
+    "askReminder": "Para que el recordatorio suene a la hora de la tarea. Vaulto solo te avisa de los recordatorios que pongas y del resumen semanal si lo activas.",
+    "askDigest": "Para que el resumen semanal llegue el domingo por la tarde. Vaulto solo te avisa de él y de los recordatorios que pongas.",
+    "askContinue": "Continuar"
   },
   "digest": {
     "title": "Tu semana en notas",

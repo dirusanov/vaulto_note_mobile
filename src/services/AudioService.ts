@@ -8,14 +8,14 @@ import {
     type RecorderState,
     type RecordingOptions,
 } from 'expo-audio';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { encrypt, decrypt } from '../crypto/encryption';
 import { audioExtension } from '../utils/audioFormat';
 import { ActiveClock, msToStoredSeconds, resolveRecordedMs } from '../utils/recordingClock';
 import { fileNameOf, isRecorderOutputName, shouldSweepRecorderOutput, RAW_AUDIO_MAX_AGE_MS } from '../utils/recordingRecovery';
 import { loadRecoveryState, noteRecordingHandled, noteRecordingJoin, noteRecordingMode, noteRecordingPart } from './recordingJournal';
+import { backgroundRecordingPlan } from '../utils/backgroundRecording';
 
 export const MAX_RECORDING_DURATION_MS = 5 * 60 * 1000; // 5 minutes in milliseconds
 
@@ -68,24 +68,10 @@ function flattenRecordingOptions(options: RecordingOptions): Partial<RecordingOp
 }
 
 /**
- * Android 13+ keeps the microphone in the background through a notification,
- * and expo-audio refuses to start at all without permission to show it. Asked
- * once; without it the recording still works, only not with the screen off.
+ * Background recording is on whatever the notification permission says, and
+ * starting a recording never asks for it (see backgroundRecordingPlan).
  */
-const NOTIFICATIONS_ASKED_KEY = 'vaulto_recording_notifications_asked_v1';
-async function canRecordInBackground(): Promise<boolean> {
-    if (Platform.OS !== 'android' || Number(Platform.Version) < 33) return true;
-    const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
-    try {
-        if (await PermissionsAndroid.check(permission)) return true;
-        // Asked once ever: a "no" is not asked again before every recording.
-        if (await AsyncStorage.getItem(NOTIFICATIONS_ASKED_KEY)) return false;
-        await AsyncStorage.setItem(NOTIFICATIONS_ASKED_KEY, '1');
-        return (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
-    } catch {
-        return false;
-    }
-}
+const backgroundRecording = (): boolean => backgroundRecordingPlan({ platform: Platform.OS }).background;
 
 class AudioServiceClass {
     private recording: AudioRecorder | null = null;
@@ -252,11 +238,12 @@ class AudioServiceClass {
             // as the screen turns off or another app comes to the front, and a
             // voice note taken with the phone in a pocket came out cut short.
             // Android keeps the microphone through a foreground service with a
-            // "recording" notification; iOS through the audio background mode.
+            // "recording" notification (hidden, not refused, when notifications are
+            // not allowed); iOS through the audio background mode.
             await setAudioModeAsync({
                 allowsRecording: true,
                 playsInSilentMode: true,
-                allowsBackgroundRecording: await canRecordInBackground(),
+                allowsBackgroundRecording: backgroundRecording(),
             });
 
             console.log('[V3] Creating audio recording...');

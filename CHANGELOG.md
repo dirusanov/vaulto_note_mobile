@@ -20,6 +20,10 @@
 - Recording always starts at once: a transcription you left running on the phone (or one the app started on its own) pauses for it and finishes afterwards.
 - A recording in which nothing was recognised says so on its card ("No speech recognized · audio saved") instead of showing nothing.
 - The "Transcribing note…" notification goes away while the app waits for you to download the speech model.
+- Android 13 and later: recording keeps going with the screen off even when notifications are not allowed.
+
+### Changed
+- The first recording asks only for the microphone. Notifications are asked when you set a task reminder or turn on the weekly summary, with a short reason first.
 
 ## [1.0.125] - 2026-12-16
 

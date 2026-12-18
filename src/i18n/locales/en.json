@@ -1408,7 +1408,11 @@
     "remindersChannel": "Task reminders",
     "digestChannel": "Weekly summary",
     "reminderBody": "Reminder from your note",
-    "protectedReminder": "Reminder from a protected note"
+    "protectedReminder": "Reminder from a protected note",
+    "askTitle": "Allow notifications?",
+    "askReminder": "So the reminder can ring at the task’s time. Vaulto only notifies you about reminders you set and the weekly summary if you turn it on.",
+    "askDigest": "So the weekly summary can arrive on Sunday evening. Vaulto only notifies you about it and about reminders you set.",
+    "askContinue": "Continue"
   },
   "digest": {
     "title": "Your week in notes",
