@@ -849,3 +849,27 @@ test('whisper run: far from the end a recording still stops Whisper; a new run s
     ticket.end();
     endRecording();
 });
+
+test('a transcription that failed on the network is queued so the timer retries it, whatever its words', () => {
+    const { recordingFailureFor } = require('../.test-build/pendingRetry/recordingStatus.js');
+    const { isTranscriptionTransportFailure } = require('../.test-build/pendingRetry/transportFailure.js');
+    const failureOf = (result, offline = false) => recordingFailureFor({
+        offline,
+        networkError: isTranscriptionTransportFailure(result),
+        limitOrAuth: false,
+        modelRequired: false,
+    });
+    const job = (failure) => ({ noteId: 'n', recordingId: 'r', variantId: 'original', failure });
+    // Wi-Fi without internet: the provider check fails; the text matches no network pattern.
+    const providerUnavailable = { success: false, text: '', error: 'Could not verify the cloud AI provider. Try again later.', errorKind: 'network' };
+    assert.equal(failureOf(providerUnavailable), 'network');
+    assert.equal(isBackgroundRetryable(job(failureOf(providerUnavailable))), true);
+    assert.equal(failureOf({ success: false, text: '', error: 'Не удалось проверить облачный ИИ.', errorKind: 'network' }), 'network');
+    assert.equal(failureOf({ success: false, text: '', error: 'Network request failed' }), 'network');
+    assert.equal(failureOf(providerUnavailable, true), 'offline');
+    // A real server error still waits for the person (Retry in the note).
+    const serverError = { success: false, text: '', error: 'Transcription request failed (500)', httpStatus: 500 };
+    assert.equal(failureOf(serverError), 'error');
+    assert.equal(isBackgroundRetryable(job(failureOf(serverError))), false);
+    assert.equal(failureOf({ success: false, text: '', error: 'Cloud AI permission required.', errorKind: 'cloudConsent' }), 'error');
+});

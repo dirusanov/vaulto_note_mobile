@@ -227,6 +227,7 @@ import { getOfflineStatus, planOfflineModels } from '../services/offlineMode';
 import { formatModelSize } from '../components/OnDeviceModelSection';
 import { choicesAfterCloudRefusal, declinedRetryRoute, isCloudRefusal, modelDownloadStart, refusalNotice } from '../utils/cloudRefusal';
 import { isDeviceOffline } from '../utils/connectivity';
+import { isTranscriptionTransportFailure } from '../utils/transportFailure';
 import { contentDateOf } from '../utils/contentDate';
 import { takeSlowTranscriptionHint } from '../services/localSpeechSpeed';
 import NetInfo, { useNetInfo } from '@react-native-community/netinfo';
@@ -6598,7 +6599,9 @@ export const NoteEditScreen = () => {
                     void markPendingTranscriptionFailed(ownerId, currentNoteId, voiceId, recordingFailureFor({
                         cloudRefused,
                         offline: deviceOffline,
-                        networkError: isNetworkError(transcription.error),
+                        // By errorKind too: "Could not verify the cloud AI provider" (no internet
+                        // behind Wi-Fi) is a network failure, so the queue timer retries it.
+                        networkError: isTranscriptionTransportFailure(transcription),
                         limitOrAuth: isAuthOrQuotaError,
                         modelRequired: transcription.error === ON_DEVICE_MODEL_REQUIRED,
                     })).catch(() => undefined);
@@ -7815,9 +7818,9 @@ export const NoteEditScreen = () => {
         setRecordingOutcomeStatus(targetRecording.id, 'Transcribing...');
         const endActiveTranscription = beginTranscription(targetRecording.id);
         const failureOwner = userId ? currentLocalOwner(userId) : null;
-        const rememberFailure = async (error?: string, httpStatus?: number, cloudRefused = false) => {
+        const rememberFailure = async (error?: string, httpStatus?: number, cloudRefused = false, errorKind?: string) => {
             if (!failureOwner) return;
-            const networkError = isNetworkError(error);
+            const networkError = isTranscriptionTransportFailure({ error, errorKind });
             await markPendingTranscriptionFailed(failureOwner, targetRecording.note_id, targetRecording.id, recordingFailureFor({
                 cloudRefused,
                 offline: networkError && await isDeviceOffline(),
@@ -7842,7 +7845,7 @@ export const NoteEditScreen = () => {
                     return false;
                 }
                 const cloudRefused = isCloudRefusal(transcription);
-                await rememberFailure(transcription.error, transcription.httpStatus, cloudRefused);
+                await rememberFailure(transcription.error, transcription.httpStatus, cloudRefused, transcription.errorKind);
                 if (cloudRefused) {
                     // Asked again and refused again: kept as audio only, the note says
                     // what can still be done. Never "Error".
