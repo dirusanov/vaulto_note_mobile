@@ -9,7 +9,10 @@
  * a failure (utils/pendingRetryPlan). Where, as the note would: the phone's
  * speech model for "Transcribe on this phone", a local AI provider, a
  * protected note or no internet with the model ready; the cloud otherwise,
- * only with the cloud AI permission already given (no dialog from here),
+ * only with the cloud AI permission already given (no dialog from here; read
+ * on the phone before the server is asked anything: without it the recording
+ * is marked 'consent' once, shown as audio only, and not polled until the
+ * permission is given or the speech model is ready, then it goes at once),
  * never for a protected note or a private one without "allow AI". Never for
  * hidden or unreadable ("[Encrypted]") notes, nor meetings: those stay for the
  * note. Used-up minutes and a missing model wait for the person.
@@ -64,6 +67,7 @@ import {
     lockedRecordings,
     markPendingTranscriptionFailed,
     isNoteOpen,
+    resumeConsentWaiting,
     openNoteIds,
     removePendingTranscription,
     repeatHandOff,
@@ -71,8 +75,9 @@ import {
     tryLockRecording,
     type PendingTranscription,
 } from './pendingTranscriptions';
-import { isLocalSpeechModelDownloaded, isLocalSpeechReady, ON_DEVICE_MODEL_REQUIRED, transcribeAudio } from './TranscriptionService';
-import { abortBackgroundLocalWhisper, isLocalWhisperBusy, LOCAL_WHISPER_YIELDED } from './LocalWhisperService';
+import { hasCloudConsentForTranscription, isLocalSpeechModelDownloaded, isLocalSpeechReady, ON_DEVICE_MODEL_REQUIRED, transcribeAudio } from './TranscriptionService';
+import { abortBackgroundLocalWhisper, isLocalWhisperBusy, LOCAL_WHISPER_YIELDED, subscribeLocalWhisperModelDownloaded } from './LocalWhisperService';
+import { subscribeCloudAIConsentGranted } from './cloudAIConsent';
 import { holdTranscriptionKeepAlive, shouldKeepAliveForRecording } from './transcriptionForeground';
 import { watchTranscriptionForResume } from './transcriptionResume';
 import { resolveVoiceAgentRoute } from './voiceAgent';
@@ -90,7 +95,9 @@ import {
     BACKGROUND_RETRY_GAP_MS,
     backgroundInsertsDirectly,
     backgroundMayWriteNote,
+    backgroundRouteWithConsent,
     backgroundTranscriptionRoute,
+    consentWaitEnded,
     deviceAttemptAllowed,
     yieldedBackoff,
     type BackgroundRoute,
@@ -136,6 +143,8 @@ type RouteSettings = {
     modelDownloaded: boolean;
     localSpeechReady: boolean;
     offline: boolean;
+    /** A cloud AI permission is stored (read on the phone, nothing asked of the server). */
+    cloudConsent: boolean;
 };
 
 const readRouteSettings = async (): Promise<RouteSettings> => ({
@@ -144,10 +153,16 @@ const readRouteSettings = async (): Promise<RouteSettings> => ({
     modelDownloaded: await isLocalSpeechModelDownloaded(),
     localSpeechReady: await isLocalSpeechReady(),
     offline: await isDeviceOffline(),
+    cloudConsent: await hasCloudConsentForTranscription(),
 });
 
-const routeFor = (settings: RouteSettings, note: Note | null): BackgroundRoute | null =>
-    backgroundTranscriptionRoute({ ...settings, protectedNote: !!note?.is_protected });
+/** 'needsConsent': the cloud is the way, there is no permission and no model on the phone. */
+const routeFor = (settings: RouteSettings, note: Note | null): BackgroundRoute | 'needsConsent' | null =>
+    backgroundRouteWithConsent({
+        route: backgroundTranscriptionRoute({ ...settings, protectedNote: !!note?.is_protected }),
+        cloudConsent: settings.cloudConsent,
+        localSpeechReady: settings.localSpeechReady,
+    });
 
 type JobResult = 'done' | 'skip' | 'stop';
 
@@ -221,7 +236,7 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
         // Not possible right now (no internet, the model missing): a later pass.
         const route = routeFor(settings, note);
         if (!route) return 'skip';
-        if (!(await mayWriteNote(note, route))) {
+        if (!(await mayWriteNote(note, route === 'needsConsent' ? 'cloud' : route))) {
             skipped.add(job.recordingId);
             return 'skip';
         }
@@ -243,6 +258,13 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
             return 'skip';
         }
         if (isNoteOpen(job.noteId)) return 'skip';
+        // No cloud AI permission (and no model on the phone): nothing is sent or
+        // asked; it waits as audio only until the permission or the model comes.
+        if (route === 'needsConsent') {
+            await markPendingTranscriptionFailed(owner, job.noteId, job.recordingId, 'consent').catch(() => undefined);
+            console.log('[Transcription] Background retry needs cloud AI permission; the recording waits as audio only');
+            return 'skip';
+        }
 
         if (route === 'device') {
             // Started only in front, where the service may start.
@@ -304,8 +326,8 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, 
             // The same request still runs on the server (an earlier attempt): later.
             rateLimited: !result.success && (isRateLimited(result) || result.errorCode === 'idempotency_request_in_progress'),
         });
-        if (outcome.kind === 'noConsent') return 'stop';
         if (outcome.kind !== 'done') {
+            if (outcome.failure === 'consent') console.log('[Transcription] Background retry needs cloud AI permission for this provider; the recording waits as audio only');
             if (outcome.kind === 'later') backoff.set(job.recordingId, nextBackoff(backoff.get(job.recordingId), Date.now()));
             await markPendingTranscriptionFailed(owner, job.noteId, job.recordingId, outcome.failure).catch(() => undefined);
             return outcome.stopPass ? 'stop' : 'skip';
@@ -403,10 +425,16 @@ const runPass = async () => {
     if (!ctx || inBackground()) return;
     const owner = currentLocalOwner(ctx.userId);
     if (await storage.getUserId() !== owner) return;
-    const all = await getPendingTranscriptions(owner);
+    let all = await getPendingTranscriptions(owner);
     if (!all.length) return;
     try {
         const settings = await readRouteSettings();
+        // The permission was given (anywhere) or the model is ready: what waited for it goes now.
+        if (consentWaitEnded(settings) && all.some((job) => job.failure === 'consent')) {
+            const resumed = await resumeConsentWaiting(owner);
+            if (resumed) console.log(`[Transcription] Cloud AI permission or the speech model is there; ${resumed} recording(s) go again`);
+            all = await getPendingTranscriptions(owner);
+        }
         // Neither the cloud nor the phone can take any recording now.
         if (!backgroundTranscriptionRoute({ ...settings, protectedNote: false })
             && !backgroundTranscriptionRoute({ ...settings, protectedNote: true })) return;
@@ -433,7 +461,7 @@ const flight = createSingleFlight(runPass);
 
 /** Asks for a background pass (several requests at once make one pass, then one more). */
 export const requestPendingTranscriptionRetry = async (
-    reason: 'start' | 'online' | 'foreground' | 'resume',
+    reason: 'start' | 'online' | 'foreground' | 'resume' | 'consent' | 'model',
     /** 'resume': the note whose transcription was interrupted (not failed): no pause for it. */
     noteId?: string,
 ): Promise<void> => {
@@ -520,8 +548,21 @@ export const usePendingTranscriptionRetry = (): void => {
             // A running pass schedules the next one itself when it ends.
             if (!flight.isRunning()) scheduleWake(items);
         });
+        // The cloud AI permission was given (Ask your notes, a note's "Allow cloud
+        // AI"…): recordings that waited for it go now, not at the next poll.
+        const unsubscribeConsent = subscribeCloudAIConsentGranted(() => { void requestPendingTranscriptionRetry('consent'); });
+        // A speech model downloaded: the same, on the phone. The download dialog
+        // switches local models on right after, so give it a moment.
+        let modelTimer: ReturnType<typeof setTimeout> | null = null;
+        const unsubscribeModel = subscribeLocalWhisperModelDownloaded(() => {
+            if (modelTimer) clearTimeout(modelTimer);
+            modelTimer = setTimeout(() => { modelTimer = null; void requestPendingTranscriptionRetry('model'); }, 3000);
+        });
         return () => {
             clearTimeout(startTimer);
+            if (modelTimer) clearTimeout(modelTimer);
+            unsubscribeConsent();
+            unsubscribeModel();
             unsubscribeNet();
             unsubscribeQueue();
             appStateSub.remove();

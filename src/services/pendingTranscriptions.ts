@@ -16,7 +16,7 @@ export type PendingTranscription = {
     transcript?: string;
 };
 const PREFIX = 'vaulto_pending_transcriptions_v1:';
-const FAILURES: ReadonlySet<unknown> = new Set<RecordingFailure>(['offline', 'network', 'limit', 'model', 'error', 'awaitingNote', 'declined']);
+const FAILURES: ReadonlySet<unknown> = new Set<RecordingFailure>(['offline', 'network', 'limit', 'model', 'error', 'awaitingNote', 'declined', 'consent']);
 
 // The notes list and the open note show what waits for text; they follow every
 // change to the queue here instead of reading AsyncStorage on each render.
@@ -60,8 +60,23 @@ export const enqueuePendingTranscription = (userId: string, job: PendingTranscri
 export const markPendingTranscriptionFailed = (userId: string, noteId: string, recordingId: string, failure: RecordingFailure): Promise<void> => serialized(async () => {
     const items = await read(userId);
     // A kept transcript stays the state to show: the note only has to insert it.
-    if (!items.some((item) => item.noteId === noteId && item.recordingId === recordingId && item.failure !== failure && !item.transcript)) return;
+    // The person's "no" is not turned into "permission not asked yet".
+    if (!items.some((item) => item.noteId === noteId && item.recordingId === recordingId && item.failure !== failure && !item.transcript
+        && !(item.failure === 'declined' && failure === 'consent'))) return;
     await write(userId, items.map((item) => (item.noteId === noteId && item.recordingId === recordingId ? { ...item, failure } : item)));
+});
+
+/**
+ * The cloud AI permission was given or the phone's speech model is ready:
+ * recordings that waited only for it ('consent') may go again (their mark
+ * goes, the background takes them). Returns how many were waiting.
+ */
+export const resumeConsentWaiting = (userId: string): Promise<number> => serialized(async () => {
+    const items = await read(userId);
+    const waiting = items.filter((item) => item.failure === 'consent').length;
+    if (!waiting) return 0;
+    await write(userId, items.map((item) => (item.failure === 'consent' ? { ...item, failure: undefined } : item)));
+    return waiting;
 });
 
 /**

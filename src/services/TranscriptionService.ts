@@ -1,4 +1,4 @@
-import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, requireCloudAIConsent } from './cloudAIConsent';
+import { authorizeVaultoAIRequest, CloudAIConsentRequired, CloudAIProviderUnavailable, hasStoredCloudAIConsent, requireCloudAIConsent } from './cloudAIConsent';
 /**
  * Transcription service for sending audio to OpenAI Whisper API.
  */
@@ -554,6 +554,17 @@ export async function isLocalSpeechReady(): Promise<boolean> {
     } catch {
         return false;
     }
+}
+
+/**
+ * A cloud AI permission is stored for where recordings go now (Vaulto's server
+ * or the custom one), read on the phone only: no dialog, no request. False
+ * means a cloud transcription would surely be refused (services/cloudAIConsent).
+ */
+export async function hasCloudConsentForTranscription(): Promise<boolean> {
+    const provider = await getAIProvider();
+    if (provider === 'vaulto_ai') return hasStoredCloudAIConsent();
+    return hasStoredCloudAIConsent((await getOpenAIBaseUrl()) || DEFAULT_OPENAI_BASE_URL);
 }
 
 /**

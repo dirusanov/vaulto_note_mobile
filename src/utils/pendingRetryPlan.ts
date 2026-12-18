@@ -6,7 +6,8 @@
  * Only recordings that waited for the network (or were never tried / were
  * interrupted) go automatically. Used-up minutes and a missing speech model
  * need the person to do something, a server error gets a Retry button: those
- * stay for the note. Meetings (many parts, each its own upload or Whisper run,
+ * stay for the note, and so does one without the cloud AI permission
+ * ('consent', until it is given or the model is ready). Meetings (many parts, each its own upload or Whisper run,
  * partial results and the minutes made from them) are left to the note, and
  * so are recordings whose text was already got and waits for the note
  * ('awaitingNote': a request for the note's AI, a note busy at the time, or a
@@ -97,6 +98,31 @@ export const backgroundTranscriptionRoute = (state: {
     if (LOCAL_PROVIDERS.has(state.provider)) return state.modelDownloaded ? 'device' : null;
     return state.offline ? null : 'cloud';
 };
+
+/**
+ * What the background does with a recording headed for the cloud, decided on
+ * the phone before anything is asked of the server (GET /ai/provider): with
+ * the cloud AI permission stored it goes; without it, the phone's speech model
+ * takes it when ready (as the note falls back to it); otherwise it waits as
+ * audio only ('needsConsent': marked 'consent', no network call, no poll)
+ * until the permission is given or the model is ready. Other routes pass.
+ */
+export const backgroundRouteWithConsent = (state: {
+    route: BackgroundRoute | null;
+    /** A cloud AI permission is stored for this recipient (services/cloudAIConsent). */
+    cloudConsent: boolean;
+    localSpeechReady: boolean;
+}): BackgroundRoute | 'needsConsent' | null => {
+    if (state.route !== 'cloud' || state.cloudConsent) return state.route;
+    return state.localSpeechReady ? 'device' : 'needsConsent';
+};
+
+/**
+ * Recordings that wait for the permission ('consent') may go again: it was
+ * given, or the speech model is ready on the phone.
+ */
+export const consentWaitEnded = (state: { cloudConsent: boolean; localSpeechReady: boolean }): boolean =>
+    state.cloudConsent || state.localSpeechReady;
 
 /**
  * Background runs on the phone that ended with the app while it was on screen
@@ -278,10 +304,12 @@ export type AttemptOutcome =
     | { kind: 'done' }
     /** Try this one again later; the rest of the pass goes on unless `stopPass`. */
     | { kind: 'later'; failure: RecordingFailure; stopPass: boolean }
-    /** Left for the person (Retry in the note); with `stopPass` nothing else is tried now either. */
-    | { kind: 'failed'; failure: RecordingFailure; stopPass: boolean }
-    /** No permission to send audio to the cloud: nothing is tried, nothing is marked. */
-    | { kind: 'noConsent' };
+    /**
+     * Left for the person (Retry in the note); with `stopPass` nothing else is
+     * tried now either. 'consent': no permission to send audio to the cloud
+     * (a stored one was for another provider): it waits as audio only.
+     */
+    | { kind: 'failed'; failure: RecordingFailure; stopPass: boolean };
 
 /** What one background attempt means for the queue and for the rest of the pass. */
 export const classifyAttempt = (result: {
@@ -294,7 +322,8 @@ export const classifyAttempt = (result: {
     rateLimited?: boolean;
 }): AttemptOutcome => {
     if (result.success) return { kind: 'done' };
-    if (result.cloudConsentMissing) return { kind: 'noConsent' };
+    // The same for every recording headed for the cloud: the pass ends.
+    if (result.cloudConsentMissing) return { kind: 'failed', failure: 'consent', stopPass: true };
     // Minutes used up, a guest out of trial, an expired session: the same for
     // every recording, so the pass ends here.
     if (result.limitOrAuth) return { kind: 'failed', failure: 'limit', stopPass: true };

@@ -76,6 +76,18 @@ export const refusalNotice = (attempt: { silent: boolean; firstAsk: boolean }): 
 export const declinedRetryRoute = (context: { localSpeechReady: boolean }): 'device' | null =>
     context.localSpeechReady ? 'device' : null;
 
+/**
+ * Where a recording that waits only for the cloud AI permission ('consent':
+ * nobody was asked, unlike 'declined') may be transcribed without asking:
+ * the cloud once a permission is stored, else the phone with its model ready,
+ * else nowhere (nothing is sent, not even the question to the server which AI
+ * it uses). Read on the phone only (services/cloudAIConsent).
+ */
+export const consentWaitRetryRoute = (context: { cloudConsent: boolean; localSpeechReady: boolean }): 'cloud' | 'device' | null => {
+    if (context.cloudConsent) return 'cloud';
+    return context.localSpeechReady ? 'device' : null;
+};
+
 /** Where the speech model download was opened from. */
 export type ModelDownloadEntry =
     /** "Transcribe on this phone · download {{size}}" in the dialog after a refused cloud. */

@@ -754,6 +754,37 @@ test('custom destinations get their own grants and reset invalidates existing pe
   await assert.rejects(consent.requireCloudAIConsent('https://example.test/api', false), { name: 'CloudAIConsentRequired' });
 });
 
+test('the stored permission is read on the phone only, and a new grant is announced', async () => {
+  const { consent, dialogs } = cloudConsentHarness('android', 'openai');
+  const granted = [];
+  const unsubscribe = consent.subscribeCloudAIConsentGranted(() => granted.push(1));
+  // Nothing stored: no dialog, no request (the harness fetch is never called by this check).
+  assert.equal(await consent.hasStoredCloudAIConsent(), false);
+  assert.equal(dialogs.length, 0);
+  // A background check that is refused announces nothing.
+  await assert.rejects(consent.requireCloudAIConsent(undefined, false, 'openai'), { name: 'CloudAIConsentRequired' });
+  assert.equal(granted.length, 0);
+
+  const asked = consent.authorizeVaultoAIRequest();
+  await flushDialogs();
+  dialogs[0][2][1].onPress();
+  await asked;
+  assert.equal(granted.length, 1, 'wherever it was given, the waiting recordings hear of it');
+  assert.equal(await consent.hasStoredCloudAIConsent(), true);
+  // A custom server needs its own grant.
+  assert.equal(await consent.hasStoredCloudAIConsent('https://example.test/api'), false);
+  const custom = consent.requireCloudAIConsent('https://example.test/api');
+  await flushDialogs();
+  dialogs[1][2][1].onPress();
+  await custom;
+  assert.equal(await consent.hasStoredCloudAIConsent('https://example.test/v2'), true);
+  assert.equal(granted.length, 2);
+
+  await consent.resetCloudAIConsent();
+  assert.equal(await consent.hasStoredCloudAIConsent(), false);
+  unsubscribe();
+});
+
 test('an unreachable provider check falls back to the downloaded speech model', async () => {
   const none = transcription({ providerUnavailable: true });
   const failed = await none.service.transcribeAudio('file://recording.m4a');

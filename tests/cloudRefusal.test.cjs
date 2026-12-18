@@ -5,6 +5,7 @@ const {
     isCloudRefusal,
     refusalNotice,
     declinedRetryRoute,
+    consentWaitRetryRoute,
 } = require('../.test-build/consentRefusal/utils/cloudRefusal.js');
 const {
     recordingStatusOf,
@@ -12,7 +13,14 @@ const {
     recordingFailureFor,
     isRecordingFailure,
 } = require('../.test-build/consentRefusal/utils/recordingStatus.js');
-const { isBackgroundRetryable, selectBackgroundRetryJobs } = require('../.test-build/consentRefusal/utils/pendingRetryPlan.js');
+const {
+    isBackgroundRetryable,
+    selectBackgroundRetryJobs,
+    nextPassDelay,
+    backgroundRouteWithConsent,
+    consentWaitEnded,
+    classifyAttempt,
+} = require('../.test-build/consentRefusal/utils/pendingRetryPlan.js');
 
 const ctx = (patch = {}) => ({ onDeviceSupported: true, modelDownloaded: false, modelBytes: 190085487, offline: false, ...patch });
 
@@ -103,5 +111,66 @@ test('a download picked from the refusal dialog starts at once; elsewhere it is 
 test('once the model is downloaded and on, the refused recording goes to the phone without asking', () => {
     // The modal turns local models on after the download: the queue retry then takes the declined job.
     assert.equal(declinedRetryRoute({ localSpeechReady: true }), 'device');
+    assert.equal(declinedRetryRoute({ localSpeechReady: false }), null);
+});
+
+// A queued recording with no cloud AI permission given (nobody was asked: the
+// background and silent retries never ask). Not the person's "no".
+
+test('without a stored permission and without a model, the background asks the server nothing', () => {
+    // The route would be the cloud: no permission on the phone means no GET /ai/provider, no upload.
+    assert.equal(backgroundRouteWithConsent({ route: 'cloud', cloudConsent: false, localSpeechReady: false }), 'needsConsent');
+    // With the permission stored it goes as before (the request still checks the exact provider).
+    assert.equal(backgroundRouteWithConsent({ route: 'cloud', cloudConsent: true, localSpeechReady: false }), 'cloud');
+    // No permission but the model is ready: the phone takes it, as the note falls back to it.
+    assert.equal(backgroundRouteWithConsent({ route: 'cloud', cloudConsent: false, localSpeechReady: true }), 'device');
+    // Routes that never touch the cloud are not affected by the permission.
+    assert.equal(backgroundRouteWithConsent({ route: 'device', cloudConsent: false, localSpeechReady: false }), 'device');
+    assert.equal(backgroundRouteWithConsent({ route: null, cloudConsent: false, localSpeechReady: false }), null);
+});
+
+test('a missing permission in a silent retry is "consent", a "no" to the question stays "declined"', () => {
+    const base = { offline: false, networkError: false, limitOrAuth: false, modelRequired: false, cloudRefused: true };
+    assert.equal(recordingFailureFor({ ...base, consentAsked: false }), 'consent');
+    assert.equal(recordingFailureFor({ ...base, consentAsked: true }), 'declined');
+    // Callers that do not say: the person was asked (the recording flow).
+    assert.equal(recordingFailureFor(base), 'declined');
+    assert.equal(isRecordingFailure('consent'), true);
+    // The background's own attempt that ran into a missing permission.
+    assert.equal(classifyAttempt({ success: false, cloudConsentMissing: true, networkError: false, offline: false, limitOrAuth: false }).failure, 'consent');
+});
+
+test('a recording waiting for the permission shows as audio only, with the same choices as a refusal', () => {
+    const env = { activeRecordingIds: new Set(), offline: false, canTranscribeOnDevice: false };
+    const item = { noteId: 'n1', recordingId: 'r1', failure: 'consent' };
+    assert.equal(recordingStatusOf(item, env), 'audioOnly');
+    assert.equal(recordingStatusOf(item, { ...env, offline: true }), 'audioOnly');
+    assert.equal(recordingStatusOf(item, { ...env, activeRecordingIds: new Set(['r1']) }), 'transcribing');
+    assert.equal(noteRecordingStatuses({ ...env, pending: [item] }).get('n1'), 'audioOnly');
+});
+
+test('a recording waiting for the permission is not polled: the queue timer stops', () => {
+    const waiting = { noteId: 'n1', recordingId: 'r1', variantId: 'original', failure: 'consent' };
+    assert.equal(isBackgroundRetryable(waiting), false);
+    assert.deepEqual(selectBackgroundRetryJobs([waiting], { now: 0, backoff: new Map(), busyRecordingIds: new Set(), openNoteIds: new Set() }), []);
+    assert.equal(nextPassDelay([waiting], { backoff: new Map(), now: 0, pollStep: 0 }), null);
+    // Once its mark goes (permission given or model ready) it is polled again like any queued one.
+    const resumed = { ...waiting, failure: undefined };
+    assert.equal(isBackgroundRetryable(resumed), true);
+    assert.equal(typeof nextPassDelay([resumed], { backoff: new Map(), now: 0, pollStep: 0 }), 'number');
+});
+
+test('the wait ends when the permission is given or the model is ready', () => {
+    assert.equal(consentWaitEnded({ cloudConsent: false, localSpeechReady: false }), false);
+    assert.equal(consentWaitEnded({ cloudConsent: true, localSpeechReady: false }), true);
+    assert.equal(consentWaitEnded({ cloudConsent: false, localSpeechReady: true }), true);
+});
+
+test('the note retries a waiting recording in the cloud once permitted, else on the phone, else not at all', () => {
+    assert.equal(consentWaitRetryRoute({ cloudConsent: true, localSpeechReady: false }), 'cloud');
+    assert.equal(consentWaitRetryRoute({ cloudConsent: true, localSpeechReady: true }), 'cloud');
+    assert.equal(consentWaitRetryRoute({ cloudConsent: false, localSpeechReady: true }), 'device');
+    assert.equal(consentWaitRetryRoute({ cloudConsent: false, localSpeechReady: false }), null);
+    // Unlike a waiting one, a declined recording never goes to the cloud after a later permission.
     assert.equal(declinedRetryRoute({ localSpeechReady: false }), null);
 });

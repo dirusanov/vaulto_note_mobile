@@ -345,6 +345,14 @@ export const getLocalWhisperModelStatus = async (key?: string): Promise<LocalWhi
     };
 };
 
+// Told when a speech model has finished downloading (services/pendingTranscriptionRetry:
+// recordings that waited without the cloud AI permission can go to the phone).
+const modelReadyListeners = new Set<() => void>();
+export const subscribeLocalWhisperModelDownloaded = (listener: () => void): (() => void) => {
+    modelReadyListeners.add(listener);
+    return () => { modelReadyListeners.delete(listener); };
+};
+
 export const downloadLocalWhisperModel = async (
     key: LocalWhisperModelKey,
     onProgress?: ModelDownloadProgress,
@@ -359,7 +367,11 @@ export const downloadLocalWhisperModel = async (
     downloadInProgress = true;
     cancelRequested = false;
     try {
-        return await downloadLocalWhisperModelInner(key, onProgress);
+        const status = await downloadLocalWhisperModelInner(key, onProgress);
+        modelReadyListeners.forEach((listener) => {
+            try { listener(); } catch { /* not the download's failure */ }
+        });
+        return status;
     } finally {
         downloadInProgress = false;
         cancelRequested = false;

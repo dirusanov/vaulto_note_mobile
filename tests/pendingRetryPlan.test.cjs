@@ -387,7 +387,8 @@ test('the next wake is the earliest pause of a recording that may still go', () 
 test('an attempt: done, later (network), or left for the person', () => {
     const base = { success: false, networkError: false, offline: false, limitOrAuth: false };
     assert.deepEqual(classifyAttempt({ ...base, success: true }), { kind: 'done' });
-    assert.deepEqual(classifyAttempt({ ...base, cloudConsentMissing: true }), { kind: 'noConsent' });
+    // No permission (one stored for another provider): it waits as audio only, and the pass ends.
+    assert.deepEqual(classifyAttempt({ ...base, cloudConsentMissing: true }), { kind: 'failed', failure: 'consent', stopPass: true });
     assert.deepEqual(classifyAttempt({ ...base, limitOrAuth: true }), { kind: 'failed', failure: 'limit', stopPass: true });
     assert.deepEqual(classifyAttempt({ ...base, networkError: true, offline: true }), { kind: 'later', failure: 'offline', stopPass: true });
     assert.deepEqual(classifyAttempt({ ...base, networkError: true }), { kind: 'later', failure: 'network', stopPass: true });

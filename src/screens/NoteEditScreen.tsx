@@ -94,7 +94,7 @@ import { usePendingTranscriptions } from '../hooks/useRecordingStatus';
 import { noteRecordingStatuses, recordingFailureFor } from '../utils/recordingStatus';
 import { useSettledVisibility } from '../components/statusPill';
 import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionResult } from '../services/meetingTranscription';
-import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, isLocalSpeechModelDownloaded, isLocalSpeechReady, ON_DEVICE_MODEL_REQUIRED, type TranscriptionResult } from '../services/TranscriptionService';
+import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, isLocalSpeechModelDownloaded, isLocalSpeechReady, hasCloudConsentForTranscription, ON_DEVICE_MODEL_REQUIRED, type TranscriptionResult } from '../services/TranscriptionService';
 import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudioKeepAlive, shouldKeepAliveForRecording } from '../services/transcriptionForeground';
 import { watchTranscriptionForResume } from '../services/transcriptionResume';
 import { getCryptoMode } from '../crypto/encryption';
@@ -225,7 +225,7 @@ import { getEffectiveAIProvider } from '../services/effectiveProvider';
 import { getAIProvider, getDictationCleanupEnabledCached, storage } from '../utils/storage';
 import { getOfflineStatus, planOfflineModels } from '../services/offlineMode';
 import { formatModelSize } from '../components/OnDeviceModelSection';
-import { choicesAfterCloudRefusal, declinedRetryRoute, isCloudRefusal, modelDownloadStart, refusalNotice } from '../utils/cloudRefusal';
+import { choicesAfterCloudRefusal, consentWaitRetryRoute, declinedRetryRoute, isCloudRefusal, modelDownloadStart, refusalNotice } from '../utils/cloudRefusal';
 import { isDeviceOffline } from '../utils/connectivity';
 import { isTranscriptionTransportFailure } from '../utils/transportFailure';
 import { contentDateOf } from '../utils/contentDate';
@@ -7823,6 +7823,8 @@ export const NoteEditScreen = () => {
             const networkError = isTranscriptionTransportFailure({ error, errorKind });
             await markPendingTranscriptionFailed(failureOwner, targetRecording.note_id, targetRecording.id, recordingFailureFor({
                 cloudRefused,
+                // A silent retry never asks: a missing permission is not the person's "no".
+                consentAsked: !options.silent,
                 offline: networkError && await isDeviceOffline(),
                 networkError,
                 limitOrAuth: isLimitOrAuthFailure({ error, httpStatus }),
@@ -8058,6 +8060,12 @@ export const NoteEditScreen = () => {
                 // Kept from the cloud by the person: only the phone, and only with its model ready.
                 const declined = job.failure === 'declined' && !recording.transcription?.trim();
                 if (declined && !declinedRetryRoute({ localSpeechReady: await isLocalSpeechReady() })) continue;
+                // Waits for a cloud AI permission nobody was asked for: the cloud once it
+                // is stored, else the phone with its model; else nothing, not even a request.
+                const consentRoute = job.failure === 'consent' && !recording.transcription?.trim()
+                    ? consentWaitRetryRoute({ cloudConsent: await hasCloudConsentForTranscription(), localSpeechReady: await isLocalSpeechReady() })
+                    : undefined;
+                if (consentRoute === null) continue;
                 // A crash after saving the transcript must not insert or bill it twice;
                 // a transcript kept for the note (it was left before the words went in)
                 // still goes in, also when the recording holds the words too.
@@ -8065,7 +8073,7 @@ export const NoteEditScreen = () => {
                     recordingHasText: !!recording.transcription?.trim(),
                     transcriptKept: !!job.transcript || hasHandedOffTranscript(job.recordingId),
                 });
-                if (entryAction === 'drop' || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted, ...(declined ? { onDevice: true } : {}) })) {
+                if (entryAction === 'drop' || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted, ...(declined || consentRoute === 'device' ? { onDevice: true } : {}) })) {
                     networkRetryCountRef.current = 0;
                     await removePendingTranscription(userId, localNoteId, job.recordingId);
                     if (job.segmentsEncrypted) for (const path of job.segments ?? []) await AudioService.deleteAudioFile(path).catch(() => undefined);
@@ -8482,8 +8490,8 @@ export const NoteEditScreen = () => {
     });
     pendingActionsRef.current = {
         retry: (onDevice) => {
-            // "Audio only" acts on the recording kept from the cloud.
-            const job = (pendingBannerStatus === 'audioOnly' ? pendingHere.find((item) => item.failure === 'declined') : undefined) ?? pendingHere[0];
+            // "Audio only" acts on the recording kept from the cloud (or waiting for its permission).
+            const job = (pendingBannerStatus === 'audioOnly' ? pendingHere.find((item) => item.failure === 'declined' || item.failure === 'consent') : undefined) ?? pendingHere[0];
             const recording = job && voiceRecordings.find((rec) => rec.id === job.recordingId);
             if (!job || !recording) return;
             void handleRetryTranscription(recording, {
