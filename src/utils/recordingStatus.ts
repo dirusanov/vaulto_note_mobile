@@ -7,6 +7,8 @@
 
 /** Why the last attempt left a recording without text (stored with its queue entry). */
 export type RecordingFailure = 'offline' | 'network' | 'limit' | 'model' | 'error'
+    /** Not a failure: the person did not let it go to the cloud (utils/cloudRefusal); kept as audio only. */
+    | 'declined'
     /** Not a failure: the text is there (kept encrypted) and the note inserts it when opened. */
     | 'awaitingNote';
 
@@ -21,6 +23,8 @@ export type RecordingStatus =
     | 'needsModel'
     /** The text is ready and waits for the note to be opened (a request for its AI, or it was busy). */
     | 'awaitingNote'
+    /** Kept as audio only: the person did not allow the cloud; it can be transcribed on the phone or the cloud allowed. */
+    | 'audioOnly'
     /** Saved, not tried yet or interrupted (the app was closed mid-way): opening the note retries it. */
     | 'queued';
 
@@ -38,7 +42,7 @@ export type RecordingStatusInput = {
 };
 
 export const isRecordingFailure = (value: unknown): value is RecordingFailure =>
-    value === 'offline' || value === 'network' || value === 'limit' || value === 'model' || value === 'error' || value === 'awaitingNote';
+    value === 'offline' || value === 'network' || value === 'limit' || value === 'model' || value === 'error' || value === 'awaitingNote' || value === 'declined';
 
 /** The state of one recording still waiting for text. */
 export const recordingStatusOf = (
@@ -49,6 +53,8 @@ export const recordingStatusOf = (
     if (item.failure === 'model') return 'needsModel';
     // Nothing is sent any more, so the network does not matter.
     if (item.failure === 'awaitingNote') return 'awaitingNote';
+    // The person's choice, not something that waits for the network.
+    if (item.failure === 'declined') return 'audioOnly';
     // Offline without a model nothing can happen until the network is back,
     // whatever the last attempt said.
     if (offline && !canTranscribeOnDevice) return 'waitingNetwork';
@@ -59,7 +65,7 @@ export const recordingStatusOf = (
 };
 
 // The most useful thing to say about a note with several such recordings.
-const PRIORITY: RecordingStatus[] = ['transcribing', 'failed', 'needsModel', 'waitingNetwork', 'awaitingNote', 'queued'];
+const PRIORITY: RecordingStatus[] = ['transcribing', 'failed', 'needsModel', 'waitingNetwork', 'awaitingNote', 'audioOnly', 'queued'];
 
 /** One status per note id, only for notes that have a recording without text. */
 export const noteRecordingStatuses = (input: RecordingStatusInput): Map<string, RecordingStatus> => {
@@ -73,12 +79,15 @@ export const noteRecordingStatuses = (input: RecordingStatusInput): Map<string, 
 };
 
 /** The failure to remember after an attempt that left the recording without text. */
-export const recordingFailureFor = ({ offline, networkError, limitOrAuth, modelRequired }: {
+export const recordingFailureFor = ({ offline, networkError, limitOrAuth, modelRequired, cloudRefused }: {
+    /** The cloud AI permission was refused (or not given): kept as audio only. */
+    cloudRefused?: boolean;
     offline: boolean;
     networkError: boolean;
     limitOrAuth: boolean;
     modelRequired: boolean;
 }): RecordingFailure => {
+    if (cloudRefused) return 'declined';
     if (modelRequired) return 'model';
     if (offline) return 'offline';
     if (networkError) return 'network';

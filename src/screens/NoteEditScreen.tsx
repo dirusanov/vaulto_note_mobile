@@ -44,7 +44,7 @@ import { colors, isDarkScheme } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { VoiceRecorder } from '../components/VoiceRecorder';
-import { getLocalWhisperModelStatus, startRealtimeDictation } from '../services/LocalWhisperService';
+import { getAvailableLocalWhisperModels, getLocalWhisperModelStatus, startRealtimeDictation } from '../services/LocalWhisperService';
 import { LocalWhisperDownloadModal } from '../components/LocalWhisperDownloadModal';
 import { AudioPlayer } from '../components/AudioPlayer';
 import { DeleteConfirmationDialog } from '../components/DeleteConfirmationDialog';
@@ -91,7 +91,7 @@ import { usePendingTranscriptions } from '../hooks/useRecordingStatus';
 import { noteRecordingStatuses, recordingFailureFor } from '../utils/recordingStatus';
 import { useSettledVisibility } from '../components/statusPill';
 import { persistMeetingParts, transcribeMeetingParts, type MeetingTranscriptionResult } from '../services/meetingTranscription';
-import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, ON_DEVICE_MODEL_REQUIRED, type TranscriptionResult } from '../services/TranscriptionService';
+import { transcribeAudio, processVoiceNote, isOnDeviceTranscriptionActive, isLocalSpeechModelDownloaded, isLocalSpeechReady, ON_DEVICE_MODEL_REQUIRED, type TranscriptionResult } from '../services/TranscriptionService';
 import { hasSharedAudioKeepAlive, holdTranscriptionKeepAlive, releaseSharedAudioKeepAlive, shouldKeepAliveForRecording } from '../services/transcriptionForeground';
 import { watchTranscriptionForResume } from '../services/transcriptionResume';
 import { getCryptoMode } from '../crypto/encryption';
@@ -220,7 +220,9 @@ import { haptics } from '../utils/haptics';
 import { rtlFlip } from '../i18n/direction';
 import { getEffectiveAIProvider } from '../services/effectiveProvider';
 import { getAIProvider, getDictationCleanupEnabledCached, storage } from '../utils/storage';
-import { getOfflineStatus } from '../services/offlineMode';
+import { getOfflineStatus, planOfflineModels } from '../services/offlineMode';
+import { formatModelSize } from '../components/OnDeviceModelSection';
+import { choicesAfterCloudRefusal, declinedRetryRoute, isCloudRefusal, refusalNotice } from '../utils/cloudRefusal';
 import { isDeviceOffline } from '../utils/connectivity';
 import { contentDateOf } from '../utils/contentDate';
 import { takeSlowTranscriptionHint } from '../services/localSpeechSpeed';
@@ -311,6 +313,8 @@ const normalizeAttachedAudioPath = (value?: string | null): string | null => {
 };
 
 type MicInputMode = 'agent' | 'force_text';
+/** A saved recording transcribed again (Retry, "Transcribe on this phone", the note's own queue). */
+type RetryTranscriptionOptions = { silent?: boolean; variantId?: string; micMode?: MicInputMode; segments?: string[]; segmentsEncrypted?: boolean; onDevice?: boolean };
 /** Waits before trying a transcription again that broke on the way while online. */
 const NETWORK_RETRY_DELAYS_MS = [3000, 8000];
 
@@ -6103,6 +6107,57 @@ export const NoteEditScreen = () => {
         }
     };
 
+    /**
+     * "Allow cloud AI?" answered with Cancel right after a recording: not an
+     * error. The audio is saved and stays queued ('declined', shown as audio
+     * only on its card and in the note); the person picks what happens to it:
+     * the phone (at once with the speech model, or after downloading it, its
+     * size shown), the cloud after all (the same consent question again), or
+     * nothing for now (utils/cloudRefusal).
+     */
+    const retryTranscriptionRef = useRef<((recording: VoiceRecording, options: RetryTranscriptionOptions) => Promise<boolean>) | null>(null);
+    const offerCloudRefusalChoices = async (recording: VoiceRecording, retryOptions: RetryTranscriptionOptions) => {
+        const onDeviceSupported = LOCAL_WHISPER_ENABLED && Platform.OS !== 'web';
+        const modelDownloaded = onDeviceSupported && await isLocalSpeechModelDownloaded().catch(() => false);
+        let modelBytes: number | null = null;
+        if (onDeviceSupported && !modelDownloaded) {
+            const plan = await planOfflineModels().catch(() => null);
+            modelBytes = plan ? getAvailableLocalWhisperModels().find((model) => model.key === plan.whisperKey)?.sizeBytes ?? null : null;
+        }
+        const offline = await isDeviceOffline().catch(() => false);
+        if (!isMounted.current) return;
+        const keepAudioOnly = () => showToast(t('cloudAIConsent.refused.audioOnlyToast', 'Saved · audio only'), 3500);
+        const retry = (onDevice: boolean) => {
+            void retryTranscriptionRef.current?.(recording, { ...retryOptions, onDevice });
+        };
+        const buttons: AlertButton[] = choicesAfterCloudRefusal({ onDeviceSupported, modelDownloaded, modelBytes, offline }).map((choice) => {
+            switch (choice) {
+                case 'audioOnly':
+                    return { text: t('cloudAIConsent.refused.audioOnly', 'Keep audio only'), style: 'cancel', onPress: keepAudioOnly };
+                case 'allowCloud':
+                    return { text: t('cloudAIConsent.allow', 'Allow cloud AI'), onPress: () => retry(false) };
+                case 'onDevice':
+                    return { text: t('recordingStatus.onDevice', 'Transcribe on this phone'), onPress: () => retry(true) };
+                case 'downloadModel':
+                default:
+                    return {
+                        text: t('cloudAIConsent.refused.download', 'Transcribe on this phone · download {{size}}', { size: formatModelSize(modelBytes ?? 0, t) }),
+                        onPress: () => {
+                            // After the download the saved recordings are transcribed on the phone.
+                            setWhisperModalPurpose('protected');
+                            setShowLocalWhisperModal(true);
+                        },
+                    };
+            }
+        });
+        appAlert(
+            t('cloudAIConsent.refused.title', 'Recording saved'),
+            t('cloudAIConsent.refused.message', 'Nothing was sent to the cloud. The recording is saved on this phone; you can get its text later from the note.'),
+            buttons,
+            { cancelable: true, onDismiss: keepAudioOnly },
+        );
+    };
+
     const handleRecordingFinish = async (
         recording: AudioRecording,
         transcribe: boolean = true,
@@ -6138,6 +6193,8 @@ export const NoteEditScreen = () => {
         // Held from before the recording is queued to the end of this flow: the
         // background retry (services/pendingTranscriptionRetry) leaves it alone meanwhile.
         let releaseRecordingLock: (() => void) | null = null;
+        // Run once the flow is over and the recording is free (the choices after a refused cloud).
+        let afterFlow: (() => void) | null = null;
         if (showsTranscribingEarly) {
             setTranscribingOnDevice(isProtectedRef.current || await getOnDeviceTranscription().catch(() => false));
             setTrackedIsTranscribing(true);
@@ -6364,8 +6421,9 @@ export const NoteEditScreen = () => {
                 }
             }
             const noSpeech = transcription.success && !transcription.text.trim();
-            if ((noSpeech || (transcription.errorKind === 'cloudConsent' && !meetingParts?.length)) && ownerId) {
-                // Silence or a declined upload leaves the audio available for manual transcription.
+            if (noSpeech && ownerId) {
+                // Silence leaves the audio available for manual transcription. A refused
+                // upload stays queued as audio only: its text can still come later.
                 await removePendingTranscription(ownerId, currentNoteId, voiceId);
             }
 
@@ -6424,17 +6482,32 @@ export const NoteEditScreen = () => {
                     // Protected note without the on-device model: its own prompt explains.
                     transcription.error === ON_DEVICE_MODEL_REQUIRED;
 
-                const deviceOffline = skippedOffline || (isNetworkError(transcription.error) && await isDeviceOffline());
+                const cloudRefused = isCloudRefusal(transcription);
+                const deviceOffline = !cloudRefused && (skippedOffline || (isNetworkError(transcription.error) && await isDeviceOffline()));
                 // Kept with the queued recording, so the list and the note can say where its text is.
                 if (ownerId) {
                     void markPendingTranscriptionFailed(ownerId, currentNoteId, voiceId, recordingFailureFor({
+                        cloudRefused,
                         offline: deviceOffline,
                         networkError: isNetworkError(transcription.error),
                         limitOrAuth: isAuthOrQuotaError,
                         modelRequired: transcription.error === ON_DEVICE_MODEL_REQUIRED,
                     })).catch(() => undefined);
                 }
-                if (deviceOffline) {
+                if (cloudRefused) {
+                    // "Allow cloud AI?" answered with Cancel: a choice, not an error.
+                    // What to do with the recording is asked once this flow is over.
+                    const retryOptions: RetryTranscriptionOptions = {
+                        variantId: targetVariantId,
+                        micMode: recording.meeting ? 'force_text' : micMode,
+                        ...(recording.meeting && meetingParts && meetingParts.length > 1
+                            ? { segments: meetingParts, segmentsEncrypted: meetingPartsEncrypted }
+                            : {}),
+                    };
+                    if (refusalNotice({ silent: false, firstAsk: true }) === 'choices') {
+                        afterFlow = () => { void offerCloudRefusalChoices(voiceRecording, retryOptions); };
+                    }
+                } else if (deviceOffline) {
                     // Not an error from the user's point of view: the audio is kept,
                     // and transcribed when the network is back.
                     if (LOCAL_WHISPER_ENABLED) {
@@ -6663,6 +6736,7 @@ export const NoteEditScreen = () => {
             endKeepAlive();
             recordingFlowsInFlightRef.current--;
             setIsRecordingFlowActive(recordingFlowsInFlightRef.current > 0);
+            afterFlow?.();
         }
     };
 
@@ -6691,6 +6765,8 @@ export const NoteEditScreen = () => {
 
             if (transcription.success && transcription.text) {
                 setCustomInstruction(transcription.text);
+            } else if (isCloudRefusal(transcription)) {
+                // "Allow cloud AI?" answered with Cancel: nothing to report, the field stays to type in.
             } else {
                 showPrettyQuotaNotification(
                     transcription.error,
@@ -7562,7 +7638,7 @@ export const NoteEditScreen = () => {
 
     // Returns whether recognition finished (including a successful empty answer). `silent` (the automatic retry
     // once the network is back) shows no error: the recording simply stays queued.
-    const handleRetryTranscription = async (recording?: VoiceRecording, options: { silent?: boolean; variantId?: string; micMode?: MicInputMode; segments?: string[]; segmentsEncrypted?: boolean; onDevice?: boolean } = {}): Promise<boolean> => {
+    const handleRetryTranscription = async (recording?: VoiceRecording, options: RetryTranscriptionOptions = {}): Promise<boolean> => {
         const targetRecording = recording
             || voiceRecordings.find((rec) => rec.id === playingRecordingId)
             || voiceRecordings[0];
@@ -7602,10 +7678,11 @@ export const NoteEditScreen = () => {
         setRecordingOutcomeStatus(targetRecording.id, 'Transcribing...');
         const endActiveTranscription = beginTranscription(targetRecording.id);
         const failureOwner = userId ? currentLocalOwner(userId) : null;
-        const rememberFailure = async (error?: string, httpStatus?: number) => {
+        const rememberFailure = async (error?: string, httpStatus?: number, cloudRefused = false) => {
             if (!failureOwner) return;
             const networkError = isNetworkError(error);
             await markPendingTranscriptionFailed(failureOwner, targetRecording.note_id, targetRecording.id, recordingFailureFor({
+                cloudRefused,
                 offline: networkError && await isDeviceOffline(),
                 networkError,
                 limitOrAuth: isLimitOrAuthFailure({ error, httpStatus }),
@@ -7621,8 +7698,15 @@ export const NoteEditScreen = () => {
 
             if (!transcription.success) {
                 setRecordingOutcomeStatus(targetRecording.id, 'Saved recording');
-                await rememberFailure(transcription.error, transcription.httpStatus);
-                if (!options.silent) {
+                const cloudRefused = isCloudRefusal(transcription);
+                await rememberFailure(transcription.error, transcription.httpStatus, cloudRefused);
+                if (cloudRefused) {
+                    // Asked again and refused again: kept as audio only, the note says
+                    // what can still be done. Never "Error".
+                    if (refusalNotice({ silent: !!options.silent, firstAsk: false }) === 'toast') {
+                        showToast(t('cloudAIConsent.refused.audioOnlyToast', 'Saved · audio only'), 3500);
+                    }
+                } else if (!options.silent) {
                     if (transcription.error === ON_DEVICE_MODEL_REQUIRED) {
                         promptOnDeviceModelRequired();
                     } else {
@@ -7738,6 +7822,8 @@ export const NoteEditScreen = () => {
 
 
 
+    retryTranscriptionRef.current = handleRetryTranscription;
+
     retryPendingTranscriptionsRef.current = async () => {
         if (!userId || !localNoteId || pendingRetryRunningRef.current || recordingFlowsInFlightRef.current > 0 || isTranscribingRef.current || isAIProcessing) return;
         pendingRetryRunningRef.current = true;
@@ -7752,8 +7838,11 @@ export const NoteEditScreen = () => {
                 if (!isMounted.current || pendingRetryScopeRef.current.userId !== userId || pendingRetryScopeRef.current.noteId !== localNoteId) break;
                 const recording = recordings.find((item) => item.id === job.recordingId);
                 if (!recording || isRecordingLocked(job.recordingId)) continue;
+                // Kept from the cloud by the person: only the phone, and only with its model ready.
+                const declined = job.failure === 'declined' && !recording.transcription?.trim();
+                if (declined && !declinedRetryRoute({ localSpeechReady: await isLocalSpeechReady() })) continue;
                 // A crash after saving the transcript must not insert or bill it twice.
-                if (recording.transcription?.trim() || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted })) {
+                if (recording.transcription?.trim() || await handleRetryTranscription(recording, { silent: true, variantId: job.variantId, micMode: job.micMode, segments: job.segments, segmentsEncrypted: job.segmentsEncrypted, ...(declined ? { onDevice: true } : {}) })) {
                     networkRetryCountRef.current = 0;
                     await removePendingTranscription(userId, localNoteId, job.recordingId);
                     if (job.segmentsEncrypted) for (const path of job.segments ?? []) await AudioService.deleteAudioFile(path).catch(() => undefined);
@@ -8137,7 +8226,8 @@ export const NoteEditScreen = () => {
     });
     pendingActionsRef.current = {
         retry: (onDevice) => {
-            const job = pendingHere[0];
+            // "Audio only" acts on the recording kept from the cloud.
+            const job = (pendingBannerStatus === 'audioOnly' ? pendingHere.find((item) => item.failure === 'declined') : undefined) ?? pendingHere[0];
             const recording = job && voiceRecordings.find((rec) => rec.id === job.recordingId);
             if (!job || !recording) return;
             void handleRetryTranscription(recording, {
@@ -8155,18 +8245,23 @@ export const NoteEditScreen = () => {
         },
     };
     const pendingBanner = pendingBannerStatus ? {
-        icon: ({ waitingNetwork: 'cloud-off', failed: 'error-outline', needsModel: 'smartphone', awaitingNote: 'notes', queued: 'schedule' } as const)[pendingBannerStatus],
+        icon: ({ waitingNetwork: 'cloud-off', failed: 'error-outline', needsModel: 'smartphone', awaitingNote: 'notes', audioOnly: 'mic-none', queued: 'schedule' } as const)[pendingBannerStatus],
         text: {
             waitingNetwork: t('recordingStatus.note.waitingNetwork', 'Waiting for network. The recording is saved on this phone; its text will appear once you’re online.'),
             failed: t('recordingStatus.note.failed', 'Couldn’t transcribe. The recording is saved on this phone; nothing is lost.'),
             needsModel: t('recordingStatus.note.needsModel', 'The recording is saved. This note is transcribed only on this phone: download the speech model to get its text.'),
             queued: t('recordingStatus.note.queued', 'The recording is saved. Its text isn’t ready yet.'),
             awaitingNote: t('recordingStatus.note.awaitingNote', 'The text of the recording is ready but hasn’t been added yet. Tap Retry to add it.'),
+            audioOnly: t('recordingStatus.note.audioOnly', 'The recording is saved on this phone without text: nothing was sent to the cloud. You can transcribe it here on the phone or allow cloud AI.'),
         }[pendingBannerStatus],
         retry: pendingBannerStatus === 'failed' || pendingBannerStatus === 'queued' || pendingBannerStatus === 'awaitingNote',
         // The cloud failed, the phone can do it: offered unless it already tried there.
-        onDevice: LOCAL_WHISPER_ENABLED && pendingBannerStatus === 'failed' && speechModel.ready && !speechModel.activeNow && !onDeviceOnlyHere,
-        download: LOCAL_WHISPER_ENABLED && pendingBannerStatus === 'needsModel' && !editorOffline,
+        onDevice: LOCAL_WHISPER_ENABLED && speechModel.ready && !onDeviceOnlyHere && (
+            (pendingBannerStatus === 'failed' && !speechModel.activeNow) || pendingBannerStatus === 'audioOnly'),
+        download: LOCAL_WHISPER_ENABLED && !editorOffline && (
+            pendingBannerStatus === 'needsModel' || (pendingBannerStatus === 'audioOnly' && !speechModel.ready)),
+        // Kept from the cloud: asking again shows the usual "Allow cloud AI?".
+        allowCloud: pendingBannerStatus === 'audioOnly' && !onDeviceOnlyHere,
     } : null;
 
     const editorHeader = useMemo(() => (
@@ -8252,7 +8347,7 @@ export const NoteEditScreen = () => {
                         <MaterialIcons name={pendingBanner.icon} size={18} color={colors.textSecondary} />
                         <Text style={[styles.noSpeechText, styles.pendingText]}>{pendingBanner.text}</Text>
                     </View>
-                    {(pendingBanner.retry || pendingBanner.onDevice || pendingBanner.download) && (
+                    {(pendingBanner.retry || pendingBanner.onDevice || pendingBanner.download || pendingBanner.allowCloud) && (
                         <View style={styles.noSpeechActions}>
                             {pendingBanner.retry && (
                                 <TouchableOpacity
@@ -8282,6 +8377,16 @@ export const NoteEditScreen = () => {
                                 >
                                     <MaterialIcons name="download" size={20} color={colors.primary} />
                                     <Text style={styles.noSpeechButtonText}>{t('edit.protected.modelDownload', 'Download model')}</Text>
+                                </TouchableOpacity>
+                            )}
+                            {pendingBanner.allowCloud && (
+                                <TouchableOpacity
+                                    onPress={() => pendingActionsRef.current.retry()}
+                                    style={styles.noSpeechButton}
+                                    accessibilityRole="button"
+                                >
+                                    <MaterialIcons name="cloud-upload" size={20} color={colors.primary} />
+                                    <Text style={styles.noSpeechButtonText}>{t('cloudAIConsent.allow', 'Allow cloud AI')}</Text>
                                 </TouchableOpacity>
                             )}
                         </View>
