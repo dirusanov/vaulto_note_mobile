@@ -47,6 +47,7 @@ function transcriptionService(state) {
     },
     '../utils/featureFlags': { LOCAL_WHISPER_ENABLED: true },
     '../utils/whisperText': { stripWhisperHallucinations: (text) => text, toWhisperLanguages: () => [] },
+    '../utils/checklistCleanup': load('src/utils/checklistCleanup.ts'),
     'expo-localization': { getLocales: () => [] },
     '../utils/openaiCompat': { buildOpenAICompatibleUrl: (base, route) => base + route }, '../utils/richContent': {},
     '../utils/uuid': { generateUUID: async () => 'qa-request' },
@@ -180,6 +181,7 @@ test('the agent shown at the mic is the agent that decides (every combination)',
                 './effectiveProvider': { isLocalLLMReady: async () => ready },
                 './LocalLLMService': { getSelectedLocalLLMModel: async () => ({ key: model }) },
                 '../utils/voiceCommand': voiceCommand,
+                '../utils/checklistCleanup': load('src/utils/checklistCleanup.ts'),
               });
               const real = await resolveVoiceAgentRoute({ signedIn, protectedNote });
               const shown = micRoute.pickVoiceAgentRoute({
@@ -348,6 +350,7 @@ function deviceAgent(model) {
       generateWithLocalLLM: async (prompt) => { calls.model++; return JSON.stringify(model(prompt)); },
     },
     '../utils/voiceCommand': voiceCommand,
+    '../utils/checklistCleanup': load('src/utils/checklistCleanup.ts'),
   }, { JSON, Array, Set, Date });
   return { agent, calls };
 }

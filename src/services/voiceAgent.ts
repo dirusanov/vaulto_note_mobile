@@ -4,6 +4,7 @@ import { isLocalLLMReady } from './effectiveProvider';
 import { generateWithLocalLLM, getSelectedLocalLLMModel } from './LocalLLMService';
 import type { VoiceNoteResult } from './TranscriptionService';
 import { DEVICE_COMMAND_MAX_WORDS, isDeviceCommandCandidate } from '../utils/voiceCommand';
+import { dedupeChecklistItems } from '../utils/checklistCleanup';
 
 /**
  * The voice agent has no switch: every recording is understood as either plain
@@ -79,6 +80,7 @@ const INSTRUCTION = [
     '',
     'items (checklist or list only): the items, short, in the original language, taken from the transcript;',
     'if the transcript names no items ("make this a checklist"), take them from the current note. Never invent items. Otherwise [].',
+    'Each item only once; no categories or related items that were not said (for "buy milk" the items are just ["milk"]).',
     'title (rename only): the exact new title, without quotes. Otherwise "".',
     'note_title: a short title for the whole note after this change, 2 to 5 words, in the note\'s language,',
     'describing its topic (e.g. "Покупки", "Встреча с Андреем"). Never a command phrase.',
@@ -158,7 +160,7 @@ export const processVoiceNoteOnDevice = async (
     }
 
     if (data.intent === 'checklist' || data.intent === 'list') {
-        const items = groundedItems(data.items, `${text}\n${currentContent}`);
+        const items = dedupeChecklistItems(groundedItems(data.items, `${text}\n${currentContent}`));
         if (items.length === 0) return base;
         const todo = data.intent === 'checklist';
         return {

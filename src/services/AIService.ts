@@ -4,6 +4,7 @@ import { API_URL } from '../utils/env';
 import { getOpenAIApiKey, getOpenAIBaseUrl, getOpenAIModel } from '../utils/storage';
 import { buildOpenAICompatibleUrl, DEFAULT_OPENAI_BASE_URL, modelSupportsTemperature } from '../utils/openaiCompat';
 import { generateUUID } from '../utils/uuid';
+import { cleanChecklistMarkdown } from '../utils/checklistCleanup';
 import {
     clearAiLimit,
     isAiLimitKnown,
@@ -92,6 +93,7 @@ export const DEFAULT_IMPROVEMENT_OPTIONS: AIImprovementOption[] = [
         prompt: [
             'Turn the following note into a task checklist in Markdown: one "- [ ] " line per task, short and actionable, in the language of the note.',
             'Keep every task, name, amount, place and date from the note exactly; do not invent tasks or details. Tasks the note already marks as done become "- [x] ".',
+            'Each item appears only once, even when the note repeats it. Use only what is in the note: do not add categories, generic items or related things it does not mention (for "buy milk" write just "- [ ] Buy milk").',
             'Use a short heading above a group only when the note has clearly separate topics. Return only the checklist.',
             'Text: {text}',
         ].join(' '),
@@ -227,7 +229,19 @@ const LOCAL_GRAMMAR_INSTRUCTION = [
 const localOutputTokens = (input: string): number =>
     Math.max(384, Math.min(1792, Math.ceil(input.length / 3) + 192));
 
+/**
+ * Built-in Checklist answers are made from the note, so repeats and items the
+ * note never mentions are removed (checklistCleanup), whichever model answered.
+ */
 export async function improveText(text: string, option: AIImprovementOption): Promise<string> {
+    const answer = await requestImprovement(text, option);
+    if (option?.id === 'checklist' && !option.isCustom) {
+        return cleanChecklistMarkdown(answer, { mode: 'fromText', source: text });
+    }
+    return answer;
+}
+
+async function requestImprovement(text: string, option: AIImprovementOption): Promise<string> {
     if (!option) throw new Error('Invalid option');
 
     const provider = await getEffectiveAIProvider();
