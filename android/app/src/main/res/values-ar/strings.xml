@@ -8,4 +8,6 @@
   <string name="recording_notification_title">Vaulto يسجّل الآن</string>
   <string name="recording_notification_text">انقر للعودة إلى التسجيل</string>
   <string name="recording_notification_channel">التسجيل</string>
+  <string name="shortcut_ink_short">بخط اليد</string>
+  <string name="shortcut_ink_long">ملاحظة بخط اليد</string>
 </resources>

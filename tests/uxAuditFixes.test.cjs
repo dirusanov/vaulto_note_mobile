@@ -130,3 +130,27 @@ test('recovery-key copy no longer promises that a new phone opens the notes by i
     // Sign-out: a device backup is a possibility, not a promise.
     assert.doesNotMatch(en.ui.saveRecoveryFirst, /the key is restored/);
 });
+
+test('the handwritten-note entry, the drawing AI hint and the on-device line exist in every locale', () => {
+    const keys = ['a11y.newHandwrittenNote', 'drawing.aiHint', 'drawing.ai.onDevice'];
+    for (const lang of LOCALES) {
+        for (const key of keys) {
+            const value = get(locales[lang], key);
+            assert.strictEqual(typeof value, 'string', `${lang} ${key}`);
+            assert.ok(value.trim().length > 0, `${lang} ${key}`);
+        }
+        // The hint names the same button the header shows.
+        assert.match(get(locales[lang], 'drawing.aiHint'), /✨/, lang);
+    }
+    // The launcher shortcut has its labels in every Android locale too.
+    const res = path.join(__dirname, '../android/app/src/main/res');
+    for (const lang of LOCALES) {
+        const dir = lang === 'en' ? 'values' : `values-${lang}`;
+        const xml = fs.readFileSync(path.join(res, dir, 'strings.xml'), 'utf8');
+        for (const name of ['shortcut_ink_short', 'shortcut_ink_long']) {
+            assert.match(xml, new RegExp(`<string name="${name}">[^<]+</string>`), `${dir} ${name}`);
+        }
+    }
+    const shortcuts = fs.readFileSync(path.join(res, 'xml/shortcuts.xml'), 'utf8');
+    assert.match(shortcuts, /android:data="vaultonote:\/\/ink"/);
+});

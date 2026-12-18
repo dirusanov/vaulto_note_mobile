@@ -34,7 +34,7 @@ import { InkImage, InkText } from './ink';
 import { DrawingAction, DrawingState, EMPTY_SELECTION, EraseMode, Selection, SelectionTransform, drawingReducer, emptyContent, initialDrawingState, selectInLasso } from './drawingModel';
 import { INK_COLORS, INK_DEFAULT_COLOR, INK_TEXT_LINE_HEIGHT, INK_TOOL_ORDER, INK_TOOLS, InkStroke, InkTool, invertedInkColor, invertsInDark } from './ink';
 import { DEFAULT_PAPER, PAPER_LAYOUTS, PAPER_PATTERNS, PaperStyle, isDarkPaper } from './paper';
-import { StoredDrawingPrefs, loadDrawingPrefs, saveDrawingPrefs } from './drawingPrefs';
+import { StoredDrawingPrefs, getInkAiHintSeen, loadDrawingPrefs, markStylusSeenEver, saveDrawingPrefs, setInkAiHintSeen } from './drawingPrefs';
 import { PaperPicker } from './PaperPicker';
 import { pushRecentColor } from './colorMath';
 import { measureText } from './textLayout';
@@ -43,6 +43,7 @@ import { ensureModel, recognitionAvailable, recognizeDrawing, recognizeLines } f
 import { appAlert } from '../components/AppAlert';
 import { getErrorMessage } from '../utils/errorMessage';
 import { UsageLimitError } from '../utils/aiLimitState';
+import { isOnDeviceAI } from '../services/AIService';
 import { InkAssistantSheet } from './InkAssistantSheet';
 import { useInkAssistant } from './useInkAssistant';
 
@@ -868,6 +869,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
             if (!seen) {
                 // First pen contact: switch to pen-only drawing (palm rejection).
                 setStylusOnly(true);
+                markStylusSeenEver();
             }
             return true;
         });
@@ -1364,7 +1366,45 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         closePopover();
         setListening(false);
         setAiOpen(true);
+        dismissAiHint();
     };
+
+    // Once, on the first drawing where the assistant can change the page: how
+    // to use it. Without this the ✨ button is easy to miss entirely.
+    const [aiHint, setAiHint] = useState(false);
+    useEffect(() => {
+        if (!open || aiOnDeviceOnly) return;
+        let cancelled = false;
+        void getInkAiHintSeen().then((seen) => {
+            if (!cancelled && !seen) setAiHint(true);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, aiOnDeviceOnly]);
+    const dismissAiHint = () => {
+        if (!aiHint) return;
+        setAiHint(false);
+        void setInkAiHintSeen();
+    };
+
+    // The phone's own model reads the handwriting but cannot change the page;
+    // the panel says so instead of quietly not drawing.
+    const [aiOnDevice, setAiOnDevice] = useState(!!aiOnDeviceOnly);
+    useEffect(() => {
+        if (!open) return;
+        if (aiOnDeviceOnly) {
+            setAiOnDevice(true);
+            return;
+        }
+        let cancelled = false;
+        void isOnDeviceAI().then((local) => {
+            if (!cancelled) setAiOnDevice(local);
+        }).catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [open, aiOnDeviceOnly]);
 
     const inputAndPaperButtons = (
         <>
@@ -1625,6 +1665,24 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 </ScrollView>
                             </View>
                         )}
+                        {/* Above the canvas, not over it: the native ink layer takes touches there. */}
+                        {aiHint && !aiOpen && (
+                            <View style={[styles.aiHint, { borderBottomColor: colors.border }]}>
+                                <MaterialCommunityIcons name="creation" size={20} color={colors.primary} />
+                                <Text style={[styles.aiHintText, { color: colors.text }]}>
+                                    {t('drawing.aiHint', 'Circle your writing with the lasso and tap ✨: AI solves, checks, tidies up or translates it.')}
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={dismissAiHint}
+                                    style={styles.aiHintClose}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('a11y.close', 'Close')}
+                                    hitSlop={8}
+                                >
+                                    <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                            </View>
+                        )}
                         <View ref={canvasAreaRef} style={styles.root} collapsable={false}>
                             <DrawingCanvas
                                 ref={attachCanvas}
@@ -1705,6 +1763,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                     onClose={() => setAiOpen(false)}
                                     canTakeBack={assistant.canTakeBack}
                                     onTakeBack={assistant.takeBack}
+                                    onDevice={aiOnDevice}
                                     autoListen
                                 />
                             )}
@@ -1801,6 +1860,17 @@ const styles = createStyles(() => ({
         backgroundColor: 'rgba(0,0,0,0.72)',
     },
     tipText: { color: '#FFFFFF', fontSize: 14, fontWeight: '500', textAlign: 'center' },
+    aiHint: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingStart: 14,
+        paddingEnd: 6,
+        paddingVertical: 6,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    aiHintText: { flex: 1, fontSize: 14, lineHeight: 19 },
+    aiHintClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     modeButton: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, borderRadius: 12, paddingHorizontal: 10 },
     modeText: { fontSize: 14, fontWeight: '600' },
     sizeButton: { width: 36, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

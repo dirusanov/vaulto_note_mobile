@@ -1194,7 +1194,8 @@
     "quote": "Citação",
     "hideKeyboard": "Ocultar teclado",
     "dictateInstruction": "Ditar a instrução",
-    "tapToDismiss": "Toque para fechar"
+    "tapToDismiss": "Toque para fechar",
+    "newHandwrittenNote": "Nota à mão"
   },
   "ask": {
     "title": "Pergunte às suas notas",
@@ -1537,6 +1538,7 @@
       "pagesHint": "Página por página, como um caderno",
       "canvasHint": "Infinita em todas as direções"
     },
+    "aiHint": "Circule o que escreveu com o laço e toque em ✨: a IA resolve, confere, organiza ou traduz.",
     "ai": {
       "open": "Perguntar à IA sobre a página",
       "scopeSelection": "Sobre a seleção",
@@ -1567,7 +1569,8 @@
         "read": "Passe para texto"
       },
       "needsAccount": "Entre na sua conta para usar a IA nos desenhos. Sem conta, ela só funciona com um modelo baixado em Configurações.",
-      "needsModel": "Esta nota fica no dispositivo, então a IA também roda aqui. Baixe o modelo em Configurações."
+      "needsModel": "Esta nota fica no dispositivo, então a IA também roda aqui. Baixe o modelo em Configurações.",
+      "onDevice": "No dispositivo: leio a escrita à mão, mas não posso desenhar."
     }
   },
   "listen": {

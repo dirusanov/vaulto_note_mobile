@@ -6,6 +6,9 @@
 - After a first real voice note, the list offers once to put the record button on the home screen or in Quick Settings.
 - After four notes on two different days, Google Play may show its rating card (at most once in 120 days).
 - Turning on "Work without internet" also offers transcription alone (about 190 MB) next to the full download.
+- Handwritten note in one tap: long-press the app icon → "Handwritten note", or the pen button in the list's bottom bar on tablets (and on phones once a pen has been used). It opens a new note on a blank page.
+- The first drawing explains the AI button once: circle the writing with the lasso and tap ✨ to solve, check, tidy up or translate it.
+- In a protected or on-device note the drawing assistant says up front that it reads the handwriting but cannot draw, and leaves out the requests it cannot do.
 
 ### Fixed
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".

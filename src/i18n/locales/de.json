@@ -1191,7 +1191,8 @@
     "quote": "Zitat",
     "hideKeyboard": "Tastatur ausblenden",
     "dictateInstruction": "Anweisung sprechen",
-    "tapToDismiss": "Zum Schließen tippen"
+    "tapToDismiss": "Zum Schließen tippen",
+    "newHandwrittenNote": "Handschriftliche Notiz"
   },
   "ask": {
     "title": "Notizen fragen",
@@ -1530,6 +1531,7 @@
       "pagesHint": "Seite für Seite, wie ein Heft",
       "canvasHint": "Endlos in alle Richtungen"
     },
+    "aiHint": "Kreise das Geschriebene mit dem Lasso ein und tippe auf ✨: Die KI löst, prüft, ordnet oder übersetzt es.",
     "ai": {
       "open": "KI zur Seite fragen",
       "scopeSelection": "Zur Auswahl",
@@ -1560,7 +1562,8 @@
         "read": "Als Text abtippen"
       },
       "needsAccount": "Melde dich an, um KI in Zeichnungen zu nutzen. Ohne Konto geht es nur mit einem in den Einstellungen geladenen Modell.",
-      "needsModel": "Diese Notiz bleibt auf dem Gerät, also läuft auch die KI hier. Lade das Gerätemodell in den Einstellungen."
+      "needsModel": "Diese Notiz bleibt auf dem Gerät, also läuft auch die KI hier. Lade das Gerätemodell in den Einstellungen.",
+      "onDevice": "Auf dem Gerät: Ich lese die Handschrift, kann aber nicht zeichnen."
     }
   },
   "listen": {

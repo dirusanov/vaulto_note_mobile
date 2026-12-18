@@ -8,4 +8,6 @@
   <string name="recording_notification_title">Vaulto रिकॉर्ड कर रहा है</string>
   <string name="recording_notification_text">रिकॉर्डिंग पर लौटने के लिए टैप करें</string>
   <string name="recording_notification_channel">रिकॉर्डिंग</string>
+  <string name="shortcut_ink_short">हस्तलेख</string>
+  <string name="shortcut_ink_long">हाथ से लिखा नोट</string>
 </resources>

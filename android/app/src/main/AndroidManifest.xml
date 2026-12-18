@@ -61,6 +61,8 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="exp+vaulto-note-mobile"/>
       </intent-filter>
+      <!-- Launcher shortcuts (long-press the icon): a handwritten note. -->
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
     </activity>
     <service
         android:name="expo.modules.audio.service.AudioRecordingService"

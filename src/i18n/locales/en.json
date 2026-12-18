@@ -1193,7 +1193,8 @@
     "quote": "Quote",
     "hideKeyboard": "Hide keyboard",
     "dictateInstruction": "Say the instruction",
-    "tapToDismiss": "Tap to dismiss"
+    "tapToDismiss": "Tap to dismiss",
+    "newHandwrittenNote": "Handwritten note"
   },
   "ask": {
     "title": "Ask your notes",
@@ -1532,6 +1533,7 @@
       "pagesHint": "Page by page, like a notebook",
       "canvasHint": "Endless in every direction"
     },
+    "aiHint": "Circle your writing with the lasso and tap ✨: AI solves, checks, tidies up or translates it.",
     "ai": {
       "open": "Ask AI about the page",
       "scopeSelection": "About the selection",
@@ -1562,7 +1564,8 @@
         "read": "Type out what is written"
       },
       "needsAccount": "Sign in to use AI on drawings. Without an account it works only with a model downloaded in Settings.",
-      "needsModel": "This note stays on the device, so AI runs here too. Download the on-device model in Settings."
+      "needsModel": "This note stays on the device, so AI runs here too. Download the on-device model in Settings.",
+      "onDevice": "On the device: I read the handwriting but cannot draw."
     }
   },
   "listen": {

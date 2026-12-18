@@ -15,6 +15,8 @@ export type RootStackParamList = {
         sharedText?: string;
         /** Created from the list filtered by this tag: the note gets it when the user leaves it. */
         initialTag?: string;
+        /** "Handwritten note": a new note that opens straight on a blank drawing. */
+        initialDrawing?: boolean;
     };
     /** section: scroll to that group on open (the AI sign-in prompt links to Voice & AI). */
     Settings: { section?: 'voice' } | undefined;

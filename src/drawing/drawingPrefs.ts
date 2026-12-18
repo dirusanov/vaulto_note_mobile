@@ -29,3 +29,39 @@ export const saveDrawingPrefs = (prefs: StoredDrawingPrefs): void => {
         AsyncStorage.setItem(PREFS_KEY, JSON.stringify(prefs)).catch(() => {});
     }, 400);
 };
+
+const AI_HINT_SEEN_KEY = 'vaulto_drawing_ai_hint_seen_v1';
+const STYLUS_SEEN_KEY = 'vaulto_drawing_stylus_seen_v1';
+
+/** One-time "circle it with the lasso and tap ✨" hint on the first drawing. */
+export const getInkAiHintSeen = async (): Promise<boolean> => {
+    try {
+        return (await AsyncStorage.getItem(AI_HINT_SEEN_KEY)) === '1';
+    } catch {
+        return true;
+    }
+};
+
+export const setInkAiHintSeen = async (): Promise<void> => {
+    try {
+        await AsyncStorage.setItem(AI_HINT_SEEN_KEY, '1');
+    } catch {
+        // The hint may simply show once more.
+    }
+};
+
+/**
+ * A pen has touched a drawing on this device at least once: the notes list
+ * then offers a handwritten note next to the other ways to start one.
+ */
+export const getStylusSeenEver = async (): Promise<boolean> => {
+    try {
+        return (await AsyncStorage.getItem(STYLUS_SEEN_KEY)) === '1';
+    } catch {
+        return false;
+    }
+};
+
+export const markStylusSeenEver = (): void => {
+    AsyncStorage.setItem(STYLUS_SEEN_KEY, '1').catch(() => {});
+};

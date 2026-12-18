@@ -867,7 +867,8 @@ export const NoteEditScreen = () => {
     // empties them (a blank first step there is a loading artefact).
     const loadedWithTextRef = useRef<Set<string>>(new Set());
     // "New note" from the list: open ready to type, not in reading mode.
-    const opensAsBlankNoteRef = useRef(!routeNoteId && !route.params?.initialRecording);
+    // A handwritten note opens on the drawing instead: no keyboard behind it.
+    const opensAsBlankNoteRef = useRef(!routeNoteId && !route.params?.initialRecording && !route.params?.initialDrawing);
     const initialTagRef = useRef<string | null>(!routeNoteId ? route.params?.initialTag ?? null : null);
     /** Tags the AI suggested while the user was typing, written when the note is left. */
     const pendingAutoTagsRef = useRef<string[]>([]);
@@ -7440,6 +7441,13 @@ export const NoteEditScreen = () => {
             updateRouteParamsIfCurrent({ initialRecording: undefined, initialTranscribe: undefined, initialDictateOnly: undefined });
         }
     }, [handleRecordingFinish, route.params?.initialRecording, route.params?.initialTranscribe, route.params?.initialDictateOnly, updateRouteParamsIfCurrent]);
+
+    // "Handwritten note" (list, launcher shortcut): the blank drawing opens at once.
+    useEffect(() => {
+        if (!route.params?.initialDrawing || !DRAWING_ENABLED || editMode !== 'visual') return;
+        updateRouteParamsIfCurrent({ initialDrawing: undefined });
+        void handleNewDrawing();
+    }, [editMode, handleNewDrawing, route.params?.initialDrawing, updateRouteParamsIfCurrent]);
 
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';

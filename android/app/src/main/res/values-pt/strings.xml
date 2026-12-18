@@ -8,4 +8,6 @@
   <string name="recording_notification_title">O Vaulto está gravando</string>
   <string name="recording_notification_text">Toque para voltar à gravação</string>
   <string name="recording_notification_channel">Gravação</string>
+  <string name="shortcut_ink_short">À mão</string>
+  <string name="shortcut_ink_long">Nota à mão</string>
 </resources>
