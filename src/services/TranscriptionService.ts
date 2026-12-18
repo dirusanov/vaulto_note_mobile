@@ -546,9 +546,22 @@ const formatAgentRequestError = (error: unknown): string => {
  * off, the files stay but recordings go to the server only (protected notes,
  * which never leave the phone, still use the model).
  */
-async function isLocalSpeechReady(): Promise<boolean> {
+export async function isLocalSpeechReady(): Promise<boolean> {
     if (!LOCAL_WHISPER_ENABLED || Platform.OS === 'web') return false;
     if (!(await getLocalModelsEnabled())) return false;
+    try {
+        return (await getLocalWhisperModelStatus()).isDownloaded;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * The speech model's file is on the phone (whether local models are switched on
+ * or not): what "Transcribe on this phone" and protected notes need.
+ */
+export async function isLocalSpeechModelDownloaded(): Promise<boolean> {
+    if (!LOCAL_WHISPER_ENABLED || Platform.OS === 'web') return false;
     try {
         return (await getLocalWhisperModelStatus()).isDownloaded;
     } catch {
@@ -622,12 +635,18 @@ async function transcribeAudioOnce(
          * person's choice, not something to start on its own).
          */
         cloudOnly?: boolean;
+        /**
+         * Started by the app on its own (the background retry): the phone's
+         * model is used only when idle and gives way to anything else that
+         * wants it (the result's error is then LOCAL_WHISPER_YIELDED).
+         */
+        background?: boolean;
     } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
     const local = () => {
         options.onMode?.('device');
-        return transcribeViaLocalWhisper(audioUri, selectedLanguage);
+        return transcribeViaLocalWhisper(audioUri, selectedLanguage, !!options.background);
     };
     const localReadyForFallback = async () => !options.cloudOnly && await isLocalSpeechReady();
     if (options.cloudOnly && (options.onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive())) {
@@ -795,14 +814,15 @@ const WAV_BYTES_PER_MS = 32;
  * (Android) so leaving the app does not get the work killed or frozen. Covers the
  * conversion to WAV too, which alone takes a while on a slow phone.
  */
-function transcribeViaLocalWhisper(audioUri: string, language?: string): Promise<TranscriptionResult> {
-    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress));
+function transcribeViaLocalWhisper(audioUri: string, language?: string, background = false): Promise<TranscriptionResult> {
+    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress, background));
 }
 
 async function transcribeViaLocalWhisperInner(
     audioUri: string,
     language: string | undefined,
     onProgress: (percent: number) => void,
+    background: boolean,
 ): Promise<TranscriptionResult> {
     let preparedAudioUri: string | null = null;
     try {
@@ -830,6 +850,7 @@ async function transcribeViaLocalWhisperInner(
             language: resolvedLanguage,
             userLanguages: deviceSpeechLanguages(),
             onProgress,
+            ...(background ? { background: true } : {}),
         });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {

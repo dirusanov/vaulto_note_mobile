@@ -15,8 +15,15 @@ const {
     pendingEntryAction,
     commitTranscript,
     backgroundMayWriteNote,
+    backgroundInsertsDirectly,
+    backgroundTranscriptionRoute,
+    deviceAttemptAllowed,
+    yieldedBackoff,
     BACKGROUND_RETRY_DELAYS_MS,
+    BACKGROUND_YIELD_PAUSE_MS,
+    MAX_INTERRUPTED_DEVICE_ATTEMPTS,
 } = require('../.test-build/pendingRetry/pendingRetryPlan.js');
+const { createWhisperPriority } = require('../.test-build/pendingRetry/whisperPriority.js');
 const { createKeyedQueue, updateFromLatest, ReentrantNoteWriteError } = require('../.test-build/pendingRetry/noteWriteQueue.js');
 
 const job = (patch = {}) => ({ noteId: 'n1', recordingId: 'r1', variantId: 'original', ...patch });
@@ -38,10 +45,106 @@ test('only recordings that waited for the network (or were never tried) go on th
     assert.equal(isBackgroundRetryable(job({ failure: 'error' })), false);
 });
 
-test('meetings and recordings meant for another version are left to the note', () => {
+test('meetings are left to the note; a recording for another version is transcribed, the note inserts it', () => {
     assert.equal(isBackgroundRetryable(job({ segments: ['a', 'b'] })), false);
     assert.equal(isBackgroundRetryable(job({ segments: [] })), true);
-    assert.equal(isBackgroundRetryable(job({ variantId: 'imp-1' })), false);
+    assert.equal(isBackgroundRetryable(job({ variantId: 'imp-1' })), true);
+    assert.equal(backgroundInsertsDirectly(job()), true);
+    assert.equal(backgroundInsertsDirectly(job({ variantId: 'imp-1' })), false);
+});
+
+const routeState = (patch = {}) => ({
+    onDeviceSetting: false, protectedNote: false, provider: 'vaulto_ai',
+    modelDownloaded: false, localSpeechReady: false, offline: false, ...patch,
+});
+
+test('route: the cloud by default, nothing offline without the model', () => {
+    assert.equal(backgroundTranscriptionRoute(routeState()), 'cloud');
+    assert.equal(backgroundTranscriptionRoute(routeState({ provider: 'openai' })), 'cloud');
+    assert.equal(backgroundTranscriptionRoute(routeState({ offline: true })), null);
+    // A downloaded model alone does not move a cloud user to the phone while online.
+    assert.equal(backgroundTranscriptionRoute(routeState({ modelDownloaded: true, localSpeechReady: true })), 'cloud');
+    // Offline with the model ready: the phone, as the note does.
+    assert.equal(backgroundTranscriptionRoute(routeState({ offline: true, modelDownloaded: true, localSpeechReady: true })), 'device');
+    // Local models switched off: no offline fallback.
+    assert.equal(backgroundTranscriptionRoute(routeState({ offline: true, modelDownloaded: true })), null);
+});
+
+test('route: "on this phone", a local provider and a protected note use the phone, never the cloud', () => {
+    for (const patch of [{ onDeviceSetting: true }, { protectedNote: true }, { provider: 'local_whisper' }, { provider: 'local_llm' }, { provider: 'local' }]) {
+        for (const offline of [false, true]) {
+            assert.equal(backgroundTranscriptionRoute(routeState({ ...patch, offline, modelDownloaded: true })), 'device', JSON.stringify(patch));
+            // No model: waits for the person (the note asks for the download), never an upload.
+            assert.equal(backgroundTranscriptionRoute(routeState({ ...patch, offline })), null, JSON.stringify(patch));
+        }
+    }
+    // Local models switched off do not send a phone-only recording to the cloud.
+    assert.equal(backgroundTranscriptionRoute(routeState({ onDeviceSetting: true, modelDownloaded: true, localSpeechReady: false })), 'device');
+});
+
+test('a run on the phone that died with the app is tried again a limited number of times', () => {
+    assert.equal(deviceAttemptAllowed(undefined), true);
+    assert.equal(deviceAttemptAllowed(0), true);
+    assert.equal(deviceAttemptAllowed(MAX_INTERRUPTED_DEVICE_ATTEMPTS - 1), true);
+    assert.equal(deviceAttemptAllowed(MAX_INTERRUPTED_DEVICE_ATTEMPTS), false);
+});
+
+test('giving the model to the person is a short pause, not a growing one', () => {
+    const after = yieldedBackoff({ attempts: 3, nextAt: 0 }, 1000);
+    assert.deepEqual(after, { attempts: 3, nextAt: 1000 + BACKGROUND_YIELD_PAUSE_MS });
+    assert.deepEqual(yieldedBackoff(undefined, 0), { attempts: 0, nextAt: BACKGROUND_YIELD_PAUSE_MS });
+    // It still wakes the pass.
+    assert.equal(nextWakeDelay([job()], new Map([['r1', yieldedBackoff(undefined, 0)]]), 0), BACKGROUND_YIELD_PAUSE_MS);
+});
+
+test('whisper priority: a background job starts only on an idle model', () => {
+    const priority = createWhisperPriority();
+    const end = priority.beginForeground();
+    assert.equal(priority.beginBackground(), null);
+    end();
+    end();
+    const ticket = priority.beginBackground();
+    assert.ok(ticket);
+    assert.equal(priority.beginBackground(), null, 'one background job at a time');
+    assert.equal(priority.busy(), true);
+    ticket.end();
+    assert.equal(priority.busy(), false);
+});
+
+test('whisper priority: the person\'s job stops a running background one', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    let stops = 0;
+    ticket.setStop(() => { stops += 1; });
+    const endForeground = priority.beginForeground();
+    assert.equal(ticket.yielded(), true);
+    assert.equal(stops, 1);
+    // A second arrival does not stop it twice.
+    const endSecond = priority.beginForeground();
+    assert.equal(stops, 1);
+    let gone = false;
+    const waiting = priority.yieldBackground().then(() => { gone = true; });
+    await Promise.resolve();
+    assert.equal(gone, false, 'waits until the background job is really gone');
+    ticket.end();
+    await waiting;
+    assert.equal(gone, true);
+    endForeground();
+    endSecond();
+    assert.equal(priority.busy(), false);
+});
+
+test('whisper priority: asked to give way before Whisper started, the stop runs as soon as it is set', () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    const end = priority.beginForeground();
+    let stops = 0;
+    ticket.setStop(() => { stops += 1; throw new Error('already finished'); });
+    assert.equal(stops, 1);
+    ticket.setStop(null);
+    ticket.end();
+    end();
+    assert.equal(priority.busy(), false);
 });
 
 test('selection skips busy recordings, open notes, paused and skipped ones, keeps queue order', () => {
@@ -341,6 +444,17 @@ test('the background never sends audio for, nor writes into, a note this phone c
     for (const patch of [{ deleted: true }, { locked: true }, { is_protected: true }, { privacy: 'hidden' }]) {
         assert.equal(await backgroundMayWriteNote({ ...readable, ...patch }, allowed), false, JSON.stringify(patch));
     }
+    // On the phone: protected and private notes are fine (nothing leaves it, no "allow AI" asked)…
+    let askedOnDevice = 0;
+    const deniedOnDevice = async () => { askedOnDevice += 1; return false; };
+    assert.equal(await backgroundMayWriteNote({ ...readable, is_protected: true }, deniedOnDevice, 'device'), true);
+    assert.equal(await backgroundMayWriteNote({ ...readable, storage_scope: 'local_only' }, deniedOnDevice, 'device'), true);
+    assert.equal(askedOnDevice, 0);
+    // …never deleted, locked, hidden or unreadable ones.
+    for (const patch of [{ deleted: true }, { locked: true }, { privacy: 'hidden' }, { content: '[Encrypted]' }]) {
+        assert.equal(await backgroundMayWriteNote({ ...readable, ...patch }, allowed, 'device'), false, JSON.stringify(patch));
+    }
+    assert.equal(await backgroundMayWriteNote(null, allowed, 'device'), false);
     assert.equal(await backgroundMayWriteNote(null, allowed), false);
     let asked = 0;
     const denied = async () => { asked += 1; return false; };

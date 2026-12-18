@@ -153,6 +153,8 @@ function transcription(options = {}) {
       prepareAudioForLocalWhisper: async (uri) => (state.converted ? 'file://converted.wav' : uri),
       transcribeWithLocalWhisperTimed: async (_uri, options) => {
         calls.local++;
+        calls.background = [...(calls.background || []), !!options?.background];
+        if (state.localYields) throw Error('local_whisper_yielded');
         options?.onProgress?.(50);
         if (state.localThrows) throw Error('whisper crashed');
         return { text: 'Local transcript', segments: [{ text: 'Local transcript', start: 0, end: 1.2 }] };
@@ -269,6 +271,26 @@ test('protected audio never falls back to the cloud, including when no model is 
     assert.equal(calls.local, downloaded ? 1 : 0);
     if (!downloaded) assert.equal(result.error, service.ON_DEVICE_MODEL_REQUIRED);
   }
+});
+test('the background retry on the phone: the note\'s Whisper path, marked as background, never an upload', async () => {
+  for (const patch of [{ privateMode: true }, { provider: 'local' }, { offline: true }, {}]) {
+    const { service, calls } = transcription({ downloaded: true, ...patch });
+    const result = await service.transcribeAudio('file://fictional.m4a', undefined, { onDeviceOnly: true, background: true, allowConsentPrompt: false, idempotencyKey: 'rec-1' });
+    assert.equal(result.success, true, JSON.stringify(patch));
+    assert.equal(calls.cloud, 0);
+    assert.deepEqual(calls.background, [true]);
+    assert.equal(calls.keepAlive.length, 1, 'held like the note\'s own run');
+  }
+  // Giving the model to the person comes back as that error, not as an upload.
+  const yielded = transcription({ downloaded: true, privateMode: true, localYields: true });
+  const result = await yielded.service.transcribeAudio('file://fictional.m4a', undefined, { onDeviceOnly: true, background: true });
+  assert.equal(result.success, false);
+  assert.equal(result.error, 'local_whisper_yielded');
+  assert.equal(yielded.calls.cloud, 0);
+  // The note's own runs are not background ones.
+  const screen = transcription({ downloaded: true, privateMode: true });
+  await screen.service.transcribeAudio('file://fictional.m4a');
+  assert.deepEqual(screen.calls.background, [false]);
 });
 test('phone-only preference never uploads audio when the downloaded model becomes unavailable', async () => {
   for (const provider of ['vaulto_ai', 'openai', 'local']) {

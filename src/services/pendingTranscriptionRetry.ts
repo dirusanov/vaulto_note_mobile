@@ -4,12 +4,21 @@
  * starts, when the network is back and when the app returns to the screen.
  *
  * One recording at a time, with a pause between them and a growing pause after
- * a failure (utils/pendingRetryPlan). Only the cloud, only with the cloud AI
- * permission already given (no dialog from here), never for protected, hidden
- * or unreadable ("[Encrypted]") notes, private notes without "allow AI",
- * "transcribe on this phone", a local AI provider, meetings or recordings
- * meant for another version: those stay for the note. Used-up minutes and a
- * missing model wait for the person.
+ * a failure (utils/pendingRetryPlan). Where, as the note would: the phone's
+ * speech model for "Transcribe on this phone", a local AI provider, a
+ * protected note or no internet with the model ready; the cloud otherwise,
+ * only with the cloud AI permission already given (no dialog from here),
+ * never for a protected note or a private one without "allow AI". Never for
+ * hidden or unreadable ("[Encrypted]") notes, nor meetings: those stay for the
+ * note. Used-up minutes and a missing model wait for the person.
+ *
+ * On the phone (the same conversion and Whisper as the note screen): only
+ * started with the app in front, holding the foreground service from the
+ * start; only on an idle model, and it gives way to anything the person
+ * starts (a recording, dictation, the local AI model: utils/whisperPriority),
+ * the recording then waits a minute. A run that ended with the app (killed,
+ * or out of memory) is tried again at most MAX_INTERRUPTED_DEVICE_ATTEMPTS
+ * times, then left for the person: never a crash at every launch.
  *
  * The words go into the note as the note's own plain-text retry puts them
  * (cleaned, at the end of the original, a title from them if it had none),
@@ -19,8 +28,8 @@
  * account). They are saved with the recording first, so a crash never inserts
  * them twice (utils/pendingRetryPlan commitTranscript).
  *
- * Words that sound like a request for the AI ("make a list of…") are not
- * pasted: the transcript is kept, encrypted, with the queue entry
+ * Words that sound like a request for the AI ("make a list of…"), or meant for
+ * an improved version of the note, are not pasted: the transcript is kept, encrypted, with the queue entry
  * ('awaitingNote', services/handedOffTranscripts) and the note runs it through
  * its AI when opened, without sending the audio again - also after a restart;
  * the background never sends such a recording again. A note open in an editor
@@ -35,6 +44,7 @@
  */
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useAuth } from '../hooks/useAuth';
@@ -57,7 +67,8 @@ import {
     tryLockRecording,
     type PendingTranscription,
 } from './pendingTranscriptions';
-import { ON_DEVICE_MODEL_REQUIRED, transcribeAudio } from './TranscriptionService';
+import { isLocalSpeechModelDownloaded, isLocalSpeechReady, ON_DEVICE_MODEL_REQUIRED, transcribeAudio } from './TranscriptionService';
+import { isLocalWhisperBusy, LOCAL_WHISPER_YIELDED } from './LocalWhisperService';
 import { holdTranscriptionKeepAlive, shouldKeepAliveForRecording } from './transcriptionForeground';
 import { watchTranscriptionForResume } from './transcriptionResume';
 import { resolveVoiceAgentRoute } from './voiceAgent';
@@ -73,7 +84,12 @@ import { timingsFromTranscription } from '../utils/phraseTiming';
 import { looksLikeVoiceCommand } from '../utils/voiceCommand';
 import {
     BACKGROUND_RETRY_GAP_MS,
+    backgroundInsertsDirectly,
     backgroundMayWriteNote,
+    backgroundTranscriptionRoute,
+    deviceAttemptAllowed,
+    yieldedBackoff,
+    type BackgroundRoute,
     classifyAttempt,
     clearOfflineBackoff,
     commitTranscript,
@@ -104,30 +120,92 @@ let wakeTimer: ReturnType<typeof setTimeout> | null = null;
 const inBackground = (): boolean => AppState.currentState === 'background';
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** The settings allow a cloud upload made by the app on its own. */
-const cloudAllowed = async (): Promise<boolean> => {
-    if (await getOnDeviceTranscription()) return false;
-    const provider = await getAIProvider();
-    return provider !== 'local_whisper' && provider !== 'local_llm' && provider !== 'local';
+/** What decides where a recording is transcribed (utils/pendingRetryPlan backgroundTranscriptionRoute). */
+type RouteSettings = {
+    onDeviceSetting: boolean;
+    provider: string;
+    modelDownloaded: boolean;
+    localSpeechReady: boolean;
+    offline: boolean;
 };
+
+const readRouteSettings = async (): Promise<RouteSettings> => ({
+    onDeviceSetting: await getOnDeviceTranscription(),
+    provider: await getAIProvider(),
+    modelDownloaded: await isLocalSpeechModelDownloaded(),
+    localSpeechReady: await isLocalSpeechReady(),
+    offline: await isDeviceOffline(),
+});
+
+const routeFor = (settings: RouteSettings, note: Note | null): BackgroundRoute | null =>
+    backgroundTranscriptionRoute({ ...settings, protectedNote: !!note?.is_protected });
 
 type JobResult = 'done' | 'skip' | 'stop';
 
-/** The background may send this note's audio and put words into it (utils/pendingRetryPlan). */
-const mayWriteNote = (note: Note | null): Promise<boolean> => backgroundMayWriteNote(note, getPrivateAIAllowed);
+/** The background may transcribe this note's audio this way and put words into it (utils/pendingRetryPlan). */
+const mayWriteNote = (note: Note | null, route: BackgroundRoute): Promise<boolean> =>
+    backgroundMayWriteNote(note, getPrivateAIAllowed, route);
+
+/**
+ * Background runs on the phone still going when the app ended: counted from the
+ * start of the run until it ends in the process, so what is left counts runs
+ * the app did not survive.
+ */
+const DEVICE_ATTEMPTS_KEY = 'vaulto_background_device_runs_v1';
+let deviceAttemptWrites: Promise<unknown> = Promise.resolve();
+const updateDeviceAttempts = (change: (runs: Record<string, number>) => void): Promise<void> => {
+    const next = deviceAttemptWrites.then(async () => {
+        const raw = await AsyncStorage.getItem(DEVICE_ATTEMPTS_KEY).catch(() => null);
+        let runs: Record<string, number> = {};
+        try {
+            const parsed: unknown = raw ? JSON.parse(raw) : {};
+            if (parsed && typeof parsed === 'object') runs = parsed as Record<string, number>;
+        } catch {
+            // Unreadable: start over.
+        }
+        change(runs);
+        await AsyncStorage.setItem(DEVICE_ATTEMPTS_KEY, JSON.stringify(runs));
+    });
+    deviceAttemptWrites = next.catch(() => undefined);
+    return next;
+};
+const interruptedDeviceRuns = async (recordingId: string): Promise<number> => {
+    await deviceAttemptWrites;
+    try {
+        const runs = JSON.parse((await AsyncStorage.getItem(DEVICE_ATTEMPTS_KEY)) || '{}') as Record<string, unknown>;
+        const count = runs?.[recordingId];
+        return typeof count === 'number' && Number.isFinite(count) ? count : 0;
+    } catch {
+        return 0;
+    }
+};
+const beginDeviceRun = (recordingId: string) => updateDeviceAttempts((runs) => {
+    runs[recordingId] = (typeof runs[recordingId] === 'number' ? runs[recordingId] : 0) + 1;
+});
+/** The run ended in the process (whatever the outcome): it was not interrupted. */
+const endDeviceRun = (recordingId: string, forget = false) => updateDeviceAttempts((runs) => {
+    const left = (typeof runs[recordingId] === 'number' ? runs[recordingId] : 1) - 1;
+    if (forget || left <= 0) delete runs[recordingId];
+    else runs[recordingId] = left;
+});
 
 /** Still the account the pass started for (no sign-out or switch meanwhile). */
 const sameAccount = async (ctx: Context): Promise<boolean> =>
     context === ctx && await storage.getUserId() === currentLocalOwner(ctx.userId);
 
-const retryOne = async (ctx: Context, owner: string, job: PendingTranscription): Promise<JobResult> => {
+const retryOne = async (ctx: Context, owner: string, job: PendingTranscription, settings: RouteSettings): Promise<JobResult> => {
     const release = tryLockRecording(job.recordingId);
     if (!release) return 'skip';
     let endActive: (() => void) | null = null;
     let endKeepAlive: (() => void) | null = null;
+    let deviceRunStarted = false;
     let sourceUri: string | undefined;
     try {
-        if (!(await mayWriteNote(await getNoteById(owner, job.noteId)))) {
+        const note = await getNoteById(owner, job.noteId);
+        // Not possible right now (no internet, the model missing): a later pass.
+        const route = routeFor(settings, note);
+        if (!route) return 'skip';
+        if (!(await mayWriteNote(note, route))) {
             skipped.add(job.recordingId);
             return 'skip';
         }
@@ -150,9 +228,26 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
         }
         if (isNoteOpen(job.noteId)) return 'skip';
 
-        // Android: a long one keeps the foreground service from here (the pass
-        // runs only in front, so the start is allowed) through the upload.
-        if (shouldKeepAliveForRecording(recording.duration)) {
+        if (route === 'device') {
+            // Started only in front, where the service may start.
+            if (inBackground()) return 'stop';
+            // The model is in use or wanted: the person comes first.
+            if (isLocalWhisperBusy()) {
+                backoff.set(job.recordingId, yieldedBackoff(backoff.get(job.recordingId), Date.now()));
+                return 'stop';
+            }
+            // Ended with the app more than once: left for the person.
+            if (!deviceAttemptAllowed(await interruptedDeviceRuns(job.recordingId))) {
+                await markPendingTranscriptionFailed(owner, job.noteId, job.recordingId, 'error').catch(() => undefined);
+                await endDeviceRun(job.recordingId, true).catch(() => undefined);
+                return 'skip';
+            }
+        }
+
+        // Android: a long one, and any run on the phone, keeps the foreground
+        // service from here (the pass runs only in front, so the start is
+        // allowed) through the upload or Whisper.
+        if (route === 'device' || shouldKeepAliveForRecording(recording.duration)) {
             const hold = holdTranscriptionKeepAlive();
             const stopResumeWatch = watchTranscriptionForResume(owner, job.noteId);
             endKeepAlive = () => {
@@ -161,12 +256,20 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
             };
         }
         endActive = beginTranscription(job.recordingId);
+        if (route === 'device') {
+            await beginDeviceRun(job.recordingId);
+            deviceRunStarted = true;
+        }
         sourceUri = await AudioService.readAudioFile(recording.file_path, `transcription_${recording.id}`);
-        const result = await transcribeAudio(sourceUri, undefined, {
-            cloudOnly: true,
-            allowConsentPrompt: false,
-            idempotencyKey: recording.id,
-        });
+        const result = await transcribeAudio(sourceUri, undefined, route === 'device'
+            // The note's own path (conversion, Whisper), never an upload.
+            ? { onDeviceOnly: true, background: true, allowConsentPrompt: false, idempotencyKey: recording.id }
+            : { cloudOnly: true, allowConsentPrompt: false, idempotencyKey: recording.id });
+        if (result.error === LOCAL_WHISPER_YIELDED) {
+            // The person took the model: not a failure, a short pause.
+            backoff.set(job.recordingId, yieldedBackoff(backoff.get(job.recordingId), Date.now()));
+            return 'stop';
+        }
         if (result.error === ON_DEVICE_MODEL_REQUIRED) {
             skipped.add(job.recordingId);
             return 'stop';
@@ -205,12 +308,13 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
             await keepTranscriptForNote(owner, job, result);
             skipped.add(job.recordingId);
         };
-        // The note was opened meanwhile, or the words look like a request its AI
-        // should carry out: the note takes the transcript from its queue entry.
+        // The note was opened meanwhile, the words are meant for an improved
+        // version, or they look like a request its AI should carry out: the
+        // note takes the transcript from its queue entry.
         const agentRoute = job.micMode === 'force_text'
             ? null
-            : await resolveVoiceAgentRoute({ signedIn: ctx.signedIn, protectedNote: false }).catch(() => null);
-        if (isNoteOpen(job.noteId) || (agentRoute && looksLikeVoiceCommand(raw))) {
+            : await resolveVoiceAgentRoute({ signedIn: ctx.signedIn, protectedNote: !!note?.is_protected }).catch(() => null);
+        if (isNoteOpen(job.noteId) || !backgroundInsertsDirectly(job) || (agentRoute && looksLikeVoiceCommand(raw))) {
             await keepForNote();
             return 'done';
         }
@@ -220,7 +324,7 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
         // Runs inside the note's write queue on the copy about to be replaced:
         // every check from the start again, the text built from that copy.
         const build: NoteUpdateBuilder = async (latest) => {
-            if (!(await sameAccount(ctx)) || isNoteOpen(job.noteId) || !(await mayWriteNote(latest))) return null;
+            if (!(await sameAccount(ctx)) || isNoteOpen(job.noteId) || !(await mayWriteNote(latest, route))) return null;
             const untitled = !(latest.title || '').trim();
             const title = untitled ? sanitizeDisplayLabel(deriveTitleFromTranscript(words)) : '';
             return {
@@ -236,13 +340,14 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
             unmarkTranscribed: () => saveVoiceRecordingLocal(owner, { ...stillThere, transcription: undefined, timings: undefined }),
             dequeue: () => removePendingTranscription(owner, job.noteId, job.recordingId),
         });
-        void ctx.refreshProfile().catch(() => undefined);
+        if (route === 'cloud') void ctx.refreshProfile().catch(() => undefined);
         return 'done';
     } catch (error) {
         console.warn('[Transcription] Background retry kept the recording queued', error);
         backoff.set(job.recordingId, nextBackoff(backoff.get(job.recordingId), Date.now()));
         return 'skip';
     } finally {
+        if (deviceRunStarted) await endDeviceRun(job.recordingId).catch(() => undefined);
         endActive?.();
         endKeepAlive?.();
         release();
@@ -272,7 +377,10 @@ const runPass = async () => {
     const all = await getPendingTranscriptions(owner);
     if (!all.length) return;
     try {
-        if (!(await cloudAllowed()) || await isDeviceOffline()) return;
+        const settings = await readRouteSettings();
+        // Neither the cloud nor the phone can take any recording now.
+        if (!backgroundTranscriptionRoute({ ...settings, protectedNote: false })
+            && !backgroundTranscriptionRoute({ ...settings, protectedNote: true })) return;
         const jobs = selectBackgroundRetryJobs(all, {
             now: Date.now(),
             backoff,
@@ -283,7 +391,9 @@ const runPass = async () => {
         for (let index = 0; index < jobs.length; index++) {
             if (context !== ctx || inBackground()) break;
             if (index > 0) await wait(BACKGROUND_RETRY_GAP_MS);
-            if (await retryOne(ctx, owner, jobs[index]) === 'stop') break;
+            // A run on the phone takes minutes: the settings and the network are read again.
+            const current = index === 0 ? settings : await readRouteSettings();
+            if (await retryOne(ctx, owner, jobs[index], current) === 'stop') break;
         }
     } finally {
         scheduleWake(await getPendingTranscriptions(owner).catch(() => []));

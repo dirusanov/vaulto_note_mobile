@@ -1,15 +1,21 @@
 /**
  * Which queued recordings the app transcribes on its own, outside the note
- * (services/pendingTranscriptionRetry), and how often it tries. Pure (the one
- * import, utils/unreadableNote, is pure too): tested under node.
+ * (services/pendingTranscriptionRetry), where, and how often it tries. Pure
+ * (the one import, utils/unreadableNote, is pure too): tested under node.
  *
  * Only recordings that waited for the network (or were never tried / were
  * interrupted) go automatically. Used-up minutes and a missing speech model
  * need the person to do something, a server error gets a Retry button: those
- * stay for the note. Meetings (many parts, long uploads) and recordings meant
- * for a version other than the original are left to the note as well, and so
- * are recordings whose text was already got and waits for the note
- * ('awaitingNote': a request for the note's AI, or a note busy at the time).
+ * stay for the note. Meetings (many parts, each its own upload or Whisper run,
+ * partial results and the minutes made from them) are left to the note, and
+ * so are recordings whose text was already got and waits for the note
+ * ('awaitingNote': a request for the note's AI, a note busy at the time, or a
+ * recording meant for a version other than the original, whose text only the
+ * note can put into that version).
+ *
+ * Where (backgroundTranscriptionRoute) follows the note screen: the phone's
+ * speech model for "Transcribe on this phone", a local AI provider, a
+ * protected note, or no internet with the model ready; the cloud otherwise.
  */
 import type { RecordingFailure } from './recordingStatus';
 import { isUnreadableNote } from './unreadableNote';
@@ -36,7 +42,61 @@ const AUTOMATIC: ReadonlySet<RecordingFailure | undefined> = new Set<RecordingFa
 /** Whether the app may transcribe this recording without the person asking. */
 export const isBackgroundRetryable = (job: RetryJob): boolean =>
     AUTOMATIC.has(job.failure) && !job.transcript
-    && !(job.segments && job.segments.length > 0) && job.variantId === 'original';
+    && !(job.segments && job.segments.length > 0);
+
+/**
+ * The words go straight into the note only for its original text; for an
+ * improved version the note puts them in when opened (its versions are edited
+ * by the note screen only).
+ */
+export const backgroundInsertsDirectly = (job: Pick<RetryJob, 'variantId'>): boolean => job.variantId === 'original';
+
+export type BackgroundRoute = 'cloud' | 'device';
+
+const LOCAL_PROVIDERS: ReadonlySet<string> = new Set(['local_whisper', 'local_llm', 'local']);
+
+/**
+ * Where the background transcribes a recording, as the note screen would
+ * (TranscriptionService.transcribeAudio), or null when it cannot now: the
+ * phone is required and its model is missing (the note asks for the download),
+ * or the cloud is the way and there is no internet.
+ */
+export const backgroundTranscriptionRoute = (state: {
+    /** "Transcribe on this phone" is on. */
+    onDeviceSetting: boolean;
+    /** The note is protected: its audio never leaves the phone. */
+    protectedNote: boolean;
+    provider: string;
+    /** The speech model file is on the phone. */
+    modelDownloaded: boolean;
+    /** The model is there and local models are switched on (the offline fallback). */
+    localSpeechReady: boolean;
+    offline: boolean;
+}): BackgroundRoute | null => {
+    if (state.onDeviceSetting || state.protectedNote) return state.modelDownloaded ? 'device' : null;
+    if (state.offline && state.localSpeechReady) return 'device';
+    if (LOCAL_PROVIDERS.has(state.provider)) return state.modelDownloaded ? 'device' : null;
+    return state.offline ? null : 'cloud';
+};
+
+/**
+ * Background runs on the phone that ended with the app (killed with it, or
+ * what killed it: a phone short of memory) before the recording is left for
+ * the person: never a crash at every launch.
+ */
+export const MAX_INTERRUPTED_DEVICE_ATTEMPTS = 2;
+
+/** A background run on the phone may start for a recording interrupted this many times. */
+export const deviceAttemptAllowed = (interrupted: number | undefined): boolean =>
+    (interrupted ?? 0) < MAX_INTERRUPTED_DEVICE_ATTEMPTS;
+
+/** The pause after giving the phone's model to the person (not a failure: no growing pause). */
+export const BACKGROUND_YIELD_PAUSE_MS = 60_000;
+
+export const yieldedBackoff = (previous: RetryBackoff | undefined, now: number): RetryBackoff => ({
+    attempts: previous?.attempts ?? 0,
+    nextAt: now + BACKGROUND_YIELD_PAUSE_MS,
+});
 
 /** The recordings to try now, in queue order, each once. */
 export const selectBackgroundRetryJobs = <T extends RetryJob>(jobs: readonly T[], state: {
@@ -168,17 +228,22 @@ type WritableNote = {
 /**
  * The background may send this note's recording and put words into it: the
  * same checks at the start of a pass (before any audio is sent) and right
- * before the write. Never a deleted, locked, protected or hidden note, a
- * private one without "allow AI" (asked only for those), nor one this phone
+ * before the write. Never a deleted, locked or hidden note, nor one this phone
  * cannot decrypt ("[Encrypted]" in its text: writing would replace the real,
- * still recoverable ciphertext with the placeholder for good).
+ * still recoverable ciphertext with the placeholder for good). For the cloud
+ * also never a protected note, nor a private one without "allow AI" (asked
+ * only for those); on the phone they are fine (as in the note).
  */
 export const backgroundMayWriteNote = async (
     note: WritableNote | null | undefined,
     privateAIAllowed: () => Promise<boolean>,
+    /** 'device': nothing leaves the phone, so protected and private notes are fine too. */
+    route: BackgroundRoute = 'cloud',
 ): Promise<boolean> => {
-    if (!note || note.deleted || note.locked || note.is_protected || note.privacy === 'hidden') return false;
+    if (!note || note.deleted || note.locked || note.privacy === 'hidden') return false;
     if (isUnreadableNote(note)) return false;
+    if (route === 'device') return true;
+    if (note.is_protected) return false;
     return note.storage_scope !== 'local_only' || await privateAIAllowed();
 };
 

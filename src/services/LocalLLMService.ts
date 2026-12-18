@@ -3,7 +3,7 @@ import { AppState, NativeModules, Platform, TurboModuleRegistry } from 'react-na
 import { getLocalLLMModelKey, setLocalLLMModelKey } from '../utils/storage';
 import { canDeviceRunModel, describeDeviceMemory, getDeviceCapabilities, getInferenceThreadCount } from './DeviceCapabilities';
 import { hasLocalAIMemoryBudget } from './offlineModelPolicy';
-import { releaseLocalWhisperContext } from './LocalWhisperService';
+import { holdLocalWhisperForForeground, releaseLocalWhisperContext } from './LocalWhisperService';
 import {
     createMutex,
     DOWNLOAD_CANCELLED,
@@ -382,8 +382,11 @@ export const generateWithLocalLLM = async (
         clearTimeout(idleReleaseTimer);
         idleReleaseTimer = null;
     }
-    // Both models at once get the app killed on 6 GB phones: drop the speech
-    // model first (outside our lock, so the two modules never wait on each other).
+    // Both models at once get the app killed on 6 GB phones: a transcription
+    // the app started on its own gives way (and none starts until this ends),
+    // then the speech model is dropped (outside our lock, so the two modules
+    // never wait on each other).
+    const endWhisperHold = await holdLocalWhisperForForeground().catch(() => () => undefined);
     if (!activeContext || activeModelUri !== status.fileUri) {
         await releaseLocalWhisperContext().catch(() => undefined);
     }
@@ -440,5 +443,8 @@ export const generateWithLocalLLM = async (
         }
 
         return text;
-    }).finally(scheduleIdleRelease);
+    }).finally(() => {
+        endWhisperHold();
+        scheduleIdleRelease();
+    });
 };
