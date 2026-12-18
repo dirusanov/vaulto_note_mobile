@@ -112,3 +112,75 @@ index b1fa548..2f14e3c 100644
  }
  
  JNIEXPORT void JNICALL
+diff --git a/node_modules/whisper.rn/cpp/whisper.cpp b/node_modules/whisper.rn/cpp/whisper.cpp
+index 61b0ca4..6c9eff5 100644
+--- a/node_modules/whisper.rn/cpp/whisper.cpp
++++ b/node_modules/whisper.rn/cpp/whisper.cpp
+@@ -191,7 +191,26 @@ static bool wsp_ggml_graph_compute_helper(
+       wsp_ggml_backend_sched_t   sched,
+         struct wsp_ggml_cgraph * graph,
+                        int   n_threads,
+-                      bool   sched_reset = true) {
++                      bool   sched_reset = true,
++           wsp_ggml_abort_callback   abort_callback = nullptr,
++                      void * abort_callback_data = nullptr) {
++    // Vaulto: the backends are shared by every graph of this state, so the
++    // abort callback is set (or cleared) before each compute and cleared
++    // after it: a later graph never calls a callback whose data is gone.
++    auto set_abort = [&](wsp_ggml_abort_callback cb, void * data) {
++        for (int i = 0; i < wsp_ggml_backend_sched_get_n_backends(sched); ++i) {
++            wsp_ggml_backend_t backend = wsp_ggml_backend_sched_get_backend(sched, i);
++            wsp_ggml_backend_dev_t dev = wsp_ggml_backend_get_device(backend);
++            wsp_ggml_backend_reg_t reg = dev ? wsp_ggml_backend_dev_backend_reg(dev) : nullptr;
++            if (!reg) continue;
++
++            auto * fn_set_abort = (wsp_ggml_backend_set_abort_callback_t) wsp_ggml_backend_reg_get_proc_address(reg, "wsp_ggml_backend_set_abort_callback");
++            if (fn_set_abort) {
++                fn_set_abort(backend, cb, data);
++            }
++        }
++    };
++
+     for (int i = 0; i < wsp_ggml_backend_sched_get_n_backends(sched); ++i) {
+         wsp_ggml_backend_t backend = wsp_ggml_backend_sched_get_backend(sched, i);
+         wsp_ggml_backend_dev_t dev = wsp_ggml_backend_get_device(backend);
+@@ -203,7 +222,12 @@ static bool wsp_ggml_graph_compute_helper(
+         }
+     }
+ 
++    // Vaulto: with the callback on the CPU backend, a stop is seen between
++    // graph nodes (ggml-cpu stops all threads at the same node and returns
++    // WSP_GGML_STATUS_ABORTED), not only after the whole encoder graph.
++    set_abort(abort_callback, abort_callback_data);
+     const bool t = (wsp_ggml_backend_sched_graph_compute(sched, graph) == WSP_GGML_STATUS_SUCCESS);
++    set_abort(nullptr, nullptr);
+ 
+     if (!t || sched_reset) {
+         wsp_ggml_backend_sched_reset(sched);
+@@ -2403,7 +2427,7 @@ static bool whisper_encode_internal(
+         }
+ 
+         if (!whisper_encode_external(wstate)) {
+-            if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads)) {
++            if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
+                 return false;
+             }
+         } else {
+@@ -2428,7 +2452,7 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
+-        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads)) {
++        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
+             return false;
+         }
+     }
+@@ -2444,7 +2468,7 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
+-        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads)) {
++        if (!wsp_ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
+             return false;
+         }
+     }
