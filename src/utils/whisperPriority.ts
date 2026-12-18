@@ -25,8 +25,16 @@
 
 export const LOCAL_WHISPER_YIELDED = 'local_whisper_yielded';
 
-/** Audio left (by progress) short enough to finish rather than give way. */
-export const NEARLY_DONE_SECONDS = 15;
+/**
+ * Whisper decodes the audio in windows of up to 30 s, and whisper.rn reports
+ * progress once per window, at its start (a 2:00 file: 0, 20, 40, 58, 78,
+ * 100). So with at most one window of audio left by the reported progress,
+ * the run is already in its last window: the remaining work is less than
+ * that, while stopping throws away the whole run.
+ */
+export const WHISPER_WINDOW_SECONDS = 30;
+/** Audio left (by progress) short enough to finish rather than give way: the last window. */
+export const NEARLY_DONE_SECONDS = WHISPER_WINDOW_SECONDS;
 /** Progress from which a run finishes rather than gives way... */
 export const NEARLY_DONE_PERCENT = 90;
 /** ...unless more audio than this is still left (a long file). */
@@ -35,9 +43,11 @@ export const NEARLY_DONE_MAX_SECONDS = 60;
 /**
  * Whether a run at `percent` (whisper.rn progress, 0-100) of `audioSeconds`
  * (null: unknown) is close enough to the end to finish instead of giving way.
+ * With the length known: in its last window (for a file of one window, from
+ * the start), or at 90% of a file that is not long.
  */
 export const isNearlyDone = (percent: number, audioSeconds: number | null): boolean => {
-    if (!Number.isFinite(percent) || percent <= 0) return false;
+    if (!Number.isFinite(percent) || percent < 0) return false;
     const done = Math.min(100, percent);
     if (audioSeconds === null || !Number.isFinite(audioSeconds) || audioSeconds <= 0) {
         return done >= NEARLY_DONE_PERCENT;

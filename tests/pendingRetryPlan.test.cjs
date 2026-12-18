@@ -771,15 +771,22 @@ test('a busy note postpones its quick retry only a bounded number of times', () 
     assert.ok(NOTE_RETRY_MAX_POSTPONES > 0 && NOTE_RETRY_MAX_POSTPONES <= 20);
 });
 
-test('whisper priority: nearly done means little audio left, or 90% of a file that is not long', () => {
+test('whisper priority: nearly done means the last window, or 90% of a file that is not long', () => {
     // Unknown length: by progress alone.
     assert.equal(isNearlyDone(89, null), false);
     assert.equal(isNearlyDone(90, null), true);
     assert.equal(isNearlyDone(0, null), false);
-    // A 2-minute file: 15 s left is at 87.5%; 90% leaves 12 s.
-    assert.equal(isNearlyDone(80, 120), false);
-    assert.equal(isNearlyDone(88, 120), true);
+    // A 2-minute file reports 0, 20, 40, 58, 78, 100 (once per window, at its start):
+    // at 78% the last window runs (26 s left at most), so it finishes...
+    assert.equal(isNearlyDone(78, 120), true);
+    assert.equal(isNearlyDone(80, 120), true);
     assert.equal(isNearlyDone(97, 120), true);
+    // ...while at 58% two windows are left (50 s): it gives way.
+    assert.equal(isNearlyDone(58, 120), false);
+    assert.equal(isNearlyDone(40, 120), false);
+    // A 3-minute file: the last window starts at ~84%.
+    assert.equal(isNearlyDone(84, 180), true);
+    assert.equal(isNearlyDone(67, 180), false);
     // A 4:17 file at 90% (26 s left) finishes; at 80% (51 s left) it gives way.
     assert.equal(isNearlyDone(90, 257), true);
     assert.equal(isNearlyDone(80, 257), false);
@@ -787,8 +794,12 @@ test('whisper priority: nearly done means little audio left, or 90% of a file th
     assert.equal(isNearlyDone(95, 3600), false);
     // ...but not with 14 s left.
     assert.equal(isNearlyDone(99.6, 3600), true);
-    // A short clip is nearly done from the start of its progress.
+    // A short clip is nearly done from the start of its progress; a clip of one
+    // window is in its last window from the first report (0%).
     assert.equal(isNearlyDone(1, 10), true);
+    assert.equal(isNearlyDone(0, 25), true);
+    assert.equal(isNearlyDone(0, 60), false);
+    assert.equal(isNearlyDone(-1, 10), false);
     assert.equal(isNearlyDone(Number.NaN, 10), false);
     // Canonical 16 kHz mono PCM16 WAV.
     assert.equal(wavSecondsFromBytes(44 + 32000 * 120), 120);
