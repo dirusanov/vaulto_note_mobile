@@ -37,6 +37,52 @@ export interface ReconcileResult {
     changed: boolean;
 }
 
+/** A reminder for a task with a date but no time rings at 9:00 local time that day. */
+export const DEFAULT_REMINDER_HOUR = 9;
+/** A date-only task due today, set after 9:00: remind this much later instead. */
+const LATE_SAME_DAY_DELAY_MS = 60 * 60_000;
+/** ...rounded up to a whole number of these, so it reads as 15:05, not 15:03. */
+const LATE_SAME_DAY_ROUND_MS = 5 * 60_000;
+/** Reminders closer than this to now count as already passed. */
+export const REMINDER_MIN_LEAD_MS = 30_000;
+
+const REMINDER_DATE = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/;
+const REMINDER_TIME = /^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$/;
+
+/**
+ * When a task reminder fires, in the phone's local time zone.
+ *
+ * - "YYYY-MM-DD" + "HH:MM" (24 h, as task extraction stores it): that moment.
+ * - Date only (time empty, missing or not "HH:MM"): 9:00 that day. An empty
+ *   time used to become 00:00 (`Number('')` is 0), so date-only reminders
+ *   rang at midnight.
+ * - Date only, due today, and 9:00 has passed: an hour from now (rounded up to
+ *   5 minutes) while that is still today — the user asked for a reminder of
+ *   something due today, a morning in the past would be refused. Later than
+ *   that the result stays 9:00 and the caller reports it as passed.
+ *
+ * Local Date fields keep DST right: 9:00 is 9:00 on the day clocks change. A
+ * time inside the spring-forward gap (02:30 where 02:00 jumps to 03:00)
+ * becomes the first moment after it, as the JS Date constructor does.
+ * Returns null for a date that is not a real calendar day.
+ */
+export const reminderDateFor = (date: string, time?: string | null, now: number = Date.now()): Date | null => {
+    const dateMatch = (date || '').match(REMINDER_DATE);
+    if (!dateMatch) return null;
+    const [year, month, day] = [Number(dateMatch[1]), Number(dateMatch[2]), Number(dateMatch[3])];
+    const dayStart = new Date(year, month - 1, day);
+    if (dayStart.getFullYear() !== year || dayStart.getMonth() !== month - 1 || dayStart.getDate() !== day) return null;
+
+    const timeMatch = (time || '').match(REMINDER_TIME);
+    if (timeMatch) return new Date(year, month - 1, day, Number(timeMatch[1]), Number(timeMatch[2]), 0, 0);
+
+    const morning = new Date(year, month - 1, day, DEFAULT_REMINDER_HOUR, 0, 0, 0);
+    if (morning.getTime() > now + REMINDER_MIN_LEAD_MS) return morning;
+    const later = new Date(Math.ceil((now + LATE_SAME_DAY_DELAY_MS) / LATE_SAME_DAY_ROUND_MS) * LATE_SAME_DAY_ROUND_MS);
+    const sameDay = later.getFullYear() === year && later.getMonth() === month - 1 && later.getDate() === day;
+    return sameDay ? later : morning;
+};
+
 /** Fired a minute ago or earlier: the system already showed it. */
 const EXPIRED_GRACE_MS = 60_000;
 
