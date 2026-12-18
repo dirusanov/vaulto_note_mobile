@@ -1,7 +1,7 @@
 /**
  * Which queued recordings the app transcribes on its own, outside the note
- * (services/pendingTranscriptionRetry), and how often it tries. Pure, no
- * imports besides types: tested under node.
+ * (services/pendingTranscriptionRetry), and how often it tries. Pure (the one
+ * import, utils/unreadableNote, is pure too): tested under node.
  *
  * Only recordings that waited for the network (or were never tried / were
  * interrupted) go automatically. Used-up minutes and a missing speech model
@@ -12,6 +12,7 @@
  * ('awaitingNote': a request for the note's AI, or a note busy at the time).
  */
 import type { RecordingFailure } from './recordingStatus';
+import { isUnreadableNote } from './unreadableNote';
 
 export type RetryJob = {
     noteId: string;
@@ -153,6 +154,33 @@ export type PendingEntryAction =
     /** The text is kept for the note: nothing is sent. */
     | 'leaveForNote'
     | 'transcribe';
+
+type WritableNote = {
+    title?: string | null;
+    content?: string | null;
+    deleted?: boolean;
+    locked?: boolean;
+    is_protected?: boolean;
+    privacy?: string | null;
+    storage_scope?: string | null;
+};
+
+/**
+ * The background may send this note's recording and put words into it: the
+ * same checks at the start of a pass (before any audio is sent) and right
+ * before the write. Never a deleted, locked, protected or hidden note, a
+ * private one without "allow AI" (asked only for those), nor one this phone
+ * cannot decrypt ("[Encrypted]" in its text: writing would replace the real,
+ * still recoverable ciphertext with the placeholder for good).
+ */
+export const backgroundMayWriteNote = async (
+    note: WritableNote | null | undefined,
+    privateAIAllowed: () => Promise<boolean>,
+): Promise<boolean> => {
+    if (!note || note.deleted || note.locked || note.is_protected || note.privacy === 'hidden') return false;
+    if (isUnreadableNote(note)) return false;
+    return note.storage_scope !== 'local_only' || await privateAIAllowed();
+};
 
 export const pendingEntryAction = (entry: { recordingHasText: boolean; transcriptKept: boolean }): PendingEntryAction => {
     if (entry.recordingHasText) return 'drop';

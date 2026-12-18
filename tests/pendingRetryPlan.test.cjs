@@ -14,9 +14,10 @@ const {
     failureStatus,
     pendingEntryAction,
     commitTranscript,
+    backgroundMayWriteNote,
     BACKGROUND_RETRY_DELAYS_MS,
 } = require('../.test-build/pendingRetry/pendingRetryPlan.js');
-const { createKeyedQueue, updateFromLatest } = require('../.test-build/pendingRetry/noteWriteQueue.js');
+const { createKeyedQueue, updateFromLatest, ReentrantNoteWriteError } = require('../.test-build/pendingRetry/noteWriteQueue.js');
 
 const job = (patch = {}) => ({ noteId: 'n1', recordingId: 'r1', variantId: 'original', ...patch });
 const state = (patch = {}) => ({
@@ -326,4 +327,47 @@ test('writes to one note wait for each other, other notes do not, a failure does
     assert.deepEqual(order, ['b1', 'a1', 'a2']);
     await assert.rejects(queue.enqueue('a', async () => { throw new Error('x'); }));
     assert.equal(await queue.enqueue('a', async () => 'next'), 'next');
+});
+
+test('the background never sends audio for, nor writes into, a note this phone cannot read', async () => {
+    const allowed = async () => true;
+    const readable = { title: 'Shopping', content: 'milk', storage_scope: 'sync', privacy: 'normal' };
+    assert.equal(await backgroundMayWriteNote(readable, allowed), true);
+    // Decrypted with the wrong key: the placeholder, while the real ciphertext is still in the database.
+    assert.equal(await backgroundMayWriteNote({ ...readable, title: '[Encrypted]', content: '[Encrypted]' }, allowed), false);
+    assert.equal(await backgroundMayWriteNote({ ...readable, content: '[Encrypted]' }, allowed), false);
+    assert.equal(await backgroundMayWriteNote({ ...readable, title: '[Encrypted]' }, allowed), false);
+    // The other checks stay.
+    for (const patch of [{ deleted: true }, { locked: true }, { is_protected: true }, { privacy: 'hidden' }]) {
+        assert.equal(await backgroundMayWriteNote({ ...readable, ...patch }, allowed), false, JSON.stringify(patch));
+    }
+    assert.equal(await backgroundMayWriteNote(null, allowed), false);
+    let asked = 0;
+    const denied = async () => { asked += 1; return false; };
+    assert.equal(await backgroundMayWriteNote({ ...readable, storage_scope: 'local_only' }, denied), false);
+    assert.equal(await backgroundMayWriteNote({ ...readable, storage_scope: 'local_only' }, allowed), true);
+    // "Allow AI" is asked only for private notes.
+    assert.equal(await backgroundMayWriteNote(readable, denied), true);
+    assert.equal(asked, 1);
+});
+
+test('a write queued for a note from inside its own running write is refused, not stuck forever', async () => {
+    const queue = createKeyedQueue();
+    const nested = await queue.enqueue('a', async () => {
+        // The inner write would wait for this one, which waits for it.
+        const inner = queue.enqueue('a', async () => 'never');
+        // Another note's write from inside is fine.
+        const other = await queue.enqueue('b', async () => 'b done');
+        return { inner: await inner.catch((error) => error), other };
+    });
+    assert.ok(nested.inner instanceof ReentrantNoteWriteError);
+    assert.match(nested.inner.message, /a running write for the same note/);
+    assert.equal(nested.other, 'b done');
+    // The queue keeps working, and calls from outside still wait their turn.
+    let release;
+    const first = queue.enqueue('a', () => new Promise((resolve) => { release = () => resolve('first'); }));
+    const second = queue.enqueue('a', async () => 'second');
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
 });

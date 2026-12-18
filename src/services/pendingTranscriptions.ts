@@ -194,6 +194,15 @@ export const takeHandedOffTranscript = (recordingId: string): TranscriptionResul
     handoffs.delete(recordingId);
     return transcript.result;
 };
+/**
+ * Tells an open note again about a transcript still waiting for it: handed
+ * over while the background still held the recording, the note's own retry
+ * found it locked and skipped it. Called once the background lets go.
+ */
+export const repeatHandOff = (recordingId: string): void => {
+    const transcript = handoffs.get(recordingId);
+    if (transcript) handoffListeners.forEach((listener) => listener(transcript.noteId));
+};
 export const hasHandedOffTranscript = (recordingId: string): boolean => handoffs.has(recordingId);
 export const subscribeHandedOffTranscripts = (listener: (noteId: string) => void): (() => void) => {
     handoffListeners.add(listener);

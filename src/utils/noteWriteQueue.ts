@@ -19,14 +19,45 @@ export type KeyedQueue = {
     enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>;
 };
 
+/**
+ * NEVER enqueue a write for a key from inside a running write for the same
+ * key: the inner one waits for the outer one, which waits for the inner one -
+ * the note is stuck for good. A queued task calls the unqueued version
+ * instead (in hooks/useNotes the `…Now` functions; the queued wrappers are
+ * for callers outside the queue only).
+ *
+ * The queue catches what it can see: an enqueue for the key made while that
+ * key's task is starting (its synchronous part, before its first await) is
+ * refused with this error instead of hanging. After an await JavaScript cannot
+ * tell the task's own calls from an independent caller's, so there the rule
+ * above is the only guard.
+ */
+export class ReentrantNoteWriteError extends Error {
+    constructor(key: string) {
+        super(`A write for note ${key} was queued from inside a running write for the same note: it would wait for itself forever. Call the unqueued (…Now) version from inside the queue.`);
+        this.name = 'ReentrantNoteWriteError';
+    }
+}
+
 export const createKeyedQueue = (): KeyedQueue => {
     const tails = new Map<string, Promise<unknown>>();
+    /** Keys whose task is in its synchronous start right now (nested starts of different keys stack). */
+    const starting: string[] = [];
     return {
         enqueue: <T>(key: string, task: () => Promise<T>): Promise<T> => {
+            if (starting.includes(key)) return Promise.reject(new ReentrantNoteWriteError(key));
+            const start = (): Promise<T> => {
+                starting.push(key);
+                try {
+                    return task();
+                } finally {
+                    starting.pop();
+                }
+            };
             const previous = tails.get(key) ?? Promise.resolve();
             // A previous write's failure must not stop this one; its own
             // rejection still reaches its caller.
-            const run = previous.then(task, task);
+            const run = previous.then(start, start);
             const tail = run.then(() => undefined, () => undefined);
             tails.set(key, tail);
             void tail.then(() => {

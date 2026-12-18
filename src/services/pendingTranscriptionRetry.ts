@@ -5,18 +5,19 @@
  *
  * One recording at a time, with a pause between them and a growing pause after
  * a failure (utils/pendingRetryPlan). Only the cloud, only with the cloud AI
- * permission already given (no dialog from here), never for protected or
- * hidden notes, private notes without "allow AI", "transcribe on this phone",
- * a local AI provider, meetings or recordings meant for another version: those
- * stay for the note. Used-up minutes and a missing model wait for the person.
+ * permission already given (no dialog from here), never for protected, hidden
+ * or unreadable ("[Encrypted]") notes, private notes without "allow AI",
+ * "transcribe on this phone", a local AI provider, meetings or recordings
+ * meant for another version: those stay for the note. Used-up minutes and a
+ * missing model wait for the person.
  *
  * The words go into the note as the note's own plain-text retry puts them
  * (cleaned, at the end of the original, a title from them if it had none),
  * through useNotes.updateNoteWith: built from the note as saved right then,
  * after every check from the start of the pass is made again (deleted, locked,
- * protected, hidden, private without "allow AI", the account). They are saved
- * with the recording first, so a crash never inserts them twice
- * (utils/pendingRetryPlan commitTranscript).
+ * unreadable on this phone, protected, hidden, private without "allow AI", the
+ * account). They are saved with the recording first, so a crash never inserts
+ * them twice (utils/pendingRetryPlan commitTranscript).
  *
  * Words that sound like a request for the AI ("make a list of…") are not
  * pasted: the transcript is kept, encrypted, with the queue entry
@@ -46,6 +47,7 @@ import {
     isNoteOpen,
     openNoteIds,
     removePendingTranscription,
+    repeatHandOff,
     tryLockRecording,
     type PendingTranscription,
 } from './pendingTranscriptions';
@@ -63,6 +65,7 @@ import { timingsFromTranscription } from '../utils/phraseTiming';
 import { looksLikeVoiceCommand } from '../utils/voiceCommand';
 import {
     BACKGROUND_RETRY_GAP_MS,
+    backgroundMayWriteNote,
     classifyAttempt,
     clearOfflineBackoff,
     commitTranscript,
@@ -102,10 +105,8 @@ const cloudAllowed = async (): Promise<boolean> => {
 
 type JobResult = 'done' | 'skip' | 'stop';
 
-/** The background may put words into this note (the same checks at the start and right before the write). */
-const mayWriteNote = async (note: Note | null): Promise<boolean> =>
-    !!note && !note.deleted && !note.locked && !note.is_protected && note.privacy !== 'hidden'
-    && !(note.storage_scope === 'local_only' && !(await getPrivateAIAllowed()));
+/** The background may send this note's audio and put words into it (utils/pendingRetryPlan). */
+const mayWriteNote = (note: Note | null): Promise<boolean> => backgroundMayWriteNote(note, getPrivateAIAllowed);
 
 /** Still the account the pass started for (no sign-out or switch meanwhile). */
 const sameAccount = async (ctx: Context): Promise<boolean> =>
@@ -225,6 +226,9 @@ const retryOne = async (ctx: Context, owner: string, job: PendingTranscription):
     } finally {
         endActive?.();
         release();
+        // A note opened meanwhile could not take the transcript handed to it
+        // while the recording was still held here: tell it again now.
+        repeatHandOff(job.recordingId);
         if (sourceUri) await FileSystem.deleteAsync(sourceUri, { idempotent: true }).catch(() => undefined);
     }
 };
