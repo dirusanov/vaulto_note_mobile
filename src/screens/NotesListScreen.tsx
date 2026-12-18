@@ -40,6 +40,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../context/SubscriptionContext';
 import { appAlert } from '../components/AppAlert';
 import { addRecordTile, askForReview, dueReturnPrompt, pinRecordWidget, returnPromptShown } from '../services/returnPrompts';
+import { isTabletWindow } from '../utils/tabletWindow';
 
 const DOCK_PREF_KEY = 'vaulto_dock_preference';
 
@@ -369,7 +370,7 @@ export const NotesListScreen = () => {
             cancelled = true;
         };
     }, [isFocused, stylusSeenEver]);
-    const inkShown = DRAWING_ENABLED && (Math.min(windowWidth, screenHeight) >= 600 || stylusSeenEver);
+    const inkShown = DRAWING_ENABLED && (isTabletWindow(windowWidth, screenHeight) || stylusSeenEver);
     const handleCreateHandwrittenNote = () => {
         navigation.navigate('NoteEdit', { initialDrawing: true, ...(activeTag ? { initialTag: activeTag } : {}) });
     };

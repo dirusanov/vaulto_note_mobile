@@ -49,6 +49,7 @@ import { InkAssistantSheet } from './InkAssistantSheet';
 import { useInkAssistant } from './useInkAssistant';
 import { drawingHeaderLayout } from './drawingHeaderLayout';
 import { drawingToolRowLayout } from './drawingToolRowLayout';
+import { isTabletWindow } from '../utils/tabletWindow';
 
 type Props = {
     visible: boolean;
@@ -259,7 +260,7 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     const { width, height, fontScale } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const headerWidth = width - insets.left - insets.right;
-    const isTablet = Math.min(width, height) >= 600;
+    const isTablet = isTabletWindow(width, height);
     /**
      * Wide enough for the tools to sit in the header row itself, next to the
      * header's own buttons (share, and record + listen where recording is offered:

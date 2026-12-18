@@ -236,3 +236,11 @@ test('drawing tool row: the styles the layout counts have not changed', () => {
     assert.match(src, /paletteDivider: \{ width: StyleSheet\.hairlineWidth, height: 26, backgroundColor: colors\.border, marginHorizontal: 6 \}/);
     assert.match(src, /toolRowContent: \{[^}]*paddingHorizontal: 8, gap: 2 \}/);
 });
+
+test('an exactly-600dp window that arrives as 599.99997dp still counts as a tablet', () => {
+    const { isTabletWindow } = require('../.test-build/uxAudit/utils/tabletWindow.js');
+    assert.strictEqual(isTabletWindow(1080 / 1.8000001, 2340 / 1.8000001), true);
+    assert.strictEqual(isTabletWindow(600, 960), true);
+    assert.strictEqual(isTabletWindow(599, 960), false);
+    assert.strictEqual(isTabletWindow(411, 891), false);
+});
