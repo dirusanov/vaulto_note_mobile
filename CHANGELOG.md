@@ -1,30 +1,47 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.126] - 2026-12-19
 
 ### Added
+- Handwritten note in one tap: long-press the app icon → "Handwritten note", or the pen button in the list's bottom bar on tablets (and on phones once a pen has been used). It opens a new note on a blank page.
+- The first drawing explains the AI button once: circle the writing with the lasso and tap ✨ to solve, check, tidy up or translate it. In a protected or on-device note the assistant says up front that it reads the handwriting but cannot draw.
+- Ask your notes on the phone: the answer streams in and can be stopped, says plainly when nothing was found, finds other word forms and abbreviations, and links common Russian and English words.
+- "Words to recognize" (Settings → Voice & AI): names and terms passed to speech recognition as a hint, on the phone, in the Vaulto cloud and with Custom AI.
+- Recording: a notice 30 seconds before the length limit, with "Continue as meeting", and the cloud minutes left shown before they run out.
+- "Send audio recording" for a note; the ZIP export can include the audio, drawings are exported as PNG, and it reports anything it had to leave out.
+- A recording cut off by the app being killed is offered back instead of being deleted a day later.
+- Each recording says where its text is ("Transcribing…", "Waiting for network · audio saved", "Audio saved · no text yet", "No speech recognized · audio saved"…), and recordings left without text are transcribed in the background without opening their note.
+- Settings → Feedback & support.
+- The first, empty screen suggests what to say ("Buy milk, bread and eggs") and shows what comes back (English and Russian).
 - After a first real voice note, the list offers once to put the record button on the home screen or in Quick Settings.
 - After four notes on two different days, Google Play may show its rating card (at most once in 120 days).
 - Turning on "Work without internet" also offers transcription alone (about 190 MB) next to the full download.
-- Handwritten note in one tap: long-press the app icon → "Handwritten note", or the pen button in the list's bottom bar on tablets (and on phones once a pen has been used). It opens a new note on a blank page.
-- The first drawing explains the AI button once: circle the writing with the lasso and tap ✨ to solve, check, tidy up or translate it.
-- In a protected or on-device note the drawing assistant says up front that it reads the handwriting but cannot draw, and leaves out the requests it cannot do.
-
-### Fixed
-- Cancel on "Allow cloud AI?" after a recording no longer shows "Error · Cloud AI permission required." and no longer drops the recording from the queue. Instead you choose: transcribe on this phone (at once if the speech model is there, or after downloading it, size shown), allow cloud AI, or keep audio only. The card and the note say "Audio saved · no text yet" and offer the same choices later. Such a recording is never sent to the cloud without asking again.
-- Drawing on a 600–850 dp tablet in portrait: the colours and thicknesses move to a second row under the tools instead of being cut off at the edge.
-- A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
-- Android: a long recording transcribed on the phone (or uploaded for transcription) keeps going when you leave the app; a "Transcribing note… N%" notification shows while it runs. Before, the system could kill the backgrounded app and the transcription started over. This also holds when you leave right after sharing an audio file to Vaulto; should Android still stop the work, it is picked up in the background when you come back, without opening the note.
-- A recording left without text is now also transcribed in the background on the phone ("Transcribe on this phone", a local AI provider, a protected note, or no internet with the speech model downloaded), not only in the cloud: it starts only while the app is open, one recording at a time, and steps aside the moment you record, dictate or use on-device AI. A recording meant for an improved version is transcribed too and goes in when you open the note.
-- An audio file shared to Vaulto, or a recording just saved, is no longer lost if the app is closed or killed while it is still being stored: the next start finishes saving it into a note and transcribes it in the background. A voice note whose text had not come yet could also vanish when opened and left before its recordings loaded; it is now kept.
-- Recording always starts at once: a transcription you left running on the phone (or one the app started on its own) pauses for it and finishes afterwards.
-- A recording in which nothing was recognised says so on its card ("No speech recognized · audio saved") instead of showing nothing.
-- The "Transcribing note…" notification goes away while the app waits for you to download the speech model.
-- Android 13 and later: recording keeps going with the screen off even when notifications are not allowed.
-- "New note" on the home-screen widget, or a reminder for another note, while a note is open now opens a new screen; before, it could show the open note (or reuse its screen without saving it first).
 
 ### Changed
+- Cancel on "Allow cloud AI?" is a choice, not an error: transcribe on this phone (downloading the speech model at once if needed), allow cloud AI, or keep audio only. Such a recording is never sent to the cloud without asking again; one that only waits for the permission says so and goes as soon as it is given.
+- Android: a long transcription on the phone, or a long upload, keeps going when you leave the app, with a "Transcribing note… N%" notification; work Android stopped resumes in the background when you come back.
+- Recording always starts at once: an on-device transcription pauses for it and finishes afterwards; a nearly finished one keeps its text.
 - The first recording asks only for the microphone. Notifications are asked when you set a task reminder or turn on the weekly summary, with a short reason first.
+- The paywall no longer promises what Pro does not give; sync is free.
+
+### Fixed
+- A sync pass could write its older copy of a note over an edit made in the meantime.
+- Shared audio and just-saved recordings are no longer lost when the app is killed while storing them, a second share no longer replaces one not yet imported, and a voice note whose text had not come yet no longer vanishes.
+- Text that arrives after you left the note now goes into the note, not only onto the recording.
+- New guests: the session is prepared at start, so the first transcription no longer waits long or ends silently; sharing right after the first launch no longer ends in "Note not found"; Wi-Fi without internet saves the recording and retries instead of "Error".
+- Sessions are renewed before they expire, without a stray "Session expired".
+- Telegram voice messages (Ogg/Opus) can be shared to Vaulto. A shared file that cannot be read says why, and Vaulto no longer offers itself in its own share sheet.
+- No "Record in one tap" offer over a note opened from Share.
+- Meetings keep the parts that were transcribed when others fail; a retry sends only the missing parts.
+- "New note" from the widget, the handwriting shortcut or a reminder for another note opens a new screen instead of reusing the open note; changing the font size or language no longer reopens a drawing or re-imports a share.
+- Drawing: Close and Done stay on screen at every width, the first strokes after opening from a link are drawn, and on 600–850 dp tablets in portrait the colours and thicknesses move to a second row.
+- Android 13 and later: recording keeps going with the screen off even when notifications are not allowed.
+- Task reminders without a time ring at 9:00, not at midnight.
+- AI checklists list each item once and only what the note says.
+- Dictation: ordinary sentences after "Shopping list," no longer become a checklist, dictated instructions stay text, voice titles drop openings like "And so", and Find tasks keeps spoken times and dates while dropping doubtful ones.
+- No "Transcribing… 0:13" clock behind the cloud AI permission question.
+- Settings keeps its scroll position when the theme changes.
+- A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
 
 ## [1.0.125] - 2026-12-16
 

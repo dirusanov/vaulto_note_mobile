@@ -3,7 +3,7 @@
     "name": "Vaulto Note",
     "slug": "vaulto-note-mobile",
     "owner": "random1k11",
-    "version": "1.0.125",
+    "version": "1.0.126",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -12,7 +12,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "125",
+      "buildNumber": "126",
       "infoPlist": {
         "NSCameraUsageDescription": "Vaulto Note uses your camera to scan a recovery key QR code when you restore access to your encrypted notes.",
         "NSMicrophoneUsageDescription": "This app needs access to the microphone to record voice notes.",
@@ -56,7 +56,7 @@
         "android.permission.CAMERA"
       ],
       "package": "com.vaultonotemobile",
-      "versionCode": 125
+      "versionCode": 126
     },
     "web": {
       "favicon": "./assets/favicon.png"
