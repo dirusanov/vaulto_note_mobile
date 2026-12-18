@@ -184,3 +184,142 @@ index 61b0ca4..6c9eff5 100644
              return false;
          }
      }
+diff --git a/node_modules/whisper.rn/lib/commonjs/index.js b/node_modules/whisper.rn/lib/commonjs/index.js
+index 34ea574..287d06e 100644
+--- a/node_modules/whisper.rn/lib/commonjs/index.js
++++ b/node_modules/whisper.rn/lib/commonjs/index.js
+@@ -46,6 +46,14 @@ if (_reactNative.Platform.OS === 'ios') {
+ if (_reactNative.Platform.OS === 'android') {
+   EventEmitter = _reactNative.DeviceEventEmitter;
+ }
++// Vaulto: job ids come from a counter, not Math.random() * 10000. Native code
++// remembers a stop that arrives before its job starts; with random ids that
++// stop could hit an unrelated later job that drew the same number.
++let vaultoLastJobId = Math.floor(Math.random() * 10000);
++const vaultoNextJobId = () => {
++  vaultoLastJobId = vaultoLastJobId % 1000000000 + 1;
++  return vaultoLastJobId;
++};
+ const EVENT_ON_TRANSCRIBE_PROGRESS = '@RNWhisper_onTranscribeProgress';
+ const EVENT_ON_TRANSCRIBE_NEW_SEGMENTS = '@RNWhisper_onTranscribeNewSegments';
+ const EVENT_ON_NATIVE_LOG = '@RNWhisper_onNativeLog';
+@@ -86,7 +94,7 @@ class WhisperContext {
+   }
+   transcribeWithNativeMethod(method, data) {
+     let options = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const {
+       onProgress,
+       onNewSegments,
+@@ -203,7 +211,7 @@ class WhisperContext {
+     } = options;
+ 
+     // Generate a unique jobId for this transcription
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const jsiOptions = {
+       ...rest,
+       onProgress: onProgress || undefined,
+@@ -313,7 +321,7 @@ class WhisperContext {
+     if (_reactNative.Platform.OS === 'ios' && typeof (options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos) === 'object') {
+       prevAudioSession = options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos;
+     }
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     try {
+       await _NativeRNWhisper.default.startRealtimeTranscribe(this.id, jobId, options);
+     } catch (e) {
+diff --git a/node_modules/whisper.rn/lib/module/index.js b/node_modules/whisper.rn/lib/module/index.js
+index bd83fb0..0040f41 100644
+--- a/node_modules/whisper.rn/lib/module/index.js
++++ b/node_modules/whisper.rn/lib/module/index.js
+@@ -26,6 +26,14 @@ if (Platform.OS === 'ios') {
+ if (Platform.OS === 'android') {
+   EventEmitter = DeviceEventEmitter;
+ }
++// Vaulto: job ids come from a counter, not Math.random() * 10000. Native code
++// remembers a stop that arrives before its job starts; with random ids that
++// stop could hit an unrelated later job that drew the same number.
++let vaultoLastJobId = Math.floor(Math.random() * 10000);
++const vaultoNextJobId = () => {
++  vaultoLastJobId = vaultoLastJobId % 1000000000 + 1;
++  return vaultoLastJobId;
++};
+ const EVENT_ON_TRANSCRIBE_PROGRESS = '@RNWhisper_onTranscribeProgress';
+ const EVENT_ON_TRANSCRIBE_NEW_SEGMENTS = '@RNWhisper_onTranscribeNewSegments';
+ const EVENT_ON_NATIVE_LOG = '@RNWhisper_onNativeLog';
+@@ -66,7 +74,7 @@ export class WhisperContext {
+   }
+   transcribeWithNativeMethod(method, data) {
+     let options = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : {};
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const {
+       onProgress,
+       onNewSegments,
+@@ -183,7 +191,7 @@ export class WhisperContext {
+     } = options;
+ 
+     // Generate a unique jobId for this transcription
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     const jsiOptions = {
+       ...rest,
+       onProgress: onProgress || undefined,
+@@ -293,7 +301,7 @@ export class WhisperContext {
+     if (Platform.OS === 'ios' && typeof (options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos) === 'object') {
+       prevAudioSession = options === null || options === void 0 ? void 0 : options.audioSessionOnStopIos;
+     }
+-    const jobId = Math.floor(Math.random() * 10000);
++    const jobId = vaultoNextJobId();
+     try {
+       await RNWhisper.startRealtimeTranscribe(this.id, jobId, options);
+     } catch (e) {
+diff --git a/node_modules/whisper.rn/src/index.ts b/node_modules/whisper.rn/src/index.ts
+index c2380c6..23f2fd6 100644
+--- a/node_modules/whisper.rn/src/index.ts
++++ b/node_modules/whisper.rn/src/index.ts
+@@ -86,6 +86,15 @@ export type {
+   VadSegment,
+ }
+ 
++// Vaulto: job ids come from a counter, not Math.random() * 10000. Native code
++// remembers a stop that arrives before its job starts; with random ids that
++// stop could hit an unrelated later job that drew the same number.
++let vaultoLastJobId = Math.floor(Math.random() * 10000)
++const vaultoNextJobId = (): number => {
++  vaultoLastJobId = (vaultoLastJobId % 1000000000) + 1
++  return vaultoLastJobId
++}
++
+ const EVENT_ON_TRANSCRIBE_PROGRESS = '@RNWhisper_onTranscribeProgress'
+ const EVENT_ON_TRANSCRIBE_NEW_SEGMENTS = '@RNWhisper_onTranscribeNewSegments'
+ const EVENT_ON_NATIVE_LOG = '@RNWhisper_onNativeLog'
+@@ -285,7 +294,7 @@ export class WhisperContext {
+     stop: () => Promise<void>
+     promise: Promise<TranscribeResult>
+   } {
+-    const jobId: number = Math.floor(Math.random() * 10000)
++    const jobId: number = vaultoNextJobId()
+ 
+     const { onProgress, onNewSegments, ...rest } = options
+ 
+@@ -420,7 +429,7 @@ export class WhisperContext {
+     const { onProgress, onNewSegments, ...rest } = options
+ 
+     // Generate a unique jobId for this transcription
+-    const jobId = Math.floor(Math.random() * 10000)
++    const jobId = vaultoNextJobId()
+ 
+     const jsiOptions = {
+       ...rest,
+@@ -542,7 +551,7 @@ export class WhisperContext {
+       prevAudioSession = options?.audioSessionOnStopIos
+     }
+ 
+-    const jobId: number = Math.floor(Math.random() * 10000)
++    const jobId: number = vaultoNextJobId()
+     try {
+       await RNWhisper.startRealtimeTranscribe(this.id, jobId, options)
+     } catch (e) {
