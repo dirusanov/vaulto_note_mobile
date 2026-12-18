@@ -12,7 +12,9 @@ const {
     pruneRecoveryState,
     shouldSweepRecorderOutput,
     withHandled,
+    withJoin,
     withSessionFile,
+    withSessionMode,
 } = require('../.test-build/recorderAudio/recordingRecovery.js');
 
 const MIN = 60 * 1000;
@@ -126,4 +128,93 @@ test('a part added twice is kept once', () => {
     let state = withSessionFile(emptyRecoveryState(), meetingSession, 'recording-a.m4a');
     state = withSessionFile(state, meetingSession, 'recording-a.m4a');
     assert.deepEqual(state.sessions[0].files, ['recording-a.m4a']);
+});
+
+// Recorded on 2026-12-18 (redroid): "Meeting" switched on during a note; after
+// 4.5 min the first part closed; force-stop; "Save as note" stored the join,
+// yet the same dialog came back on the next start.
+const noteSession = { id: 'n1', startedAt: NOW - HOUR, mode: 'note' };
+const twoParts = [
+    { name: 'recording-p1.m4a', modifiedMs: NOW - 55 * MIN },
+    { name: 'recording-p2.m4a', modifiedMs: NOW - 53 * MIN },
+];
+const switchedToMeeting = (updateMode = true) => {
+    let state = withSessionFile(emptyRecoveryState(), noteSession, 'recording-p1.m4a');
+    if (updateMode) state = withSessionMode(state, 'n1', 'meeting');
+    return withSessionFile(state, noteSession, 'recording-p2.m4a');
+};
+
+test('a note switched to a meeting mid-recording is journalled as a meeting', () => {
+    const state = switchedToMeeting();
+    assert.equal(state.sessions.length, 1);
+    assert.equal(state.sessions[0].mode, 'meeting');
+    assert.deepEqual(state.sessions[0].files, ['recording-p1.m4a', 'recording-p2.m4a']);
+    assert.equal(withSessionMode(state, 'other', 'note'), state, 'another session: unchanged');
+});
+
+test('several parts are offered as a meeting even if the journal says note', () => {
+    for (const updateMode of [true, false]) {
+        const [group] = findRecoveryGroups(twoParts, switchedToMeeting(updateMode), NOW);
+        assert.deepEqual(group.files, ['recording-p1.m4a', 'recording-p2.m4a']);
+        assert.equal(group.meeting, true, `journal mode updated: ${updateMode}`);
+    }
+});
+
+test('note -> meeting -> 2 parts -> saved: not offered again', () => {
+    for (const updateMode of [true, false]) {
+        // "Save as note": the parts are joined into meeting_*.m4a...
+        let state = withJoin(switchedToMeeting(updateMode), 'meeting_1.m4a', ['recording-p1.m4a', 'recording-p2.m4a'], NOW);
+        // ...and storing the join (AudioService.saveAudioFile) decides about the parts.
+        state = withHandled(state, ['meeting_1.m4a'], NOW);
+        assert.equal(state.sessions.length, 0);
+        assert.ok(state.handled['recording-p1.m4a'] && state.handled['recording-p2.m4a']);
+        // Next start: the join is outside cache/Audio, the parts are still there.
+        state = pruneRecoveryState(parseRecoveryState(JSON.stringify(state)), new Set(twoParts.map((f) => f.name)), NOW);
+        assert.deepEqual(findRecoveryGroups(twoParts, state, NOW), []);
+    }
+});
+
+test('saved via the recovered source list alone: not offered again', () => {
+    // NoteEditScreen marks recording.recoveredFrom whether or not it became a meeting.
+    const state = withHandled(switchedToMeeting(false), ['meeting_1.m4a', 'recording-p1.m4a', 'recording-p2.m4a'], NOW);
+    assert.deepEqual(findRecoveryGroups(twoParts, state, NOW), []);
+});
+
+test('a join that was stored before its parts were marked still hides them', () => {
+    // handled holds the join; the parts are still in a session (written out of order).
+    let state = withHandled(emptyRecoveryState(), ['meeting_1.m4a'], NOW);
+    state = withJoin(state, 'meeting_1.m4a', ['recording-p1.m4a', 'recording-p2.m4a'], NOW);
+    state = withSessionFile(state, noteSession, 'recording-p1.m4a');
+    state = withSessionFile(state, noteSession, 'recording-p2.m4a');
+    assert.deepEqual(findRecoveryGroups(twoParts, state, NOW), []);
+});
+
+test('a session with one part already decided about is not offered on its own', () => {
+    const state = withSessionFile(withHandled(emptyRecoveryState(), ['recording-p1.m4a'], NOW), noteSession, 'recording-p1.m4a');
+    const withSecond = withSessionFile(state, noteSession, 'recording-p2.m4a');
+    assert.deepEqual(findRecoveryGroups(twoParts, withSecond, NOW), []);
+});
+
+test('note -> meeting -> 2 parts -> deleted: not offered again', () => {
+    const [group] = findRecoveryGroups(twoParts, switchedToMeeting(false), NOW);
+    const state = withHandled(switchedToMeeting(false), group.files, NOW);
+    assert.equal(state.sessions.length, 0);
+    assert.deepEqual(findRecoveryGroups(twoParts, state, NOW), []);
+});
+
+test('one part: a plain note, and once saved it is not offered again', () => {
+    const one = [twoParts[0]];
+    const state = withSessionFile(emptyRecoveryState(), noteSession, 'recording-p1.m4a');
+    const [group] = findRecoveryGroups(one, state, NOW);
+    assert.deepEqual(group.files, ['recording-p1.m4a']);
+    assert.equal(group.meeting, false);
+    assert.deepEqual(findRecoveryGroups(one, withHandled(state, ['recording-p1.m4a'], NOW), NOW), []);
+});
+
+test('joins survive a round trip and are pruned with their parts', () => {
+    const state = withJoin(switchedToMeeting(), 'meeting_1.m4a', ['recording-p1.m4a', 'recording-p2.m4a'], NOW);
+    assert.deepEqual(parseRecoveryState(JSON.stringify(state)), state);
+    assert.deepEqual(pruneRecoveryState(state, new Set(), NOW).joins, {});
+    assert.deepEqual(Object.keys(pruneRecoveryState(state, new Set(['recording-p2.m4a']), NOW).joins), ['meeting_1.m4a']);
+    assert.deepEqual(pruneRecoveryState(state, new Set(['recording-p2.m4a']), NOW + 30 * DAY).joins, {});
 });

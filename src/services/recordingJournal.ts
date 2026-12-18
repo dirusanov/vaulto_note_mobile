@@ -3,7 +3,9 @@ import {
     fileNameOf,
     parseRecoveryState,
     withHandled,
+    withJoin,
     withSessionFile,
+    withSessionMode,
     type RecordingMode,
     type RecoveryState,
 } from '../utils/recordingRecovery';
@@ -43,4 +45,18 @@ export const noteRecordingHandled = (uris: Array<string | null | undefined>): Pr
     const names = uris.filter((u): u is string => !!u).map(fileNameOf);
     if (!names.length) return Promise.resolve();
     return updateRecoveryState((state) => withHandled(state, names, Date.now()));
+};
+
+/**
+ * The recording became a meeting (or back) while it was running: the "Meeting"
+ * switch, "Continue as a meeting". Its recovery follows the new mode.
+ */
+export const noteRecordingMode = (sessionId: string, mode: RecordingMode): Promise<void> =>
+    updateRecoveryState((state) => withSessionMode(state, sessionId, mode));
+
+/** `joinedUri` was made from these recorder parts: storing it stores them. */
+export const noteRecordingJoin = (joinedUri: string, partUris: string[]): Promise<void> => {
+    const parts = partUris.filter(Boolean).map(fileNameOf);
+    if (!joinedUri || !parts.length) return Promise.resolve();
+    return updateRecoveryState((state) => withJoin(state, fileNameOf(joinedUri), parts, Date.now()));
 };

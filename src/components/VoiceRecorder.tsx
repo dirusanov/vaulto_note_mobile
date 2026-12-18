@@ -568,6 +568,14 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         })();
     }, [meetingMode, visible, isRecording, isPaused, isStopping, duration]);
 
+    // "Meeting" switched on (or off) while recording: the next parts and the
+    // recovery journal follow, so a kill mid-meeting is offered back as a meeting.
+    // "Continue as a meeting" goes through setMeetingMode, so it is covered too.
+    useEffect(() => {
+        if (!isRecording) return;
+        AudioService.setRecordingMode(meetingMode ? 'meeting' : 'note');
+    }, [meetingMode, isRecording]);
+
     function formatDuration(seconds: number): string {
         const mins = Math.floor(seconds / 60);
         const secs = seconds % 60;
