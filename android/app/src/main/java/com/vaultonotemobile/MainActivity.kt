@@ -24,6 +24,9 @@ class MainActivity : ReactActivity() {
     SplashScreenManager.registerOnActivity(this)
     // @generated end expo-splashscreen
     applyOrientationPolicy(resources.configuration)
+    // The link that created this activity, for the React root started below
+    // (also when the process was already running: launcher shortcuts clear the task).
+    LaunchLinkStore.capture(intent)
     super.onCreate(null)
     // "Share -> Vaulto" that cold-started the app.
     ShareIntentStore.capture(applicationContext, intent)

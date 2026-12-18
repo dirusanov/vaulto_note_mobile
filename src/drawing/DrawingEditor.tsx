@@ -1375,8 +1375,9 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     useEffect(() => {
         if (!open || aiOnDeviceOnly) return;
         let cancelled = false;
-        void getInkAiHintSeen().then((seen) => {
-            if (!cancelled && !seen) setAiHint(true);
+        // Not when the phone's own model answers (device-only AI): it cannot tidy up the page.
+        void Promise.all([getInkAiHintSeen(), isOnDeviceAI().catch(() => true)]).then(([seen, local]) => {
+            if (!cancelled && !seen && !local) setAiHint(true);
         });
         return () => {
             cancelled = true;
@@ -1665,24 +1666,6 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                                 </ScrollView>
                             </View>
                         )}
-                        {/* Above the canvas, not over it: the native ink layer takes touches there. */}
-                        {aiHint && !aiOpen && (
-                            <View style={[styles.aiHint, { borderBottomColor: colors.border }]}>
-                                <MaterialCommunityIcons name="creation" size={20} color={colors.primary} />
-                                <Text style={[styles.aiHintText, { color: colors.text }]}>
-                                    {t('drawing.aiHint', 'Circle your writing with the lasso and tap ✨: AI solves, checks, tidies up or translates it.')}
-                                </Text>
-                                <TouchableOpacity
-                                    onPress={dismissAiHint}
-                                    style={styles.aiHintClose}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={t('a11y.close', 'Close')}
-                                    hitSlop={8}
-                                >
-                                    <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-                        )}
                         <View ref={canvasAreaRef} style={styles.root} collapsable={false}>
                             <DrawingCanvas
                                 ref={attachCanvas}
@@ -1777,6 +1760,26 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             )}
                             {popoverView}
                         </View>
+                        {/* Below the canvas, not over it: the native ink layer takes touches there. Below, not
+                            above: the page is drawn from its top edge, so the canvas only grows or shrinks
+                            at the bottom when the hint comes and goes, and the ink stays where it is. */}
+                        {aiHint && !aiOpen && !textEdit && (
+                            <View style={[styles.aiHint, { borderTopColor: colors.border }]}>
+                                <MaterialCommunityIcons name="creation" size={20} color={colors.primary} />
+                                <Text style={[styles.aiHintText, { color: colors.text }]}>
+                                    {t('drawing.aiHint', 'Circle your writing with the lasso and tap ✨: AI solves, checks, tidies up or translates it.')}
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={dismissAiHint}
+                                    style={styles.aiHintClose}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('a11y.close', 'Close')}
+                                    hitSlop={8}
+                                >
+                                    <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                            </View>
+                        )}
                     </SafeAreaView>
                     </ModalSafeAreaProvider>
                 </GestureHandlerRootView>
@@ -1867,7 +1870,7 @@ const styles = createStyles(() => ({
         paddingStart: 14,
         paddingEnd: 6,
         paddingVertical: 6,
-        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderTopWidth: StyleSheet.hairlineWidth,
     },
     aiHintText: { flex: 1, fontSize: 14, lineHeight: 19 },
     aiHintClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
