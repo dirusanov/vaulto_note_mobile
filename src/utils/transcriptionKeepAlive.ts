@@ -39,6 +39,15 @@ export const RECORDING_KEEP_ALIVE_SECONDS = 30;
 export const shouldKeepAliveForRecording = (durationSeconds: number | undefined | null): boolean =>
     typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds >= RECORDING_KEEP_ALIVE_SECONDS;
 
+/**
+ * A shared file is held from the moment it arrives (its length is not known
+ * yet); once its length is read, a short one lets go at once, like a short
+ * recording. Unknown length (0, unreadable) keeps the hold: it may be long.
+ */
+export const shouldKeepAliveForSharedAudio = (durationSeconds: number | undefined | null): boolean =>
+    !(typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0)
+    || shouldKeepAliveForRecording(durationSeconds);
+
 /** Uploads smaller than this finish in seconds; no notification for them (~2 min of speech). */
 export const CLOUD_UPLOAD_KEEP_ALIVE_BYTES = 1_000_000;
 

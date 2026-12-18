@@ -4,7 +4,7 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { navigationRef } from '../navigation/deepLinks';
 import { Sound } from './audioPlayback';
 import { haptics } from '../utils/haptics';
-import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive } from './transcriptionForeground';
+import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive, settleSharedAudioKeepAlive } from './transcriptionForeground';
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
@@ -67,6 +67,8 @@ export const useShareIntake = (
                     (navigationRef.navigate as any)('NoteEdit', { noteId: note.id });
                 } else if (payload.kind === 'audio') {
                     const duration = await readDuration(payload.path);
+                    // A short file lets go now: no service, no notification for it.
+                    settleSharedAudioKeepAlive(payload.path, duration);
                     navigationRef.dispatch(StackActions.push('NoteEdit', {
                         initialRecording: { uri: payload.path, duration, mimeType: payload.mimeType || 'audio/m4a' },
                         initialTranscribe: true,

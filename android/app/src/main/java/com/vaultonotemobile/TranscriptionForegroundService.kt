@@ -192,7 +192,7 @@ class TranscriptionForegroundService : Service() {
             }
             builder
                 .setContentTitle(title?.takeIf { it.isNotBlank() } ?: context.getString(R.string.transcription_notification_title))
-                .setSmallIcon(R.drawable.ic_tile_mic)
+                .setSmallIcon(R.drawable.ic_notification_transcribe)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
