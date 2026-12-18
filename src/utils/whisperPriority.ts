@@ -4,8 +4,10 @@
  * queued recordings) must never keep the person waiting: it starts only when
  * the model is idle, and gives way as soon as anything else wants the model
  * (a recording made now, dictation, the local AI model, which does not fit in
- * memory next to it). Giving way stops Whisper (whisper.rn abort) and fails the
- * job with LOCAL_WHISPER_YIELDED; the recording stays queued and is tried later.
+ * memory next to it). Giving way stops Whisper (whisper.rn abort; on Android it
+ * interrupts only with patches/whisper.rn+*.patch) and fails the job with
+ * LOCAL_WHISPER_YIELDED; the recording stays queued and is tried later. A run
+ * that finished before it noticed keeps its text (`awaitStoppableRun`).
  *
  * A job the person started and then walked away from (they left the note while
  * its recording was being transcribed: a "detached" job) counts as theirs while
@@ -152,4 +154,34 @@ export const createWhisperPriority = () => {
         /** The model is in use or wanted (a background job included). */
         busy: (): boolean => foreground > 0 || background !== null || userJobs.size > 0,
     };
+};
+
+/**
+ * Waits for one stoppable Whisper run (whisper.rn `transcribe`: `{ stop, promise }`)
+ * and hands its stop to the ticket, so giving way interrupts Whisper itself.
+ * A run that came back whole is kept even if it was asked to give way meanwhile
+ * (it finished before it noticed): throwing it away would only make the queue
+ * transcribe the whole recording again. Only a run whisper.rn reports as cut
+ * short (`isAborted`, or a rejection after the request) fails with
+ * LOCAL_WHISPER_YIELDED.
+ */
+export const awaitStoppableRun = async <T extends { isAborted?: boolean }>(
+    run: { promise?: Promise<T | null | undefined>; stop?: () => unknown },
+    ticket?: BackgroundTicket,
+): Promise<T> => {
+    ticket?.setStop(run.stop ?? null);
+    try {
+        let payload: T;
+        try {
+            payload = ((await run.promise) ?? {}) as T;
+        } catch (error) {
+            // whisper.rn rejects an interrupted run (Android: "Code: -999").
+            if (ticket?.yielded()) throw new Error(LOCAL_WHISPER_YIELDED);
+            throw error;
+        }
+        if (payload.isAborted) throw new Error(LOCAL_WHISPER_YIELDED);
+        return payload;
+    } finally {
+        ticket?.setStop(null);
+    }
 };

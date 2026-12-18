@@ -17,7 +17,7 @@ import {
 } from './modelDownload';
 
 import type { TimedSegment } from '../utils/phraseTiming';
-import { createWhisperPriority, LOCAL_WHISPER_YIELDED, type BackgroundTicket } from '../utils/whisperPriority';
+import { awaitStoppableRun, createWhisperPriority, LOCAL_WHISPER_YIELDED, type BackgroundTicket } from '../utils/whisperPriority';
 
 export { LOCAL_WHISPER_YIELDED };
 
@@ -554,21 +554,11 @@ const runLocalTranscription = async (
                 ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
             });
             if (!hasAsyncTranscript(response)) return await response;
-            ticket?.setStop(response.stop ?? null);
-            try {
-                let payload: WhisperTranscriptPayload;
-                try {
-                    payload = (await response.promise) ?? {};
-                } catch (error) {
-                    // An abort may also come back as a rejection.
-                    if (ticket?.yielded()) throw yieldedError();
-                    throw error;
-                }
-                if (payload.isAborted || ticket?.yielded()) throw yieldedError();
-                return payload;
-            } finally {
-                ticket?.setStop(null);
-            }
+            // A text that came back whole is kept even if the person started
+            // recording meanwhile; only a run Whisper really cut short gives way.
+            const payload = await awaitStoppableRun(response, ticket);
+            if (ticket?.yielded()) console.log('[LocalWhisper] Finished before it could give way; keeping the text');
+            return payload;
         };
 
         let result = await run(options?.language);
