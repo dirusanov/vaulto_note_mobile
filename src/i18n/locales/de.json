@@ -1640,5 +1640,13 @@
     "failedTitle": "Datei konnte nicht geöffnet werden",
     "unreadableFile": "Vaulto kann diese Datei nicht lesen. Speichere sie zuerst auf dem Gerät und teile sie dann erneut.",
     "emptyFile": "Die Datei ist leer. Prüfe sie in der App, aus der du teilst, und versuche es erneut."
+  },
+  "recovery": {
+    "title": "Unvollständige Aufnahme gefunden",
+    "message": "Die App wurde während einer Aufnahme geschlossen ({{when}}). {{length}} davon können gespeichert werden.",
+    "messageMeeting": "Die App wurde während der Aufnahme eines Meetings geschlossen ({{when}}). {{length}} davon können gespeichert werden.",
+    "save": "Als Notiz speichern",
+    "delete": "Löschen",
+    "later": "Später"
   }
 }

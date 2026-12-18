@@ -6314,6 +6314,14 @@ export const NoteEditScreen = () => {
             if (intakeKey && intakeDetails) {
                 await recordIntake({ sourceUri: intakeKey, kind: 'recording', receivedAt: Date.now(), ...intakeDetails, savedPath });
             }
+            // Stored: a kill from here on must not offer its parts back as an unfinished recording.
+            // Every source file, whatever the recording turned out to be (a recovered
+            // group saved as a plain note has no segments): otherwise it comes back.
+            await AudioService.markRecordingHandled([
+                recording.uri,
+                ...(recording.segments ?? []),
+                ...(recording.recoveredFrom ?? []),
+            ]);
             // A second recording may have finished encrypting while the first
             // one was creating this draft. Re-read its id after that write.
             while (isCreatingNote.current) await new Promise(r => setTimeout(r, 100));
