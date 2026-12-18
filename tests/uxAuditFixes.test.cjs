@@ -154,3 +154,52 @@ test('the handwritten-note entry, the drawing AI hint and the on-device line exi
     const shortcuts = fs.readFileSync(path.join(res, 'xml/shortcuts.xml'), 'utf8');
     assert.match(shortcuts, /android:data="vaultonote:\/\/ink"/);
 });
+
+// 2026-12-17 explore run: on a 411dp phone the drawing header (✕ … AI, Done)
+// overflowed: AI was cut off and Done was off screen, so a drawing could only
+// be discarded. The layout is now counted from the buttons, not a width threshold.
+const headerLayout = require('../.test-build/uxAudit/drawing/drawingHeaderLayout.js');
+const doneLabels = ['Done', 'Готово', 'Fertig', 'تم', '完了', 'Terminé', 'Listo', 'Concluído', 'पूर्ण', '完成'];
+
+/** Rendered width of the header the layout asks for (mirrors the styles in DrawingEditor). */
+const renderedHeaderWidth = ({ fontScale, doneLabel, inlineTools, recording }, layout) => {
+    const { DRAWING_HEADER_BUTTON: button, DRAWING_HEADER_GAP: gap, DRAWING_HEADER_PADDING: padding } = headerLayout;
+    const fixed = inlineTools ? 4 : 5; // ✕, Undo, Redo, ⌃, AI
+    const actions = layout.actionsInHeader ? 4 + (recording ? 2 : 0) : 0;
+    const icons = fixed + actions;
+    const done = layout.labelDone
+        ? 40 + require('../.test-build/uxAudit/utils/toolbarLayout.js').estimateLabelWidth(doneLabel, 15 * Math.max(1, fontScale))
+        : button;
+    // Children: icons, spacer, Done.
+    return 2 * padding + icons * button + done + (icons + 1) * gap;
+};
+
+test('drawing header: Close and Done always fit, 320–900dp, large text, every language', () => {
+    for (let width = 320; width <= 900; width += 1) {
+        for (const fontScale of [0.85, 1, 1.3, 2]) {
+            for (const doneLabel of doneLabels) {
+                for (const recording of [false, true]) {
+                    const input = { width, fontScale, doneLabel, inlineTools: false, recording };
+                    const layout = headerLayout.drawingHeaderLayout(input);
+                    assert.ok(
+                        renderedHeaderWidth(input, layout) <= width,
+                        `overflow at ${width}dp, font ×${fontScale}, "${doneLabel}", recording ${recording}`,
+                    );
+                }
+            }
+        }
+    }
+    assert.ok(headerLayout.drawingHeaderMinWidth() <= 320);
+});
+
+test('drawing header: a 411dp phone moves the actions to the tool row; a tablet keeps them', () => {
+    const phone = headerLayout.drawingHeaderLayout({ width: 411, fontScale: 1, doneLabel: 'Done', inlineTools: false, recording: true });
+    assert.deepStrictEqual(phone, { actionsInHeader: false, labelDone: true });
+    const tablet = headerLayout.drawingHeaderLayout({ width: 800, fontScale: 1, doneLabel: 'Готово', inlineTools: false, recording: true });
+    assert.deepStrictEqual(tablet, { actionsInHeader: true, labelDone: true });
+    // At 320dp with 200% text the word no longer fits next to the fixed buttons: ✓ instead.
+    const tiny = headerLayout.drawingHeaderLayout({ width: 320, fontScale: 2, doneLabel: 'Terminé', inlineTools: false, recording: true });
+    assert.deepStrictEqual(tiny, { actionsInHeader: false, labelDone: false });
+    // Inline tools (≥1250dp) always keep the actions in the header.
+    assert.strictEqual(headerLayout.drawingHeaderLayout({ width: 1300, fontScale: 1, doneLabel: 'Done', inlineTools: true, recording: true }).actionsInHeader, true);
+});
