@@ -393,7 +393,8 @@
       "vocabulary": "पहचानने के लिए शब्द",
       "vocabularyDesc": "नाम और शब्द जिन्हें सही लिखना है",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, अनन्या शर्मा",
-      "vocabularyHint": "अल्पविराम से अलग करें। वाक् पहचान इन्हीं वर्तनियों की अपेक्षा करेगी।"
+      "vocabularyHint": "अल्पविराम से अलग करें। वाक् पहचान इन्हीं वर्तनियों की अपेक्षा करेगी।",
+      "vocabularyDropped": "जगह नहीं है, सहेजा नहीं जाएगा: {{words}}"
     },
     "models": {
       "row": "मॉडल",

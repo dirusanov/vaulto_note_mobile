@@ -115,11 +115,26 @@ const VOCABULARY_MAX_TERM_CHARS = 60;
 
 const termKey = (term: string) => term.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 
-/** Terms from what the user typed: split on commas, semicolons and new lines, trimmed, without duplicates or empties, capped in length. */
-export const normalizeVocabulary = (raw: string | null | undefined): string[] => {
-    const out: string[] = [];
+export interface VocabularyCheck {
+    /** What is kept: fits in VOCABULARY_MAX_CHARS. */
+    terms: string[];
+    /** Terms past the limit, in the order typed: they are not saved. */
+    dropped: string[];
+    /** Length of the whole list joined with ", ", dropped terms included (the counter in Settings). */
+    length: number;
+}
+
+/**
+ * Terms from what the user typed: split on commas, semicolons and new lines, trimmed,
+ * without duplicates or empties. The list is kept in order up to the first term that
+ * does not fit; that term and every one after it are `dropped`, so Settings can name
+ * them before saving instead of losing them silently.
+ */
+export const checkVocabulary = (raw: string | null | undefined): VocabularyCheck => {
+    const terms: string[] = [];
+    const dropped: string[] = [];
     const seen = new Set<string>();
-    let total = 0;
+    let length = 0;
     for (const part of (raw || '').split(/[,;\n\r，、；]+/)) {
         const term = part
             .replace(/\s+/g, ' ')
@@ -130,15 +145,17 @@ export const normalizeVocabulary = (raw: string | null | undefined): string[] =>
             .trim();
         const key = termKey(term);
         if (!key || seen.has(key)) continue;
-        // Joined with ", ": each term after the first costs two more characters.
-        const cost = term.length + (out.length ? 2 : 0);
-        if (total + cost > VOCABULARY_MAX_CHARS) break;
         seen.add(key);
-        out.push(term);
-        total += cost;
+        // Joined with ", ": each term after the first costs two more characters.
+        length += term.length + (seen.size > 1 ? 2 : 0);
+        if (!dropped.length && length <= VOCABULARY_MAX_CHARS) terms.push(term);
+        else dropped.push(term);
     }
-    return out;
+    return { terms, dropped, length };
 };
+
+/** The terms that fit (see `checkVocabulary`). */
+export const normalizeVocabulary = (raw: string | null | undefined): string[] => checkVocabulary(raw).terms;
 
 /** The text stored and shown in Settings. */
 export const formatVocabulary = (terms: string[]): string => terms.join(', ');

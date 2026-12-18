@@ -393,7 +393,8 @@
       "vocabulary": "Words to recognize",
       "vocabularyDesc": "Names and terms to spell right",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, Anna Kowalski",
-      "vocabularyHint": "Separate with commas. Speech recognition will expect these spellings."
+      "vocabularyHint": "Separate with commas. Speech recognition will expect these spellings.",
+      "vocabularyDropped": "Won’t fit and won’t be saved: {{words}}"
     },
     "models": {
       "row": "Models",

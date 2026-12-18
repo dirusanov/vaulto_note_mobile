@@ -393,7 +393,8 @@
       "vocabulary": "Wörter zum Erkennen",
       "vocabularyDesc": "Namen und Begriffe, die richtig geschrieben werden sollen",
       "vocabularyPlaceholder": "Vaulto, Kubernetes, Anna Schneider",
-      "vocabularyHint": "Durch Kommas trennen. Die Spracherkennung erwartet diese Schreibweise."
+      "vocabularyHint": "Durch Kommas trennen. Die Spracherkennung erwartet diese Schreibweise.",
+      "vocabularyDropped": "Passt nicht und wird nicht gespeichert: {{words}}"
     },
     "models": {
       "row": "Modelle",
