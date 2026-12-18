@@ -1596,7 +1596,8 @@
       "failed": "Couldn’t transcribe · audio saved",
       "needsModel": "Audio saved · speech model needed",
       "queued": "Audio saved · open for text",
-      "awaitingNote": "Text ready · open the note to add it"
+      "awaitingNote": "Text ready · open the note to add it",
+      "noSpeech": "No speech recognized · audio saved"
     },
     "note": {
       "waitingNetwork": "Waiting for network. The recording is saved on this phone; its text will appear once you’re online.",

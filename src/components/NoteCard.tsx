@@ -237,10 +237,15 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
         awaitingNote: t('recordingStatus.card.awaitingNote', 'Text ready · open the note to add it'),
         queued: t('recordingStatus.card.queued', 'Audio saved · open for text'),
     }[recordingStatus] : '';
+    // Transcribed, but nothing came back (silence, or speech nobody could make out):
+    // said on the card, so the recording does not look forgotten.
+    const noSpeechLabel = !unreadable && !recordingStatus && isSilentRecording
+        ? t('recordingStatus.card.noSpeech', 'No speech recognized · audio saved')
+        : '';
     const voiceLabel = [
         t('notes.voiceRecording'),
         voiceDuration,
-        isSilentRecording ? t('voice.noSpeechInRecording', 'No speech in this recording') : '',
+        noSpeechLabel || (isSilentRecording ? t('voice.noSpeechInRecording', 'No speech in this recording') : ''),
         recordingStatusLabel,
     ].filter(Boolean).join(', ');
     // Read aloud without the box glyphs; a ticked item says so.
@@ -367,6 +372,12 @@ export const NoteCard = ({ note, onPress, onLongPress, isSelectionMode = false, 
                     </Text>
                 ) : null}
                 {drawingSvg && !isDrawingOnly && <DrawingThumbnail svg={drawingSvg} />}
+                {noSpeechLabel ? (
+                    <View style={styles.recordingStatus} importantForAccessibility="no-hide-descendants">
+                        <MaterialIcons name="voice-over-off" size={14} color={colors.textSecondary} />
+                        <Text style={styles.recordingStatusText} numberOfLines={2}>{noSpeechLabel}</Text>
+                    </View>
+                ) : null}
                 {recordingStatus && recordingStatusLabel ? (
                     <View style={styles.recordingStatus} importantForAccessibility="no-hide-descendants">
                         <MaterialIcons

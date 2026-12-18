@@ -457,9 +457,17 @@ export const isLocalWhisperBusy = (): boolean => activeJob !== null || priority.
  */
 export const holdLocalWhisperForForeground = async (): Promise<() => void> => {
     const end = priority.beginForeground();
-    await priority.yieldBackground();
+    await priority.yieldForUser();
     return end;
 };
+
+/**
+ * The person starts recording: a background transcription, or one they left
+ * (they went back from its note), stops at once so the recording does not
+ * compete with Whisper for the CPU; none starts until `end()`. Not awaited:
+ * the recording never waits for it.
+ */
+export const claimLocalWhisperForRecording = (): (() => void) => priority.claimForUser();
 
 /**
  * Sign-out or another account: stops the app's own background transcription
@@ -479,6 +487,10 @@ export const transcribeWithLocalWhisperTimed = (
         if (!ticket) return Promise.reject(yieldedError());
         return withTranscriptionQueue(() => runLocalTranscription(audioUri, options, ticket)).finally(ticket.end);
     }
+    if (options?.yieldWhen) {
+        const ticket = priority.beginUserJob(options.yieldWhen);
+        return withTranscriptionQueue(() => runLocalTranscription(audioUri, options, ticket)).finally(ticket.end);
+    }
     const end = priority.beginForeground();
     return withTranscriptionQueue(() => runLocalTranscription(audioUri, options)).finally(end);
 };
@@ -495,6 +507,12 @@ type LocalTranscribeOptions = {
      * model and is stopped (LOCAL_WHISPER_YIELDED) when anything else wants it.
      */
     background?: boolean;
+    /**
+     * Started by the person, who may leave it (utils/whisperPriority
+     * beginUserJob): while this answers true, their next recording, dictation
+     * or local AI request stops it (LOCAL_WHISPER_YIELDED).
+     */
+    yieldWhen?: () => boolean;
 };
 
 /**
@@ -615,7 +633,7 @@ export const startRealtimeDictation = async (
     // starts before dictation holds it.
     const endForeground = priority.beginForeground();
     try {
-        await priority.yieldBackground();
+        await priority.yieldForUser();
         await makeRoomForWhisper(status.fileUri);
         beginJob('dictation');
     } finally {

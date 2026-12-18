@@ -1601,7 +1601,8 @@
       "failed": "No se pudo transcribir · audio guardado",
       "needsModel": "Audio guardado · falta el modelo de voz",
       "queued": "Audio guardado · ábrela para ver el texto",
-      "awaitingNote": "Texto listo · abre la nota para añadirlo"
+      "awaitingNote": "Texto listo · abre la nota para añadirlo",
+      "noSpeech": "No se reconoció voz · audio guardado"
     },
     "note": {
       "waitingNetwork": "Esperando conexión. La grabación está guardada en este teléfono; el texto aparecerá cuando tengas internet.",

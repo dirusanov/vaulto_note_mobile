@@ -1362,6 +1362,38 @@ export const getVoiceRecordingsLocal = async (userId: string, noteId: string): P
     } catch (e) { return []; }
 };
 
+/**
+ * Whether the note holds any recording. Unlike getVoiceRecordingsLocal a failed
+ * read answers true: it guards deleting a note as empty, and a note must never
+ * be deleted with its audio because the database was busy.
+ */
+export const noteHasVoiceRecordings = async (userId: string, noteId: string): Promise<boolean> => {
+    userId = currentLocalOwner(userId);
+    if (Platform.OS === 'web') return false;
+    try {
+        const row = await withDbRetry('count voice', (database) => (
+            database.getFirstAsync<{ count: number }>('SELECT COUNT(*) AS count FROM voice_recordings WHERE note_id = ? AND user_id = ?', [noteId, userId])
+        ));
+        return (row?.count ?? 0) > 0;
+    } catch {
+        return true;
+    }
+};
+
+/** The note (if any) whose own audio is this stored file: one created right before the app died. */
+export const findNoteIdByAudioPath = async (userId: string, filePath: string): Promise<string | null> => {
+    userId = currentLocalOwner(userId);
+    if (Platform.OS === 'web' || !filePath) return null;
+    const row = await withDbRetry('note by audio', (database) => (
+        database.getFirstAsync<{ id: string }>(
+            `SELECT id FROM notes WHERE user_id = ? AND audio_file_path = ?
+             UNION SELECT note_id AS id FROM voice_recordings WHERE user_id = ? AND file_path = ? LIMIT 1`,
+            [userId, filePath, userId, filePath],
+        )
+    ));
+    return row?.id ?? null;
+};
+
 export const saveVoiceRecordingLocal = async (userId: string, recording: VoiceRecording): Promise<void> => {
     userId = currentLocalOwner(userId);
     if (Platform.OS === 'web') return;

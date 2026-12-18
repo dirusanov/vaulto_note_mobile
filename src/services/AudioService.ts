@@ -91,6 +91,24 @@ class AudioServiceClass {
     private meteringTimer: ReturnType<typeof setInterval> | null = null;
     private micPermissionGranted = false;
 
+    /** Told when the microphone starts and stops (services/recordingPriority: Whisper gives way). */
+    private activityListener: ((recording: boolean) => void) | null = null;
+    private recordingActive = false;
+
+    onRecordingActivity(listener: ((recording: boolean) => void) | null): void {
+        this.activityListener = listener;
+    }
+
+    private setRecordingActive(active: boolean): void {
+        if (this.recordingActive === active) return;
+        this.recordingActive = active;
+        try {
+            this.activityListener?.(active);
+        } catch {
+            // A listener never breaks recording.
+        }
+    }
+
     private stopMetering(): void {
         if (this.meteringTimer) {
             clearInterval(this.meteringTimer);
@@ -205,6 +223,8 @@ class AudioServiceClass {
             alert('Audio recording is not supported in the browser. Please use the mobile app.');
             return;
         }
+        // First of all: a transcription running on its own gives the CPU to the person.
+        this.setRecordingActive(true);
         try {
             // The recorder asked already; asking again is a native round trip
             // on every start (and every meeting segment).
@@ -271,6 +291,7 @@ class AudioServiceClass {
             this.completedSegmentsMs = 0;
         } catch (error) {
             console.error('Failed to start recording:', error);
+            if (!this.recording) this.setRecordingActive(false);
             throw error;
         }
     }
@@ -280,6 +301,7 @@ class AudioServiceClass {
      */
     async stopRecording(): Promise<AudioRecording | null> {
         if (Platform.OS === 'web') return null;
+        this.setRecordingActive(false);
         try {
             if (!this.recording) {
                 return null;
@@ -407,6 +429,7 @@ class AudioServiceClass {
      * Cancel recording and clean up
      */
     async cancelRecording(): Promise<void> {
+        this.setRecordingActive(false);
         if (this.recording) {
             try {
                 const recorder = this.recording;

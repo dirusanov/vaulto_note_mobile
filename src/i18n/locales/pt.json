@@ -1601,7 +1601,8 @@
       "failed": "Não foi possível transcrever · áudio salvo",
       "needsModel": "Áudio salvo · falta o modelo de voz",
       "queued": "Áudio salvo · abra para ver o texto",
-      "awaitingNote": "Texto pronto · abra a nota para adicioná-lo"
+      "awaitingNote": "Texto pronto · abra a nota para adicioná-lo",
+      "noSpeech": "Nenhuma fala reconhecida · áudio salvo"
     },
     "note": {
       "waitingNetwork": "Aguardando rede. A gravação está salva neste telefone; o texto aparecerá quando você estiver online.",

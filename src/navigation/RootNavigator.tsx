@@ -11,6 +11,9 @@ import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useNotificationRouting } from '../services/notifications';
 import { requestPendingTranscriptionRetry, usePendingTranscriptionRetry } from '../services/pendingTranscriptionRetry';
+import { useRecordingIntakeRecovery } from '../services/recordingIntake';
+// Recording takes the CPU from transcriptions nobody is waiting for.
+import '../services/recordingPriority';
 
 // The ThemeProvider remounts the tree when the color scheme changes; the last
 // navigation state is kept here so the user stays on the screen they were on.
@@ -54,6 +57,8 @@ export const RootNavigator = () => {
     useNotificationRouting();
     // Recordings still without text are transcribed without opening their note.
     usePendingTranscriptionRetry();
+    // Shared files and recordings a killed app left half-saved are finished (and queued).
+    useRecordingIntakeRecovery();
 
     return (
         <NavigationContainer

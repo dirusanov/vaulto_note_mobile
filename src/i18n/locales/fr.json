@@ -1601,7 +1601,8 @@
       "failed": "Échec de la transcription · audio enregistré",
       "needsModel": "Audio enregistré · modèle vocal requis",
       "queued": "Audio enregistré · ouvrez pour le texte",
-      "awaitingNote": "Texte prêt · ouvrez la note pour l’ajouter"
+      "awaitingNote": "Texte prêt · ouvrez la note pour l’ajouter",
+      "noSpeech": "Aucune parole reconnue · audio enregistré"
     },
     "note": {
       "waitingNetwork": "En attente de réseau. L’enregistrement est sauvegardé sur ce téléphone ; le texte apparaîtra dès que vous serez en ligne.",

@@ -183,6 +183,73 @@ test('whisper priority: asked to give way before Whisper started, the stop runs 
     assert.equal(priority.busy(), false);
 });
 
+test('whisper priority: a recording stops a transcription the person left, not one they watch', async () => {
+    const priority = createWhisperPriority();
+    let left = false;
+    const watched = priority.beginUserJob(() => false);
+    const leftBehind = priority.beginUserJob(() => left);
+    let stops = 0;
+    leftBehind.setStop(() => { stops += 1; });
+    // The person's jobs keep the app's own ones out.
+    assert.equal(priority.beginBackground(), null);
+    assert.equal(priority.busy(), true);
+    // Still in its note: a recording does not stop it.
+    const endFirst = priority.claimForUser();
+    assert.equal(leftBehind.yielded(), false);
+    assert.equal(stops, 0);
+    endFirst();
+    // Left the note: the next recording takes the model back at once.
+    left = true;
+    const endRecording = priority.claimForUser();
+    assert.equal(leftBehind.yielded(), true);
+    assert.equal(stops, 1);
+    assert.equal(watched.yielded(), false, 'a job the person watches is never stopped');
+    leftBehind.end();
+    watched.end();
+    // While the person records, nothing of the app's own starts.
+    assert.equal(priority.beginBackground(), null);
+    endRecording();
+    endRecording();
+    assert.equal(priority.busy(), false);
+    const ticket = priority.beginBackground();
+    assert.ok(ticket);
+    ticket.end();
+});
+
+test('whisper priority: a recording stops the background job too, without waiting for it', async () => {
+    const priority = createWhisperPriority();
+    const ticket = priority.beginBackground();
+    let stops = 0;
+    ticket.setStop(() => { stops += 1; });
+    const end = priority.claimForUser();
+    assert.equal(ticket.yielded(), true);
+    assert.equal(stops, 1);
+    // claimForUser returned at once; the job ends when Whisper stops.
+    let gone = false;
+    const waiting = priority.yieldForUser().then(() => { gone = true; });
+    await Promise.resolve();
+    assert.equal(gone, false);
+    ticket.end();
+    await waiting;
+    assert.equal(gone, true);
+    end();
+    assert.equal(priority.busy(), false);
+});
+
+test('whisper priority: a new job of the person stops one they left; a job asked before Whisper starts stops on set', () => {
+    const priority = createWhisperPriority();
+    const leftBehind = priority.beginUserJob(() => true);
+    const end = priority.beginForeground();
+    assert.equal(leftBehind.yielded(), true);
+    let stops = 0;
+    leftBehind.setStop(() => { stops += 1; });
+    assert.equal(stops, 1);
+    leftBehind.end();
+    leftBehind.end();
+    end();
+    assert.equal(priority.busy(), false);
+});
+
 test('selection skips busy recordings, open notes, paused and skipped ones, keeps queue order', () => {
     const jobs = [
         job({ recordingId: 'a' }),

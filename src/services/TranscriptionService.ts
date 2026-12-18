@@ -641,12 +641,19 @@ async function transcribeAudioOnce(
          * wants it (the result's error is then LOCAL_WHISPER_YIELDED).
          */
         background?: boolean;
+        /**
+         * A run the person started but no longer watches (they left the note):
+         * while this answers true, a recording they start gives the phone's model
+         * precedence and this run stops (error LOCAL_WHISPER_YIELDED; the recording
+         * stays queued for the background retry).
+         */
+        yieldWhen?: () => boolean;
     } = {},
 ): Promise<TranscriptionResult> {
     const selectedLanguage = language || await resolvePreferredTranscriptionLanguage();
     const local = () => {
         options.onMode?.('device');
-        return transcribeViaLocalWhisper(audioUri, selectedLanguage, !!options.background);
+        return transcribeViaLocalWhisper(audioUri, selectedLanguage, !!options.background, options.yieldWhen);
     };
     const localReadyForFallback = async () => !options.cloudOnly && await isLocalSpeechReady();
     if (options.cloudOnly && (options.onDeviceOnly || await getOnDeviceTranscription() || await isOnDeviceTranscriptionActive())) {
@@ -814,8 +821,8 @@ const WAV_BYTES_PER_MS = 32;
  * (Android) so leaving the app does not get the work killed or frozen. Covers the
  * conversion to WAV too, which alone takes a while on a slow phone.
  */
-function transcribeViaLocalWhisper(audioUri: string, language?: string, background = false): Promise<TranscriptionResult> {
-    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress, background));
+function transcribeViaLocalWhisper(audioUri: string, language?: string, background = false, yieldWhen?: () => boolean): Promise<TranscriptionResult> {
+    return withTranscriptionKeepAlive((onProgress) => transcribeViaLocalWhisperInner(audioUri, language, onProgress, background, yieldWhen));
 }
 
 async function transcribeViaLocalWhisperInner(
@@ -823,6 +830,7 @@ async function transcribeViaLocalWhisperInner(
     language: string | undefined,
     onProgress: (percent: number) => void,
     background: boolean,
+    yieldWhen?: () => boolean,
 ): Promise<TranscriptionResult> {
     let preparedAudioUri: string | null = null;
     try {
@@ -851,6 +859,7 @@ async function transcribeViaLocalWhisperInner(
             userLanguages: deviceSpeechLanguages(),
             onProgress,
             ...(background ? { background: true } : {}),
+            ...(yieldWhen && !background ? { yieldWhen } : {}),
         });
         let durationSeconds: number | undefined;
         if (preparedAudioUri !== audioUri) {

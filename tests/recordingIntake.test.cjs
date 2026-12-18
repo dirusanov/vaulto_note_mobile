@@ -1,0 +1,170 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+    parseIntakeJournal,
+    withIntake,
+    withoutIntake,
+    intakeRecoverySteps,
+    intakesToRecover,
+    staleIncomingFiles,
+} = require('../.test-build/pendingRetry/recordingIntake.js');
+
+const root = path.resolve(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+const shared = (patch = {}) => ({
+    sourceUri: 'file:///files/incoming/shared_1.wav',
+    kind: 'shared',
+    receivedAt: 1000,
+    variantId: 'original',
+    micMode: 'force_text',
+    transcribe: true,
+    ...patch,
+});
+const facts = (patch = {}) => ({
+    currentOwner: 'u1',
+    sourceExists: true,
+    savedExists: false,
+    noteId: null,
+    recordingExists: false,
+    recordingHasText: false,
+    queued: false,
+    ...patch,
+});
+
+test('the journal survives a restart and drops what it cannot read', () => {
+    let entries = withIntake([], shared());
+    entries = withIntake(entries, { sourceUri: shared().sourceUri, savedPath: 'file:///files/audio/a.m4a', duration: 120, owner: 'u1' });
+    // A patch never clears what an earlier step wrote.
+    entries = withIntake(entries, { sourceUri: shared().sourceUri, noteId: 'n1', savedPath: undefined });
+    assert.equal(entries.length, 1);
+    const back = parseIntakeJournal(JSON.stringify(entries));
+    assert.deepEqual(back, [{
+        ...shared(),
+        savedPath: 'file:///files/audio/a.m4a',
+        duration: 120,
+        owner: 'u1',
+        noteId: 'n1',
+        mimeType: undefined,
+        recordingId: undefined,
+        storageScope: undefined,
+        isProtected: undefined,
+    }]);
+    // A patch for an unknown source without a kind adds nothing.
+    assert.equal(withIntake(entries, { sourceUri: 'file:///other', noteId: 'x' }).length, 1);
+    assert.deepEqual(withoutIntake(entries, shared().sourceUri), []);
+    assert.deepEqual(parseIntakeJournal('not json'), []);
+    assert.deepEqual(parseIntakeJournal('{"a":1}'), []);
+    assert.deepEqual(parseIntakeJournal(JSON.stringify([{ sourceUri: 'x', kind: 'nope' }, null, { kind: 'shared' }])), []);
+});
+
+test('killed right after "Share" (still copying): the file is stored, a note made, the recording queued', () => {
+    assert.deepEqual(intakeRecoverySteps(shared(), facts()), { kind: 'finish', steps: ['save', 'createNote', 'saveRecording', 'enqueue'] });
+    // Never asked to transcribe: stored, not queued.
+    assert.deepEqual(intakeRecoverySteps(shared({ transcribe: false }), facts()), { kind: 'finish', steps: ['save', 'createNote', 'saveRecording'] });
+    // The source is gone too (cleared by hand): nothing left to save.
+    assert.deepEqual(intakeRecoverySteps(shared(), facts({ sourceExists: false })), { kind: 'drop', reason: 'lost' });
+});
+
+test('killed after the encrypted copy, before the journal heard of the note: the note found by its audio is reused', () => {
+    const entry = shared({ savedPath: 'file:///files/audio/a.m4a' });
+    // No note yet: one is made.
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ savedExists: true })), { kind: 'finish', steps: ['createNote', 'saveRecording', 'enqueue'] });
+    // A note with that audio exists (created right before the kill): no second note.
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ savedExists: true, noteId: 'n1' })), { kind: 'finish', steps: ['saveRecording', 'enqueue'] });
+    // The copy was lost but the source is there: stored again.
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ savedExists: false })).steps.slice(0, 1), ['save']);
+});
+
+test('killed seconds after the recording was saved, before it was queued: it is queued, nothing duplicated', () => {
+    const entry = shared({ savedPath: 'file:///files/audio/a.m4a', noteId: 'n1', recordingId: 'r1' });
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ savedExists: true, noteId: 'n1', recordingExists: true })), { kind: 'finish', steps: ['enqueue'] });
+    // Already queued, or already transcribed: nothing to do.
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ savedExists: true, noteId: 'n1', recordingExists: true, queued: true })), { kind: 'drop', reason: 'done' });
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ savedExists: true, noteId: 'n1', recordingExists: true, recordingHasText: true })), { kind: 'drop', reason: 'done' });
+});
+
+test('a recording into an existing note goes back into that note', () => {
+    const entry = { ...shared({ kind: 'recording', noteId: 'n7', recordingId: 'r7' }) };
+    assert.deepEqual(intakeRecoverySteps(entry, facts({ noteId: 'n7' })), { kind: 'finish', steps: ['save', 'saveRecording', 'enqueue'] });
+});
+
+test('another account\'s entry, or none signed in, waits; entries handled in this process are left alone', () => {
+    assert.deepEqual(intakeRecoverySteps(shared({ owner: 'u2' }), facts()), { kind: 'wait' });
+    assert.deepEqual(intakeRecoverySteps(shared(), facts({ currentOwner: null })), { kind: 'wait' });
+    const a = shared();
+    const b = shared({ sourceUri: 'file:///files/incoming/b.wav' });
+    assert.deepEqual(intakesToRecover([a, b], new Set([a.sourceUri])), [b]);
+});
+
+test('raw copies nobody names any more are swept after a day, named ones never', () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = 10 * day;
+    const files = [
+        { uri: 'file:///in/old.wav', modifiedMs: now - 2 * day },
+        { uri: 'file:///in/new.wav', modifiedMs: now - 1000 },
+        { uri: 'file:///in/named.wav', modifiedMs: now - 5 * day },
+        { uri: 'file:///in/unknown-age.wav', modifiedMs: 0 },
+    ];
+    assert.deepEqual(staleIncomingFiles(files, [shared({ sourceUri: 'file:///in/named.wav' })], now, day), ['file:///in/old.wav']);
+});
+
+/** The body of `const name = async (...) => {...}` in a source file, for order checks. */
+const bodyOf = (source, signature, end) => {
+    const start = source.indexOf(signature);
+    assert.ok(start >= 0, `${signature} not found`);
+    const stop = source.indexOf(end, start);
+    assert.ok(stop > start, `end of ${signature} not found`);
+    return source.slice(start, stop);
+};
+const before = (body, first, second, why) => {
+    const a = body.indexOf(first);
+    const b = body.indexOf(second);
+    assert.ok(a >= 0, `${first} not found`);
+    assert.ok(b >= 0, `${second} not found`);
+    assert.ok(a < b, why);
+};
+
+test('order in the recording flow: written down, stored, saved, queued, and only then the slow or asking steps', () => {
+    const screen = read('src/screens/NoteEditScreen.tsx');
+    const flow = bodyOf(screen, 'const handleRecordingFinish = async (', 'const handleInstructionRecordingFinish');
+    before(flow, 'tryLockRecording(voiceId)', 'enqueuePendingTranscription(', 'locked before it is queued: the background retry never takes it from under the flow');
+    before(flow, 'isIntakeInFlight(intakeKey)', 'AudioService.saveAudioFile(', 'a shared file\'s destination is written down before the slow encrypted copy');
+    before(flow, 'AudioService.saveAudioFile(', "kind: 'recording'", 'a recording is journalled with its encrypted copy');
+    before(flow, 'saveVoiceRecordingLocal(userId, voiceRecording)', 'enqueuePendingTranscription(', 'queued once its row exists');
+    const queued = flow.indexOf('enqueuePendingTranscription(');
+    for (const later of ['await updateNote(currentNoteId', 'requestPrivateAIConsent(', 'isDeviceOffline()', 'transcribeAudio(', 'persistMeetingParts(']) {
+        const at = flow.indexOf(later);
+        assert.ok(at > queued, `queued before ${later}`);
+    }
+    before(flow, 'enqueuePendingTranscription(', 'finishIntake(intakeKey)', 'the journal entry goes only once the queue has it');
+    // Not to be transcribed after all: taken out of the queue again.
+    assert.match(flow, /!shouldTranscribe && !skippedOffline\) \{[\s\S]{0,200}removePendingTranscription\(userId, currentNoteId, voiceId\)/);
+    // The person decides about the model with no service running.
+    assert.match(flow, /ON_DEVICE_MODEL_REQUIRED\) \{[\s\S]{0,200}endKeepAlive\(\);\s*promptOnDeviceModelRequired\(\)/);
+    // A run given up for the person is not a failure and is picked up again.
+    assert.match(flow, /yieldWhen: personLeftNote/);
+    assert.match(flow, /if \(yieldedToUser\) void requestPendingTranscriptionRetry/);
+});
+
+test('order on "Share": the file is moved and written down before its length is read or the note opens', () => {
+    const intake = read('src/services/shareIntake.ts');
+    before(intake, 'takeInSharedAudio(payload.path', 'readAudioDuration(audioPath)', 'registered before the first slow step');
+    before(intake, 'takeInSharedAudio(payload.path', "StackActions.push('NoteEdit'", 'registered before the note screen opens');
+    const service = read('src/services/recordingIntake.ts');
+    const take = bodyOf(service, 'export const takeInSharedAudio', 'const exists =');
+    before(take, 'FileSystem.moveAsync', 'await recordIntake(', 'moved out of the cache, then journalled under its new path');
+});
+
+test('a note is never deleted as empty while its recordings are in the database', () => {
+    const screen = read('src/screens/NoteEditScreen.tsx');
+    const save = bodyOf(screen, 'const saveNote = useCallback(async', 'const handleBack');
+    before(save, 'noteHasVoiceRecordings(userId, noteId)', 'await deleteNote(noteId)', 'saveNote asks the database before deleting');
+    const notes = read('src/hooks/useNotes.ts');
+    const write = bodyOf(notes, 'const writeNoteNow = async', 'const nextPrivacy');
+    before(write, 'noteHasVoiceRecordings(userId, id)', 'await deleteNoteNow(id)', 'the write queue asks the database before deleting');
+    const back = bodyOf(screen, 'const handleBack = async', 'const handleDelete = async');
+    before(back, 'noteHasVoiceRecordings(userId, localNoteId)', 'shouldAutoCleanEmptyNote(', 'Back asks the database before cleaning an empty draft');
+});

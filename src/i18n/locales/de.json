@@ -1594,7 +1594,8 @@
       "failed": "Transkription fehlgeschlagen · Audio gespeichert",
       "needsModel": "Audio gespeichert · Sprachmodell nötig",
       "queued": "Audio gespeichert · öffnen für Text",
-      "awaitingNote": "Text bereit · Notiz öffnen, um ihn einzufügen"
+      "awaitingNote": "Text bereit · Notiz öffnen, um ihn einzufügen",
+      "noSpeech": "Keine Sprache erkannt · Audio gespeichert"
     },
     "note": {
       "waitingNetwork": "Wartet auf Netz. Die Aufnahme ist auf diesem Telefon gespeichert; der Text erscheint, sobald du online bist.",

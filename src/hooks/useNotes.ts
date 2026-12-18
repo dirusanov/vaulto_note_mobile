@@ -15,6 +15,7 @@ import {
     getVoiceRecordingsLocal,
     deleteVoiceRecordingLocal,
     saveVoiceRecordingLocal,
+    noteHasVoiceRecordings,
     sanitizeLocalImprovementLabels,
     saveTrashEntry,
     getTrashEntries,
@@ -684,7 +685,12 @@ export const useNotes = () => {
             }
 
             const hasImprovements = (existing.improvements?.length ?? 0) > 0;
-            const willBeEmpty = !titleToUse.trim() && !hasMeaningfulRichContent(contentToUse) && !hasAudio;
+            // A note whose recordings are still in the database keeps its audio mark
+            // and is never deleted as empty: a caller that had not loaded them yet
+            // (a note just opened) must not erase a voice note waiting for its text.
+            const looksEmpty = !titleToUse.trim() && !hasMeaningfulRichContent(contentToUse) && !hasAudio;
+            if (looksEmpty && await noteHasVoiceRecordings(userId, id)) hasAudio = true;
+            const willBeEmpty = looksEmpty && !hasAudio;
             if (willBeEmpty && !hasImprovements) {
                 // Already inside this note's queue: the unqueued delete.
                 await deleteNoteNow(id);
