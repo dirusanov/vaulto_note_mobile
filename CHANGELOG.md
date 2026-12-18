@@ -11,6 +11,7 @@
 - In a protected or on-device note the drawing assistant says up front that it reads the handwriting but cannot draw, and leaves out the requests it cannot do.
 
 ### Fixed
+- Drawing on a 600–850 dp tablet in portrait: the colours and thicknesses move to a second row under the tools instead of being cut off at the edge.
 - A recording shared from another app without a usable file name is saved with its real audio type; before, a WAV or MP3 saved as ".m4a" failed in the cloud with "Could not transcribe the audio".
 
 ## [1.0.125] - 2026-12-16

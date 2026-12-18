@@ -203,3 +203,36 @@ test('drawing header: a 411dp phone moves the actions to the tool row; a tablet 
     // Inline tools (≥1250dp) always keep the actions in the header.
     assert.strictEqual(headerLayout.drawingHeaderLayout({ width: 1300, fontScale: 1, doneLabel: 'Done', inlineTools: true, recording: true }).actionsInHeader, true);
 });
+
+// 2026-12-18 tablet run: at 617dp portrait the tool row scrolled with no sign of
+// it and the palette was cut off at the edge. 600–850dp tablets now split it in two.
+const toolRow = require('../.test-build/uxAudit/drawing/drawingToolRowLayout.js');
+
+test('drawing tool row: every tool and colour is on screen on 600–850dp tablets', () => {
+    // Mirrors the styles in DrawingEditor (toolButton, sizeButton, swatchButton, paletteDivider, toolRowContent).
+    assert.strictEqual(toolRow.SINGLE_ROW_WIDTH, 16 + 9 * 40 + 11 * 36 + 3 * 13 + 22 * 2);
+    for (let width = 600; width <= 1400; width += 1) {
+        const { twoRows } = toolRow.drawingToolRowLayout({ width, tablet: true });
+        const widest = twoRows ? Math.max(toolRow.TOOLS_ROW_WIDTH, toolRow.OPTIONS_ROW_WIDTH) : toolRow.SINGLE_ROW_WIDTH;
+        assert.ok(widest <= width, `cut off at ${width}dp`);
+        // Two rows only where one does not fit: wide tablets keep the single row.
+        assert.strictEqual(twoRows, width < toolRow.SINGLE_ROW_WIDTH, `${width}dp`);
+    }
+    // 600 and 700dp portrait split; the same tablets in landscape (≥ 960dp) keep one row.
+    assert.strictEqual(toolRow.drawingToolRowLayout({ width: 600, tablet: true }).twoRows, true);
+    assert.strictEqual(toolRow.drawingToolRowLayout({ width: 700, tablet: true }).twoRows, true);
+    assert.strictEqual(toolRow.drawingToolRowLayout({ width: 960, tablet: true }).twoRows, false);
+    // Phones keep the one scrolling row, portrait and landscape.
+    for (const width of [320, 360, 411, 430, 800, 900]) {
+        assert.strictEqual(toolRow.drawingToolRowLayout({ width, tablet: false }).twoRows, false, `${width}dp phone`);
+    }
+});
+
+test('drawing tool row: the styles the layout counts have not changed', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../src/drawing/DrawingEditor.tsx'), 'utf8');
+    assert.match(src, /toolButton: \{ width: 40,/);
+    assert.match(src, /sizeButton: \{ width: 36,/);
+    assert.match(src, /swatchButton: \{ width: 36,/);
+    assert.match(src, /paletteDivider: \{ width: StyleSheet\.hairlineWidth, height: 26, backgroundColor: colors\.border, marginHorizontal: 6 \}/);
+    assert.match(src, /toolRowContent: \{[^}]*paddingHorizontal: 8, gap: 2 \}/);
+});

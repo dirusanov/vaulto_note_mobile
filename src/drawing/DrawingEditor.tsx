@@ -48,6 +48,7 @@ import { isOnDeviceAI } from '../services/AIService';
 import { InkAssistantSheet } from './InkAssistantSheet';
 import { useInkAssistant } from './useInkAssistant';
 import { drawingHeaderLayout } from './drawingHeaderLayout';
+import { drawingToolRowLayout } from './drawingToolRowLayout';
 
 type Props = {
     visible: boolean;
@@ -277,6 +278,8 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
     });
     const compactDone = !headerLayout.labelDone;
     const settingsInToolRow = !headerLayout.actionsInHeader;
+    // A 600–850dp tablet puts the options in a second row instead of cutting the palette off.
+    const toolRowSplit = !inlineTools && drawingToolRowLayout({ width: headerWidth, tablet: isTablet }).twoRows;
     const dark = isDarkScheme();
 
     // A drawing parked by a theme remount (see parkedDrawing) reopens here with
@@ -1499,23 +1502,23 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
         </>
     );
 
-    const toolBarContent = activeTool === 'lasso'
-        ? (
-            <>
-                {toolButtons}
-                <View style={styles.paletteDivider} />
-                {recolorButtons}
-            </>
-        )
+    // The active tool's options: what the lasso's swatches recolour, or thickness and colour.
+    const toolOptions = activeTool === 'lasso'
+        ? recolorButtons
         : (
             <>
-                {toolButtons}
-                <View style={styles.paletteDivider} />
                 {sizeButtons}
                 <View style={styles.paletteDivider} />
                 {colorButtons}
             </>
         );
+    const toolBarContent = (
+        <>
+            {toolButtons}
+            <View style={styles.paletteDivider} />
+            {toolOptions}
+        </>
+    );
 
     const playerBar = listening && (
         <View style={styles.selectionBar}>
@@ -1677,7 +1680,14 @@ export const DrawingEditor: React.FC<Props> = ({ visible, document, onSave, onAu
                             <View style={[styles.toolRow, { borderBottomColor: colors.border }]}>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRowContent} keyboardShouldPersistTaps="handled">
                                     {settingsInToolRow && inputAndPaperButtons}
-                                    {!toolsHidden && toolBarContent}
+                                    {!toolsHidden && (toolRowSplit ? toolButtons : toolBarContent)}
+                                </ScrollView>
+                            </View>
+                        )}
+                        {toolRowSplit && !toolsHidden && (
+                            <View style={[styles.toolRow, { borderBottomColor: colors.border }]}>
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRowContent} keyboardShouldPersistTaps="handled">
+                                    {toolOptions}
                                 </ScrollView>
                             </View>
                         )}
