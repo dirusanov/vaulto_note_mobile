@@ -1634,5 +1634,10 @@
     },
     "retry": "Reintentar",
     "onDevice": "Transcribir en este teléfono"
+  },
+  "shareIntake": {
+    "failedTitle": "No se pudo abrir el archivo",
+    "unreadableFile": "Vaulto no puede leer este archivo. Guárdalo en el dispositivo y vuelve a compartirlo.",
+    "emptyFile": "El archivo está vacío. Revísalo en la app desde la que lo compartes e inténtalo de nuevo."
   }
 }

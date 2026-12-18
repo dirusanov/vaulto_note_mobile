@@ -1634,5 +1634,10 @@
     },
     "retry": "Réessayer",
     "onDevice": "Transcrire sur ce téléphone"
+  },
+  "shareIntake": {
+    "failedTitle": "Impossible d’ouvrir le fichier",
+    "unreadableFile": "Vaulto ne peut pas lire ce fichier. Enregistrez-le sur l’appareil, puis partagez-le à nouveau.",
+    "emptyFile": "Le fichier est vide. Vérifiez-le dans l’app d’origine et réessayez."
   }
 }

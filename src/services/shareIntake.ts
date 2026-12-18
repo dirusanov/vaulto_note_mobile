@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { StackActions } from '@react-navigation/native';
 import { AppState, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import i18n from 'i18next';
+import { appAlert } from '../components/AppAlert';
 import { navigationRef } from '../navigation/deepLinks';
 import { journaledIntakeSources, readAudioDuration, recordIntake, releaseIntake, takeInSharedAudio } from './recordingIntake';
 import { haptics } from '../utils/haptics';
@@ -10,7 +12,9 @@ import { holdSharedAudioKeepAlive, releaseSharedAudioKeepAlive, settleSharedAudi
 
 type SharedPayload =
     | { kind: 'text'; text: string; subject?: string | null }
-    | { kind: 'audio'; path: string; mimeType?: string | null; name?: string | null };
+    | { kind: 'audio'; path: string; mimeType?: string | null; name?: string | null }
+    // The shared file could not be copied: no permission on its URI, or it was empty.
+    | { kind: 'error'; reason?: 'unreadable' | 'empty' | string | null };
 
 const native = NativeModules.VaultoShareIntent as
     | {
@@ -71,7 +75,16 @@ const importShare = async (payload: SharedPayload) => {
         for (let attempt = 0; attempt < 30 && !navigationRef.isReady(); attempt += 1) {
             await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        if (payload.kind === 'text') {
+        if (payload.kind === 'error') {
+            // The native side could not copy the file (no permission on its URI, or empty).
+            haptics.warning();
+            appAlert(
+                i18n.t('shareIntake.failedTitle', 'Couldn’t open the shared file'),
+                payload.reason === 'empty'
+                    ? i18n.t('shareIntake.emptyFile', 'The file is empty. Check it in the app you shared from and try again.')
+                    : i18n.t('shareIntake.unreadableFile', 'Vaulto couldn’t read this file. Save it to your device first, then share it again.'),
+            );
+        } else if (payload.kind === 'text') {
             if (!createNoteForShare) throw new Error('Notes are not ready');
             const text = payload.text.trim();
             const subject = (payload.subject || '').trim();

@@ -86,7 +86,15 @@ object ShareIntentStore {
             val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             // Copying a large file must not block the UI thread (ANR).
             Thread {
-                val path = copyToCache(context, uri, type) ?: return@Thread
+                val path = try {
+                    copyToCache(context, uri, type)
+                } catch (error: ShareReadException) {
+                    Log.w("VaultoShare", "Could not read shared audio $uri: ${error.reason}", error.cause)
+                    // Tell JS, so the person sees why nothing opened.
+                    enqueue(mapOf("kind" to "error", "reason" to error.reason))
+                    emit()
+                    return@Thread
+                }
                 enqueue(mapOf("kind" to "audio", "path" to path, "mimeType" to type, "name" to displayName(context, uri)))
                 emit()
             }.start()
@@ -169,9 +177,13 @@ object ShareIntentStore {
         }
     }
 
-    private fun copyToCache(context: Context, uri: Uri?, mimeType: String?): String? {
-        if (uri == null) return null
-        return try {
+    /** Why a shared file could not be imported: "unreadable" or "empty". */
+    class ShareReadException(val reason: String, cause: Throwable? = null) : Exception(reason, cause)
+
+    private fun copyToCache(context: Context, uri: Uri?, mimeType: String?): String {
+        if (uri == null) throw ShareReadException("unreadable")
+        var target: File? = null
+        try {
             val dir = File(context.cacheDir, "shared").apply { mkdirs() }
             // The sharing app's file name, then the path, then the declared type. A share
             // without any of them used to be saved as ".m4a" whatever it contained.
@@ -180,23 +192,29 @@ object ShareIntentStore {
                 ?: MIME_EXTENSIONS[mimeType?.lowercase()]
                 ?: "m4a"
             val stamp = System.currentTimeMillis()
-            var target = File(dir, "shared_$stamp.$hinted")
-            markProduced(target)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
+            var file = File(dir, "shared_$stamp.$hinted")
+            target = file
+            markProduced(file)
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            } ?: throw ShareReadException("unreadable")
+            if (copied <= 0L) throw ShareReadException("empty")
             val head = ByteArray(16)
-            val read = target.inputStream().use { it.read(head) }
+            val read = file.inputStream().use { it.read(head) }
             val actual = savedExtension(hinted, if (read > 0) head.copyOf(read) else ByteArray(0))
             if (actual != hinted) {
                 val renamed = File(dir, "shared_$stamp.$actual")
                 markProduced(renamed)
-                if (target.renameTo(renamed)) target = renamed
+                if (file.renameTo(renamed)) file = renamed
             }
-            "file://${target.absolutePath}"
+            return "file://${file.absolutePath}"
+        } catch (error: ShareReadException) {
+            target?.delete()
+            throw error
         } catch (error: Exception) {
-            Log.w("VaultoShare", "Could not read shared audio $uri", error)
-            null
+            // SecurityException (no permission on the URI), FileNotFoundException, I/O errors.
+            target?.delete()
+            throw ShareReadException("unreadable", error)
         }
     }
 }

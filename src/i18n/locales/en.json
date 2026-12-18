@@ -1632,5 +1632,10 @@
     },
     "retry": "Retry",
     "onDevice": "Transcribe on this phone"
+  },
+  "shareIntake": {
+    "failedTitle": "Couldn’t open the shared file",
+    "unreadableFile": "Vaulto couldn’t read this file. Save it to your device first, then share it again.",
+    "emptyFile": "The file is empty. Check it in the app you shared from and try again."
   }
 }
