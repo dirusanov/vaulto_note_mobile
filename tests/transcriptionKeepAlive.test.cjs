@@ -4,6 +4,10 @@ const {
     createTranscriptionKeepAlive,
     shouldKeepAliveForUpload,
     normalizePercent,
+    shouldKeepAliveForRecording,
+    noteToResume,
+    parseResumeMarker,
+    TRANSCRIPTION_RESUME_MAX_AGE_MS,
 } = require('../.test-build/keepAlive/transcriptionKeepAlive.js');
 
 const fakeNative = (options = {}) => {
@@ -105,4 +109,95 @@ test('only long uploads are held', () => {
     assert.equal(shouldKeepAliveForUpload(undefined), false);
     assert.equal(shouldKeepAliveForUpload(Number.NaN), false);
     assert.equal(normalizePercent(-3), 0);
+});
+
+test('refused in the background: listeners hear it, and the start is tried again back in front', async () => {
+    const options = { refuse: true };
+    const { native, log } = fakeNative(options);
+    const keepAlive = createTranscriptionKeepAlive(() => native);
+    const heard = [];
+    const unsubscribe = keepAlive.onRefused(() => heard.push('early'));
+    const shared = keepAlive.acquire(); // "Share -> Vaulto", app already left
+    await keepAlive.settled();
+    assert.equal(keepAlive.isRefused(), true);
+    assert.deepEqual(heard, ['early']);
+
+    // The note screen takes over and subscribes after the refusal: told at once.
+    const screen = keepAlive.acquire();
+    shared.release();
+    const late = [];
+    keepAlive.onRefused(() => late.push('late'));
+    await keepAlive.settled();
+    await Promise.resolve();
+    assert.deepEqual(late, ['late']);
+    screen.progress(40);
+    await keepAlive.settled();
+    assert.deepEqual(log, [['start', null]], 'no update or stop for a service that never ran');
+
+    // Back in front: allowed now, with the progress so far.
+    options.refuse = false;
+    await keepAlive.retryStart();
+    assert.equal(keepAlive.isRunning(), true);
+    assert.equal(keepAlive.isRefused(), false);
+    await keepAlive.retryStart(); // nothing more to do
+    screen.release();
+    await keepAlive.settled();
+    assert.deepEqual(log, [['start', null], ['start', 40], ['stop']]);
+    unsubscribe();
+});
+
+test('retryStart without a refusal or a holder does nothing; a throwing start counts as refused', async () => {
+    const { native, log } = fakeNative();
+    const keepAlive = createTranscriptionKeepAlive(() => native);
+    await keepAlive.retryStart();
+    const hold = keepAlive.acquire();
+    await keepAlive.retryStart();
+    hold.release();
+    await keepAlive.settled();
+    assert.deepEqual(log, [['start', null], ['stop']]);
+
+    const failing = fakeNative({ startThrows: true });
+    const other = createTranscriptionKeepAlive(() => failing.native);
+    let refusals = 0;
+    other.onRefused(() => { refusals += 1; });
+    const h = other.acquire();
+    await other.settled();
+    assert.equal(refusals, 1);
+    assert.equal(other.isRefused(), true);
+    h.release();
+    await other.settled();
+    assert.equal(other.isRefused(), false, 'a finished job leaves no refusal behind');
+    assert.deepEqual(failing.log, [['start', null]]);
+});
+
+test('recordings of 30 s or more are held from the start', () => {
+    assert.equal(shouldKeepAliveForRecording(5), false);
+    assert.equal(shouldKeepAliveForRecording(30), true);
+    assert.equal(shouldKeepAliveForRecording(0), false);
+    assert.equal(shouldKeepAliveForRecording(undefined), false);
+});
+
+test('resume marker: parsed defensively', () => {
+    assert.deepEqual(parseResumeMarker('{"userId":"u","noteId":"n","at":5}'), { userId: 'u', noteId: 'n', at: 5 });
+    assert.equal(parseResumeMarker(null), null);
+    assert.equal(parseResumeMarker('{'), null);
+    assert.equal(parseResumeMarker('{"userId":"u"}'), null);
+});
+
+test('the interrupted note is reopened only when its work really died', () => {
+    const now = 1_000_000_000;
+    const marker = { userId: 'u', noteId: 'n', at: now - 60_000 };
+    const base = { now, userId: 'u', workInFlight: false, hasPendingJob: true, note: { privacy: 'normal' }, openNoteId: null };
+    assert.equal(noteToResume(marker, base), 'n');
+    assert.equal(noteToResume(null, base), null);
+    assert.equal(noteToResume(marker, { ...base, workInFlight: true }), null, 'still running in this process');
+    assert.equal(noteToResume(marker, { ...base, hasPendingJob: false }), null, 'already transcribed');
+    assert.equal(noteToResume(marker, { ...base, userId: 'other' }), null);
+    assert.equal(noteToResume(marker, { ...base, userId: null }), null);
+    assert.equal(noteToResume(marker, { ...base, note: undefined }), null);
+    assert.equal(noteToResume(marker, { ...base, note: { deleted: true } }), null);
+    assert.equal(noteToResume(marker, { ...base, note: { locked: true } }), null);
+    assert.equal(noteToResume(marker, { ...base, note: { privacy: 'hidden' } }), null);
+    assert.equal(noteToResume(marker, { ...base, openNoteId: 'n' }), null, 'already on screen');
+    assert.equal(noteToResume({ ...marker, at: now - TRANSCRIPTION_RESUME_MAX_AGE_MS - 1 }, base), null, 'too old');
 });

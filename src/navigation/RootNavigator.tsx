@@ -6,6 +6,7 @@ import { colors } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
 import { flushPendingDeepLink, handleDeepLink, navigationRef } from './deepLinks';
 import { useShareIntake } from '../services/shareIntake';
+import { useTranscriptionResume } from '../services/transcriptionResume';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useNotificationRouting } from '../services/notifications';
@@ -45,6 +46,7 @@ export const RootNavigator = () => {
     }, []);
 
     useShareIntake(createNote);
+    useTranscriptionResume(getAllNotes, isHydrated);
     useNotificationRouting();
     // Recordings still without text are transcribed without opening their note.
     usePendingTranscriptionRetry();
