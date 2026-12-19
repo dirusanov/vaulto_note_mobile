@@ -7,15 +7,15 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import type { WidgetBlock, WidgetIcon, WidgetSchema } from './widgetSchema';
+import { widgetDisplayName, type WidgetBlock, type WidgetIcon, type WidgetSchema } from './widgetSchema';
 import { countdownCaption, countdownDays, periodKey, quoteIndex } from './widgetRuntime';
 import type { WidgetSnapshot } from './widgetSnapshot';
 import type { DataView } from './widgetData';
 import type { PreviewEvent } from './widgetBridge';
-import { isNarrow, isSparse, planBlocks, type LayoutSize } from './widgetLayout';
+import { isLone, isNarrow, isSparse, planBlocks, type LayoutSize } from './widgetLayout';
 
 const SIZES: Record<LayoutSize, { width: number; height: number }> = {
-    tiny: { width: 168, height: 76 },
+    tiny: { width: 160, height: 96 },
     small: { width: 168, height: 168 },
     tall: { width: 168, height: 336 },
     medium: { width: 336, height: 168 },
@@ -80,11 +80,20 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
     const planned = planBlocks(schema, layoutSize);
     // Free room shared out as on the home screen (AiWidgetRenderer): little content centred,
     // closing buttons at the bottom, a lone number larger on 4x4 and tall.
-    const sparse = isSparse(planned, layoutSize);
-    const buttonsLast = !tiny && planned.length > 1 && planned[planned.length - 1].block.type === 'buttons';
-    const bigStyle = sparse && (layoutSize === 'large' || layoutSize === 'tall') ? styles.hero : styles.big;
     const sample = events == null;
     const calendar = events ?? SAMPLE_EVENTS(now, (key, fallback) => t(key, fallback));
+    // Rows a list really shows (as counted by AiWidgetRenderer while drawing).
+    const drawnRows = (block: WidgetBlock): number | undefined => {
+        const limit = planned.find(item => item.block === block)?.limit ?? 6;
+        const rows = snapshot?.blocks[block.id]?.rows?.length ?? 0;
+        if (block.type === 'notes' || block.type === 'tasks' || block.type === 'meetings') return Math.max(1, Math.min(rows, limit));
+        if (block.type === 'agenda') return Math.max(1, Math.min(rows + (block.events ? calendar.length : 0), limit));
+        if (block.type === 'events' && block.range !== 'next') return Math.max(1, Math.min(calendar.length, limit));
+        return undefined;
+    };
+    const sparse = isSparse(planned, layoutSize, drawnRows);
+    const buttonsLast = !tiny && planned.length > 1 && planned[planned.length - 1].block.type === 'buttons';
+    const bigStyle = isLone(planned, layoutSize) && (layoutSize === 'large' || layoutSize === 'tall') ? styles.hero : styles.big;
     const timeOf = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
     const untilOf = (event: PreviewEvent) => {
         const minutes = Math.round((event.begin - now.getTime()) / 60000);
@@ -102,10 +111,14 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
         (state[`${block.id}:p`] ?? '') === periodKey(block.reset, now);
 
     // One line on a 2x1 widget: the value, then what it is.
-    const tinyValue = (key: string, value: React.ReactNode, caption: string) => (
+    // A 2x1 widget: the value over what it is, at most one round button (as ai_widget_tiny.xml).
+    const tinyValue = (key: string, value: React.ReactNode, caption: string, action?: React.ComponentProps<typeof MaterialIcons>['name']) => (
         <View key={key} style={[styles.row, { flex: 1 }]}>
-            <Text style={[styles.tinyValue, { color: palette.accent }]} numberOfLines={1}>{value}</Text>
-            <Text style={{ color: palette.secondary, fontSize: 13, marginStart: 8, flex: 1 }} numberOfLines={2}>{caption}</Text>
+            <View style={{ flex: 1 }}>
+                <Text style={[styles.tinyValue, { color: palette.accent }]} numberOfLines={1}>{value}</Text>
+                {!!caption && <Text style={{ color: palette.secondary, fontSize: 13, marginTop: 2 }} numberOfLines={2}>{caption}</Text>}
+            </View>
+            {!!action && <View style={[styles.circle, { marginStart: 6 }]}><MaterialIcons name={action} size={20} color={palette.accent} /></View>}
         </View>
     );
 
@@ -126,7 +139,21 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 );
             case 'clock': {
                 const timeText = now.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
-                const dateText = now.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' });
+                // "Sat, Dec 19" on narrow sizes, as AiWidgetRenderer.shortDatePattern.
+                const dateText = now.toLocaleDateString(lang, isNarrow(layoutSize)
+                    ? { weekday: 'short', day: 'numeric', month: 'short' }
+                    : { weekday: 'long', day: 'numeric', month: 'long' });
+                if (tiny) {
+                    // 2x1: with a task under it, the date alone; else a smaller time.
+                    return planned.length > 1
+                        ? <Text key={block.id} style={{ color: palette.secondary, fontSize: 17 }} numberOfLines={1}>{dateText}</Text>
+                        : (
+                            <View key={block.id}>
+                                {block.show !== 'date' && <Text style={{ color: palette.text, fontSize: 30, fontWeight: '300' }}>{timeText}</Text>}
+                                {block.show !== 'time' && <Text style={{ color: palette.secondary, fontSize: block.show === 'date' ? 20 : 14 }} numberOfLines={1}>{dateText}</Text>}
+                            </View>
+                        );
+                }
                 return (
                     <View key={block.id} style={styles.blockGap}>
                         {block.show !== 'date' && <Text style={[styles.clock, { color: palette.text }]}>{timeText}</Text>}
@@ -138,18 +165,20 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 const days = countdownDays(block, now);
                 const today = block.mode === 'until' && days === 0;
                 const unit = t('widgets.native.days', { count: days, defaultValue: 'days' });
-                if (tiny) return tinyValue(block.id, today ? t('widgets.native.today', 'Today') : days, today ? block.label : countdownCaption(unit, block.label));
+                if (tiny) return tinyValue(block.id, today ? t('widgets.native.today', 'Today') : days, today ? block.label : countdownCaption(unit, block.label, true));
                 return (
                     <View key={block.id} style={styles.blockGap}>
                         <Text style={[bigStyle, { color: palette.accent }]}>{today ? t('widgets.native.today', 'Today') : days}</Text>
                         <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
-                            {today ? block.label : countdownCaption(unit, block.label)}
+                            {today ? block.label : countdownCaption(unit, block.label, true)}
                         </Text>
                     </View>
                 );
             }
             case 'counter': {
                 const value = inPeriod(block) ? stateNumber(block, 'v') : 0;
+                // 2x1: "1 / 8" over its label, + beside it.
+                if (tiny) return tinyValue(block.id, block.goal ? `${value} / ${block.goal}` : value, (block.unit ? countdownCaption(block.unit, block.label ?? '') : block.label) ?? '', 'add');
                 const middle = (
                     <View style={{ flex: stacked ? undefined : 1, alignItems: 'center' }}>
                         <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
@@ -205,7 +234,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                             return (
                                 <View key={index} style={[styles.row, styles.listRow]}>
                                     <MaterialIcons name={done ? 'check-box' : 'check-box-outline-blank'} size={20} color={palette.accent} />
-                                    <Text style={{ color: done ? palette.secondary : palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{item}</Text>
+                                    <Text style={{ color: done ? palette.secondary : palette.text, textDecorationLine: done ? 'line-through' : 'none', fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{item}</Text>
                                 </View>
                             );
                         })}
@@ -319,9 +348,9 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     }
                     return (
                         <View key={block.id} style={styles.blockGap}>
-                            <Text style={[styles.big, { color: palette.secondary }]}>—</Text>
+                            {!!label && <Text style={{ color: palette.text, fontSize: 16, fontWeight: '600' }} numberOfLines={2}>{label}</Text>}
                             <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
-                                {[label, t('widgets.native.dataUnavailable', 'No data yet · updates while Vaulto is open'), tried].filter(Boolean).join(' · ')}
+                                {[t('widgets.native.dataUnavailable', 'No data yet · updates while Vaulto is open'), tried].filter(Boolean).join(' · ')}
                             </Text>
                         </View>
                     );
@@ -366,7 +395,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     marginTop: scale !== 1 ? -(size.height * (1 - scale)) / 2 : 0,
                 }]}
                 accessible
-                accessibilityLabel={schema.title}
+                accessibilityLabel={widgetDisplayName(schema) || undefined}
             >
                 {sparse && <View style={{ flex: 1 }} />}
                 {planned.map((item, index) => (

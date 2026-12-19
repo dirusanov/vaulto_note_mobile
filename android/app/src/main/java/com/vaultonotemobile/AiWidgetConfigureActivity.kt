@@ -83,7 +83,7 @@ class AiWidgetConfigureActivity : Activity() {
 
     /** Preview box (dp) of each size class, roughly as on a phone's home screen. */
     private fun frameOf(size: String): Pair<Int, Int> = when (size) {
-        AiWidgetLayout.TINY -> Pair(180, 72)
+        AiWidgetLayout.TINY -> Pair(160, 96)
         AiWidgetLayout.SMALL -> Pair(170, 170)
         AiWidgetLayout.TALL -> Pair(170, 340)
         AiWidgetLayout.LARGE -> Pair(320, 320)
@@ -119,7 +119,8 @@ class AiWidgetConfigureActivity : Activity() {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             minHeight = dp(48)
-            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(accentColor) }
+            // The brand blue in both themes: white on the night accent read below 3:1.
+            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(Color.parseColor("#0066FF")) }
             setOnClickListener { createNew() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
 

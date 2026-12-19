@@ -534,10 +534,31 @@ test('little content for the room is drawn centred', () => {
     const { planBlocks, isSparse } = layout;
     const { schema: rate } = ok({ blocks: [{ type: 'data', source: 'fx', base: 'usd', symbols: ['eur'] }] });
     assert.equal(isSparse(planBlocks(rate, 'large'), 'large'), true, 'one rate on a 4×4');
-    assert.equal(isSparse(planBlocks(rate, 'small'), 'small'), false);
+    assert.equal(isSparse(planBlocks(rate, 'small'), 'small'), true, 'one rate on a 2×2 is centred too');
     assert.equal(isSparse(planBlocks(rate, 'tiny'), 'tiny'), false);
     const { schema: list } = ok({ blocks: [{ type: 'tasks', limit: 8 }] });
-    assert.equal(isSparse(planBlocks(list, 'large'), 'large'), false);
+    assert.equal(isSparse(planBlocks(list, 'large'), 'large', () => 8), false, 'a full list');
+    // Counted by the rows really drawn: two tasks of eight in a 4×4 are centred.
+    assert.equal(isSparse(planBlocks(list, 'large'), 'large', () => 2), true);
+    assert.equal(layout.isLone(planBlocks(rate, 'large'), 'large'), true);
+    assert.equal(layout.isLone(planBlocks(list, 'large'), 'large'), false);
+});
+
+test('a 2x1 "my day" shows the date and the first task', () => {
+    const { schema: day } = ok({ blocks: [{ type: 'clock', show: 'date' }, { type: 'agenda', range: 'today', limit: 5 }] });
+    const plan = layout.planBlocks(day, 'tiny');
+    assert.deepEqual(plan.map(item => [item.block.type, item.limit]), [['clock', undefined], ['agenda', 1]]);
+    const { schema: counter } = ok({ blocks: [{ type: 'counter', label: 'Water', goal: 8 }] });
+    assert.equal(layout.planBlocks(counter, 'tiny').length, 1);
+});
+
+test('a caption is in one language and names the days once', () => {
+    const { countdownCaption } = runtime;
+    assert.equal(countdownCaption('дня', 'days until vacation', true), 'days until vacation');
+    assert.equal(countdownCaption('days', 'осталось дней', true), 'осталось дней');
+    assert.equal(countdownCaption('дней', 'до отпуска', true), 'дней · до отпуска');
+    assert.equal(countdownCaption('days', 'until vacation', true), 'days · until vacation');
+    assert.equal(countdownCaption('дней', 'until vacation', true), 'until vacation', 'another script: the label alone');
 });
 
 test('one widget fits every size: tiny shows the main thing, large everything', () => {

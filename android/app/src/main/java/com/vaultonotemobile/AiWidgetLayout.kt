@@ -105,10 +105,23 @@ object AiWidgetLayout {
 
     private fun alone(block: JSONObject) = Planned(block, if (listShape(block) != null) 1 else null)
 
+    /**
+     * 2x1: the main block alone; a date ("My day") keeps the first row of the list after it.
+     * Mirrors planBlocks in widgetLayout.ts.
+     */
+    private fun tinyPlan(schema: JSONObject, blocks: List<JSONObject>): List<Planned> {
+        val main = hero(schema, blocks) ?: return emptyList()
+        if (main.optString("type") == "clock") {
+            val list = blocks.firstOrNull { it.optString("type") in setOf("agenda", "tasks", "notes") }
+            if (list != null) return listOf(Planned(main, null), Planned(list, 1))
+        }
+        return listOf(alone(main))
+    }
+
     fun plan(schema: JSONObject, size: String): List<Planned> {
         val blocks = blocksOf(schema)
         if (blocks.isEmpty()) return emptyList()
-        if (size == TINY) return listOfNotNull(hero(schema, blocks)?.let { alone(it) })
+        if (size == TINY) return tinyPlan(schema, blocks)
         val compact = if (size == SMALL) compactOf(schema, blocks).takeIf { it.isNotEmpty() } else null
         val candidates = compact ?: blocks
         var room = CAPACITY[size] ?: 5
@@ -142,14 +155,20 @@ object AiWidgetLayout {
         return candidates.mapNotNull { chosen[it.optString("id")] }
     }
 
-    /** Little to show for the room (one rate on a 4×4): drawn centred. Mirrors isSparse in widgetLayout.ts. */
-    fun isSparse(planned: List<Planned>, size: String): Boolean {
-        if (size == TINY || planned.isEmpty()) return false
-        val used = planned.sumOf { item ->
-            item.limit?.let { (listShape(item.block)?.first ?: 0) + it } ?: weight(item.block)
-        }
-        return used * 3 <= (CAPACITY[size] ?: 5)
+    /** Rows the plan expects to fill (list blocks at their limit). */
+    fun plannedRows(planned: List<Planned>): Int = planned.sumOf { item ->
+        item.limit?.let { (listShape(item.block)?.first ?: 0) + it } ?: weight(item.block)
     }
+
+    /**
+     * Little to show for the room: drawn centred. `used` counts the rows really drawn
+     * (two tasks of a list of eight), so a short list in a 4×4 is centred too.
+     * Mirrors isSparse in widgetLayout.ts.
+     */
+    fun isSparse(used: Int, size: String): Boolean = size != TINY && used > 0 && used * 3 <= (CAPACITY[size] ?: 5) * 2
+
+    /** So little that a lone number is drawn large (one rate on a 4×4). */
+    fun isLone(used: Int, size: String): Boolean = size != TINY && used > 0 && used * 3 <= (CAPACITY[size] ?: 5)
 
     /** Mirrors widgetDisplayName in widgetSchema.ts: the title, else the first words the widget shows. */
     fun displayName(schema: JSONObject): String {

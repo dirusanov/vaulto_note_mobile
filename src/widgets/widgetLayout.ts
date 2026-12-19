@@ -90,6 +90,11 @@ export const planBlocks = (schema: WidgetSchema, size: LayoutSize): PlannedBlock
     if (!schema.blocks.length) return [];
     if (size === 'tiny') {
         const hero = heroBlock(schema);
+        // A date ("My day") keeps the first row of the list after it. Mirrors AiWidgetLayout.tinyPlan.
+        if (hero.type === 'clock') {
+            const list = schema.blocks.find(block => block.type === 'agenda' || block.type === 'tasks' || block.type === 'notes');
+            if (list) return [{ block: hero }, { block: list, limit: 1 }];
+        }
         return [listShape(hero) ? { block: hero, limit: 1 } : { block: hero }];
     }
     const compact = size === 'small' && schema.compact?.length
@@ -131,14 +136,22 @@ export const planBlocks = (schema: WidgetSchema, size: LayoutSize): PlannedBlock
     return candidates.filter(block => chosen.has(block.id)).map(block => chosen.get(block.id)!);
 };
 
-/**
- * Little to show for the room (one rate on a 4×4): drawn centred instead of
- * stuck to the top above an empty area. Mirrored by AiWidgetLayout.isSparse.
- */
-export const isSparse = (planned: PlannedBlock[], size: LayoutSize): boolean => {
-    if (size === 'tiny' || !planned.length) return false;
-    const used = planned.reduce((sum, item) => sum + (item.limit !== undefined
+/** Rows the plan fills; `drawn` gives the rows a list really has (two tasks of a list of eight). */
+export const usedRows = (planned: PlannedBlock[], drawn?: (block: WidgetBlock) => number | undefined): number =>
+    planned.reduce((sum, item) => sum + (drawn?.(item.block) ?? (item.limit !== undefined
         ? (listShape(item.block)?.overhead ?? 0) + item.limit
-        : blockWeight(item.block)), 0);
-    return used * 3 <= LAYOUT_CAPACITY[size];
+        : blockWeight(item.block))), 0);
+
+/**
+ * Little to show for the room (one rate on a 4×4, two tasks in a tall one):
+ * drawn centred instead of stuck to the top above an empty area. Mirrored by
+ * AiWidgetLayout.isSparse.
+ */
+export const isSparse = (planned: PlannedBlock[], size: LayoutSize, drawn?: (block: WidgetBlock) => number | undefined): boolean => {
+    if (size === 'tiny' || !planned.length) return false;
+    return usedRows(planned, drawn) * 3 <= LAYOUT_CAPACITY[size] * 2;
 };
+
+/** So little that a lone number is drawn large. Mirrored by AiWidgetLayout.isLone. */
+export const isLone = (planned: PlannedBlock[], size: LayoutSize): boolean =>
+    size !== 'tiny' && planned.length > 0 && usedRows(planned) * 3 <= LAYOUT_CAPACITY[size];

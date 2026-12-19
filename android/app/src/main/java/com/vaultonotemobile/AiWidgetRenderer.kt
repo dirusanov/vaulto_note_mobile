@@ -111,11 +111,40 @@ object AiWidgetRenderer {
         }
     }
 
-    /** Same as countdownCaption in widgetRuntime.ts: no "days · days until …". */
-    fun countdownCaption(unit: String, label: String): String = when {
-        label.isEmpty() -> unit
-        repeatsUnit(unit, label) -> label
-        else -> "$unit · $label"
+    private val DAY_WORDS = setOf("day", "days", "día", "días", "dia", "dias", "jour", "jours", "tag", "tage", "tagen", "день", "дня", "дней", "дн", "днях", "дню")
+    private val DAY_PARTS = listOf("天", "日", "أيام", "يوم", "दिन")
+
+    private fun namesDays(label: String): Boolean {
+        val lower = label.lowercase()
+        return lower.split(Regex("[^\\p{L}\\p{N}]+")).any { it in DAY_WORDS } || DAY_PARTS.any { lower.contains(it) }
+    }
+
+    /** Mirrors scriptOf in widgetRuntime.ts. */
+    fun scriptOf(text: String): String? {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            i += Character.charCount(cp)
+            if (!Character.isLetter(cp)) continue
+            return when (Character.UnicodeScript.of(cp)) {
+                Character.UnicodeScript.LATIN -> "latin"
+                Character.UnicodeScript.CYRILLIC -> "cyrillic"
+                Character.UnicodeScript.ARABIC -> "arabic"
+                Character.UnicodeScript.DEVANAGARI -> "devanagari"
+                Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> "cjk"
+                else -> "other"
+            }
+        }
+        return null
+    }
+
+    /** Same as countdownCaption in widgetRuntime.ts: no "days · days until …", one language. */
+    fun countdownCaption(unit: String, label: String, days: Boolean = false): String {
+        if (label.isEmpty()) return unit
+        if (repeatsUnit(unit, label) || (days && namesDays(label))) return label
+        val unitScript = scriptOf(unit)
+        val labelScript = scriptOf(label)
+        return if (unitScript != null && labelScript != null && unitScript != labelScript) label else "$unit · $label"
     }
 
     fun periodKey(reset: String, now: Calendar): String = when (reset) {
@@ -349,6 +378,8 @@ object AiWidgetRenderer {
         val theme = themeOf(context, schema)
         val root = RemoteViews(pkg, R.layout.ai_widget_root)
         root.removeAllViews(R.id.aiw_container)
+        // TalkBack names the widget by its title or what it shows, not "Vaulto: my widget".
+        AiWidgetLayout.displayName(schema).takeIf { it.isNotEmpty() }?.let { root.setContentDescription(R.id.aiw_root, it) }
         if (theme.background != null) {
             root.setInt(R.id.aiw_bg, "setColorFilter", theme.background)
         }
@@ -364,17 +395,19 @@ object AiWidgetRenderer {
         val planned = AiWidgetLayout.plan(schema, size)
         // Free room is shared out instead of left under the content: little content is centred,
         // buttons that end the widget sit at the bottom, a lone number grows on 4x4 and tall.
-        val sparse = AiWidgetLayout.isSparse(planned, size)
+        // Whether the content is sparse is known once its rows are drawn (a list of eight may
+        // have two): the spacers around it are added hidden and shown at the end.
         val buttonsLast = !tiny && planned.size > 1 && planned.last().block.optString("type") == "buttons"
-        val heroScale = sparse && (size == AiWidgetLayout.LARGE || size == AiWidgetLayout.TALL)
+        val heroScale = (size == AiWidgetLayout.LARGE || size == AiWidgetLayout.TALL) && AiWidgetLayout.isLone(AiWidgetLayout.plannedRows(planned), size)
         fun spacer() = root.addView(R.id.aiw_container, RemoteViews(pkg, R.layout.ai_widget_spacer))
+        var used = 0
         fun bigView(): RemoteViews = RemoteViews(pkg, R.layout.ai_widget_big).apply {
             if (heroScale) {
                 setTextViewTextSize(R.id.aiw_value, TypedValue.COMPLEX_UNIT_SP, 60f)
                 setTextViewTextSize(R.id.aiw_caption, TypedValue.COMPLEX_UNIT_SP, 15f)
             }
         }
-        if (sparse) spacer()
+        if (!tiny) root.addView(R.id.aiw_container, RemoteViews(pkg, R.layout.ai_widget_spacer_top))
         val snapshot = AiWidgetStore.snapshot(context, schemaId)
         val snapshotBlocks = snapshot?.optJSONObject("blocks")
         val dataBlocks = AiWidgetStore.data(context, schemaId)?.optJSONObject("blocks")
@@ -386,6 +419,8 @@ object AiWidgetRenderer {
             // Fewer rows than the block asks for, where the size has no room for all.
             val cut = item.limit
             val blockId = block.optString("id")
+            // Rows a list really drew; other blocks count as planned.
+            var drawn = -1
             when (block.optString("type")) {
                 "header" -> {
                     val v = RemoteViews(pkg, R.layout.ai_widget_header)
@@ -410,12 +445,22 @@ object AiWidgetRenderer {
                     // Narrow widgets: "Sat 19 Dec" (the long date was cut). The launcher formats a
                     // TextClock in the phone's language: in another app language the date is written
                     // out here (as a quoted pattern) and redrawn with the widget's regular updates.
-                    val best = DateFormat.getBestDateTimePattern(locale, if (narrow) "EEEdMMM" else "EEEEdMMMM")
+                    val best = shortDatePattern(AiWidgetLayout.isNarrow(size))
                     val pattern = if (sameLanguageAsPhone()) best
                         else "'" + java.text.SimpleDateFormat(best, locale).format(now.time).replace("'", "''") + "'"
                     v.setCharSequence(R.id.aiw_clock_date, "setFormat12Hour", pattern)
                     v.setCharSequence(R.id.aiw_clock_date, "setFormat24Hour", pattern)
-                    if (show == "date") v.setTextViewTextSize(R.id.aiw_clock_date, TypedValue.COMPLEX_UNIT_SP, 22f)
+                    if (tiny) {
+                        // 2x1: with a task under it, the date alone; else a smaller time.
+                        if (planned.size > 1) {
+                            v.setViewVisibility(R.id.aiw_clock_time, View.GONE)
+                            v.setViewVisibility(R.id.aiw_clock_date, View.VISIBLE)
+                            v.setTextViewTextSize(R.id.aiw_clock_date, TypedValue.COMPLEX_UNIT_SP, 17f)
+                        } else {
+                            v.setTextViewTextSize(R.id.aiw_clock_time, TypedValue.COMPLEX_UNIT_SP, 30f)
+                            if (show == "date") v.setTextViewTextSize(R.id.aiw_clock_date, TypedValue.COMPLEX_UNIT_SP, 20f)
+                        }
+                    } else if (show == "date") v.setTextViewTextSize(R.id.aiw_clock_date, TypedValue.COMPLEX_UNIT_SP, 22f)
                     v.textColor(R.id.aiw_clock_time, theme.text)
                     v.textColor(R.id.aiw_clock_date, theme.secondary)
                     root.addView(R.id.aiw_container, v)
@@ -430,7 +475,7 @@ object AiWidgetRenderer {
                         val unit = strings.plural("days", days, "days")
                         root.addView(R.id.aiw_container, tinyValue(
                             context, if (today) strings.get("today", "Today") else days.toString(),
-                            if (today) label else countdownCaption(unit, label), theme, null,
+                            if (today) label else countdownCaption(unit, label, true), theme, null,
                         ))
                         continue
                     }
@@ -440,13 +485,29 @@ object AiWidgetRenderer {
                     } else {
                         v.setTextViewText(R.id.aiw_value, days.toString())
                         val unit = strings.plural("days", days, "days")
-                        v.setTextViewText(R.id.aiw_caption, countdownCaption(unit, label))
+                        v.setTextViewText(R.id.aiw_caption, countdownCaption(unit, label, true))
                     }
                     v.setTextColor(R.id.aiw_value, theme.accent)
                     v.textColor(R.id.aiw_caption, theme.secondary)
                     root.addView(R.id.aiw_container, v)
                 }
                 "counter" -> {
+                    if (tiny) {
+                        // 2x1: "1 / 8" over its label, + beside it (no room for − and reset).
+                        val value = counterValue(context, schemaId, block, now)
+                        val goal = block.optInt("goal", 0)
+                        val unit = block.optString("unit")
+                        val label = block.optString("label")
+                        val row = tinyValue(context, if (goal > 0) "$value / $goal" else value.toString(),
+                            if (unit.isEmpty()) label else countdownCaption(unit, label), theme, null)
+                        row.setViewVisibility(R.id.aiw_action, View.VISIBLE)
+                        row.setImageViewResource(R.id.aiw_action, R.drawable.ic_aiw_plus)
+                        row.setInt(R.id.aiw_action, "setColorFilter", theme.accent)
+                        row.setContentDescription(R.id.aiw_action, strings.get("increase", "Add one: {label}").replace("{label}", label.ifEmpty { unit }).trimEnd(' ', ':'))
+                        row.setOnClickPendingIntent(R.id.aiw_action, tap(context, appWidgetId, schemaId, blockId, "inc"))
+                        root.addView(R.id.aiw_container, row)
+                        continue
+                    }
                     // 2x2: the number and label take the whole width, - and + below them.
                     val v = RemoteViews(pkg, if (narrow) R.layout.ai_widget_counter_narrow else R.layout.ai_widget_counter)
                     val value = counterValue(context, schemaId, block, now)
@@ -497,9 +558,9 @@ object AiWidgetRenderer {
                         row.setTextViewText(R.id.aiw_text, items.optString(n))
                         row.setImageViewResource(R.id.aiw_check, if (done) R.drawable.ic_aiw_checked else R.drawable.ic_aiw_unchecked)
                         row.setInt(R.id.aiw_check, "setColorFilter", theme.accent)
-                        // Done: struck through in the secondary colour (a pale accent read below 3:1).
+                        // Done: struck through in a neutral secondary colour (a pale accent read below 3:1).
                         if (done) {
-                            row.setTextColor(R.id.aiw_text, theme.secondary ?: withAlpha(theme.text ?: theme.accent, 0xB3))
+                            row.setTextColor(R.id.aiw_text, theme.secondary ?: context.getColor(R.color.widget_text_secondary))
                             row.setInt(R.id.aiw_text, "setPaintFlags", android.graphics.Paint.STRIKE_THRU_TEXT_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
                         } else row.textColor(R.id.aiw_text, theme.text)
                         row.setContentDescription(R.id.aiw_row, "${items.optString(n)}, ${if (done) strings.get("done", "done") else strings.get("notDone", "not done")}")
@@ -546,6 +607,7 @@ object AiWidgetRenderer {
                     val type = block.optString("type")
                     val data = snapshotBlocks?.optJSONObject(blockId)
                     val rows = data?.optJSONArray("rows")
+                    drawn = if (rows == null || rows.length() == 0) 1 else minOf(rows.length(), cut ?: 8)
                     if (data == null || rows == null) {
                         hint(context, root, strings.get(if (data?.optBoolean("locked") == true) "countsOnly" else "openApp", "Open Vaulto to show your notes"), theme)
                     } else if (rows.length() == 0) {
@@ -662,6 +724,7 @@ object AiWidgetRenderer {
                         }
                         events?.forEach { items.add(PlanItem(if (it.allDay) maxOf(it.begin, from) else it.begin, false, it, null, -1)) }
                         val sorted = items.sortedWith(compareBy<PlanItem> { !it.overdue }.thenBy { it.at }).take(limit)
+                        drawn = if (locked) 2 else maxOf(sorted.size, 1)
                         if (locked) {
                             val v = bigView()
                             v.setTextViewText(R.id.aiw_value, items.size.toString())
@@ -781,9 +844,17 @@ object AiWidgetRenderer {
                     }
                 }
             }
+            used += if (drawn >= 0) drawn else AiWidgetLayout.plannedRows(listOf(item))
         }
 
-        if (sparse && !buttonsLast) spacer()
+        if (!tiny) {
+            root.addView(R.id.aiw_container, RemoteViews(pkg, R.layout.ai_widget_spacer_bottom))
+            if (AiWidgetLayout.isSparse(used, size)) {
+                root.setViewVisibility(R.id.aiw_spacer_top, View.VISIBLE)
+                // Buttons that end the widget already have the free room above them.
+                if (!buttonsLast) root.setViewVisibility(R.id.aiw_spacer_bottom, View.VISIBLE)
+            }
+        }
         if (calendarUsed) AiWidgetCalendar.scheduleRefresh(context, now.timeInMillis, calendarEvents)
 
         // Note data is only as fresh as the last time the app was open: say when that was.
@@ -825,6 +896,9 @@ object AiWidgetRenderer {
     private fun clock(context: Context, at: Long): String =
         if (sameLanguageAsPhone()) DateFormat.getTimeFormat(context).format(at)
         else java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, locale).format(at)
+
+    /** "Sat, Dec 19" on narrow widgets (2x1, 2x2, tall), "Saturday, December 19" on wide ones. Same skeletons as WidgetPreview. */
+    private fun shortDatePattern(narrow: Boolean): String = DateFormat.getBestDateTimePattern(locale, if (narrow) "EEEdMMM" else "EEEEdMMMM")
 
     private fun weekday(at: Long): String = java.text.SimpleDateFormat("EEE", locale).format(at)
 

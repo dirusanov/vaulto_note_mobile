@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Free room of a big widget: pushes buttons to the bottom and centres little content. -->
+<!-- Free room of a big widget above the buttons that end it: pushes them to the bottom. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="0dp"

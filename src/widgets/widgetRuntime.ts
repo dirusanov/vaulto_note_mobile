@@ -23,9 +23,40 @@ export const repeatsUnit = (unit: string, label: string): boolean => {
     });
 };
 
-/** "days · until New Year", or the label alone when it names the unit itself. */
-export const countdownCaption = (unit: string, label: string): string =>
-    !label ? unit : repeatsUnit(unit, label) ? label : `${unit} · ${label}`;
+/** Words for "day(s)" in the app's languages: a label with one already says the unit. */
+const DAY_WORDS = new Set(['day', 'days', 'día', 'días', 'dia', 'dias', 'jour', 'jours', 'tag', 'tage', 'tagen', 'день', 'дня', 'дней', 'дн', 'днях', 'дню']);
+const DAY_PARTS = ['天', '日', 'أيام', 'يوم', 'दिन'];
+const namesDays = (label: string): boolean => {
+    const lower = label.toLocaleLowerCase();
+    return lower.split(/[^\p{L}\p{N}]+/u).some(word => DAY_WORDS.has(word)) || DAY_PARTS.some(part => lower.includes(part));
+};
+
+/** The writing system of the first letter ("latin", "cyrillic", "cjk"…), to keep a caption in one language. */
+const SCRIPTS: [string, RegExp][] = [
+    ['latin', /\p{Script=Latin}/u], ['cyrillic', /\p{Script=Cyrillic}/u], ['arabic', /\p{Script=Arabic}/u],
+    ['devanagari', /\p{Script=Devanagari}/u], ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u],
+];
+export const scriptOf = (text: string): string | null => {
+    for (const char of text) {
+        if (!/\p{L}/u.test(char)) continue;
+        return SCRIPTS.find(([, pattern]) => pattern.test(char))?.[0] ?? 'other';
+    }
+    return null;
+};
+
+/**
+ * "days · until New Year", or the label alone when it names the unit itself
+ * in any language, or is written in another language than the unit ("194 ·
+ * days until vacation", not "194 дня · days until vacation"). `days`: the unit
+ * is a count of days. Mirrored by AiWidgetRenderer.countdownCaption.
+ */
+export const countdownCaption = (unit: string, label: string, days = false): string => {
+    if (!label) return unit;
+    if (repeatsUnit(unit, label) || (days && namesDays(label))) return label;
+    const unitScript = scriptOf(unit);
+    const labelScript = scriptOf(label);
+    return unitScript && labelScript && unitScript !== labelScript ? label : `${unit} · ${label}`;
+};
 
 /** Days since 1970-01-01 of the local calendar date of `date`. */
 export const localEpochDay = (date: Date): number =>
