@@ -119,15 +119,21 @@ jobs:
           name: vaulto-android-aab
           path: ${{ runner.temp }}/android-release
 
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4'
+
       - name: Install Fastlane
-        run: |
-          gem install --user-install fastlane --version 2.243.0 --no-document
-          echo "$(ruby -rrubygems -e 'print Gem.user_dir')/bin" >> "$GITHUB_PATH"
+        run: gem install fastlane --version 2.243.0 --no-document
 
       - name: Upload the signed bundle and localized notes
         env:
           FASTLANE_SKIP_UPDATE_CHECK: '1'
           FASTLANE_OPT_OUT_USAGE: '1'
+          SUPPLY_SKIP_UPLOAD_METADATA: 'true'
+          SUPPLY_SKIP_UPLOAD_IMAGES: 'true'
+          SUPPLY_SKIP_UPLOAD_SCREENSHOTS: 'true'
+          SUPPLY_RESCUE_CHANGES_NOT_SENT_FOR_REVIEW: 'false'
           SUPPLY_JSON_KEY_DATA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           NOTES_EN: ${{ inputs.notes_en }}
           NOTES_RU: ${{ inputs.notes_ru }}
@@ -152,5 +158,4 @@ jobs:
           fi
           fastlane supply --package_name com.vaultonotemobile --aab vaulto.aab \
             --track "$TARGET" --release_status "$RELEASE_STATUS" --version_name "$RELEASE_VERSION" \
-            --metadata_path metadata --skip_upload_metadata --skip_upload_images --skip_upload_screenshots \
-            --rescue_changes_not_sent_for_review false "${rollout_args[@]}"
+            --metadata_path metadata "${rollout_args[@]}"
