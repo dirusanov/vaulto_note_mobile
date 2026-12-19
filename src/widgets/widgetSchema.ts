@@ -1,0 +1,577 @@
+/**
+ * Home-screen widgets people describe in words: the declarative schema v1.
+ *
+ * A widget is DATA, never code (Google Play forbids running code that did not
+ * ship with the app). The AI only fills this schema; the app validates it here
+ * and the phone draws it natively (AiWidgetRenderer.kt) from a fixed set of
+ * blocks. Once saved the widget keeps working without the network, a
+ * subscription, Pro or AI tokens: AI is used only to create or change it.
+ *
+ * Pure module (no React Native imports) so it can be unit-tested in Node.
+ */
+
+export const WIDGET_SCHEMA_VERSION = 1;
+
+export const WIDGET_SIZES = ['small', 'medium', 'large'] as const;
+export type WidgetSize = typeof WIDGET_SIZES[number];
+
+export const WIDGET_BACKGROUNDS = ['auto', 'light', 'dark', 'accent'] as const;
+export type WidgetBackground = typeof WIDGET_BACKGROUNDS[number];
+
+export const WIDGET_ICONS = ['mic', 'edit', 'ask', 'note', 'tag', 'link', 'app', 'check', 'star', 'heart', 'clock'] as const;
+export type WidgetIcon = typeof WIDGET_ICONS[number];
+
+export type WidgetAction =
+    | { kind: 'record'; tag?: string }
+    | { kind: 'new'; tag?: string }
+    | { kind: 'ask'; question?: string }
+    | { kind: 'tag'; tag: string }
+    | { kind: 'note'; id: string }
+    | { kind: 'home' }
+    | { kind: 'url'; url: string }
+    | { kind: 'app'; package: string };
+
+export type WidgetButton = { label: string; icon?: WidgetIcon; action: WidgetAction };
+
+export type ResetPeriod = 'never' | 'daily' | 'weekly' | 'monthly';
+
+export type HeaderBlock = { type: 'header'; id: string; text: string };
+export type TextBlock = { type: 'text'; id: string; text: string; size: 's' | 'm' | 'l'; align: 'start' | 'center' };
+export type ClockBlock = { type: 'clock'; id: string; show: 'time' | 'date' | 'time_date' };
+export type CountdownBlock = {
+    type: 'countdown'; id: string;
+    /** Local calendar date, YYYY-MM-DD. */
+    date: string;
+    /** until: days left; since: days passed. */
+    mode: 'until' | 'since';
+    /** yearly: the next anniversary (birthdays). */
+    repeat: 'none' | 'yearly';
+    label: string;
+};
+export type CounterBlock = {
+    type: 'counter'; id: string; label: string; step: number;
+    goal?: number; unit?: string; reset: ResetPeriod;
+};
+export type ChecklistBlock = { type: 'checklist'; id: string; title?: string; items: string[]; reset: ResetPeriod };
+export type QuoteBlock = { type: 'quote'; id: string; items: string[]; rotate: 'daily' | 'tap' };
+export type ButtonsBlock = { type: 'buttons'; id: string; buttons: WidgetButton[] };
+/** Notes from Vaulto: filled by the app into a snapshot while it is unlocked. */
+export type NotesBlock = { type: 'notes'; id: string; tag?: string; pinned: boolean; limit: number };
+export type TasksBlock = { type: 'tasks'; id: string; tag?: string; due: 'any' | 'today' | 'overdue' | 'week'; limit: number };
+export const STAT_METRICS = ['notes_today', 'notes_week', 'voice_minutes_week', 'open_tasks', 'tasks_due_today', 'streak_days'] as const;
+export type StatMetric = typeof STAT_METRICS[number];
+export type StatBlock = { type: 'stat'; id: string; metric: StatMetric; label: string };
+/** A value read from a public JSON URL (no keys), refreshed natively at most every 30 minutes. */
+export type WebBlock = {
+    type: 'web'; id: string; url: string;
+    /** Dot path to the field, e.g. current.temperature_2m or list.0.name. */
+    path: string; label: string; prefix?: string; suffix?: string; decimals?: number;
+};
+
+export type WidgetBlock =
+    | HeaderBlock | TextBlock | ClockBlock | CountdownBlock | CounterBlock | ChecklistBlock
+    | QuoteBlock | ButtonsBlock | NotesBlock | TasksBlock | StatBlock | WebBlock;
+export type WidgetBlockType = WidgetBlock['type'];
+
+export const WIDGET_BLOCK_TYPES: WidgetBlockType[] = [
+    'header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'stat', 'web',
+];
+
+/** Blocks that show note text or numbers from notes, filled by the app. */
+export const NOTE_DATA_BLOCKS: WidgetBlockType[] = ['notes', 'tasks', 'stat'];
+
+export type WidgetSchema = {
+    v: 1;
+    title: string;
+    size: WidgetSize;
+    background: WidgetBackground;
+    /** #RRGGBB */
+    accent: string;
+    /**
+     * What blocks from notes may show on the home screen: titles, or only numbers.
+     * Protected, hidden and on-this-phone-only notes never appear unless `includeProtected`.
+     */
+    privacy: 'titles' | 'counts';
+    includeProtected?: boolean;
+    blocks: WidgetBlock[];
+    /** The part of the request that could not be built, said plainly to the person. */
+    unsupported?: string;
+};
+
+export const LIMITS = {
+    blocks: 6,
+    title: 40,
+    label: 40,
+    text: 160,
+    checklistItems: 8,
+    quoteItems: 30,
+    buttons: 4,
+    listRows: 6,
+    url: 300,
+    path: 80,
+    counterAbs: 1_000_000,
+} as const;
+
+export const ACCENT_NAMES: Record<string, string> = {
+    blue: '#3D8BFF', green: '#22A35A', red: '#E5484D', orange: '#F08C2E', yellow: '#E0B000',
+    purple: '#8E5CF2', pink: '#E5498F', teal: '#14A3A3', gray: '#6B7280', grey: '#6B7280', black: '#1A1A1A',
+};
+export const DEFAULT_ACCENT = '#3D8BFF';
+
+export type ValidationIssue = { path: string; code: string };
+export type ValidationResult =
+    | { ok: true; schema: WidgetSchema; warnings: ValidationIssue[] }
+    | { ok: false; errors: ValidationIssue[] };
+
+// ─── small value helpers ─────────────────────────────────────────────────────
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value);
+
+// Control characters and bidi overrides have no place in a label.
+const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
+
+export const cleanText = (value: unknown, max: number): string => {
+    if (typeof value !== 'string' && typeof value !== 'number') return '';
+    const text = String(value).replace(CONTROL, '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    return Array.from(text).slice(0, max).join('').trim();
+};
+
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
+    typeof value === 'string' && (allowed as readonly string[]).includes(value.toLowerCase())
+        ? value.toLowerCase() as T
+        : fallback;
+
+const clampInt = (value: unknown, min: number, max: number, fallback: number): number => {
+    const n = typeof value === 'string' ? Number(value) : value;
+    if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+};
+
+export const normalizeTag = (value: unknown): string | undefined => {
+    if (typeof value !== 'string') return undefined;
+    const tag = value.trim().replace(/^#+/, '').replace(/[\s#]+/g, '_').replace(CONTROL, '');
+    const short = Array.from(tag).slice(0, 40).join('');
+    return /^[\p{L}\p{N}_-]+$/u.test(short) ? short.toLowerCase() : undefined;
+};
+
+export const normalizeAccent = (value: unknown): string => {
+    if (typeof value !== 'string') return DEFAULT_ACCENT;
+    const text = value.trim().toLowerCase();
+    if (ACCENT_NAMES[text]) return ACCENT_NAMES[text];
+    const short = text.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/);
+    if (short) return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`.toUpperCase();
+    return /^#[0-9a-f]{6}$/.test(text) ? text.toUpperCase() : DEFAULT_ACCENT;
+};
+
+/** A real calendar date in YYYY-MM-DD, or null. */
+export const normalizeDate = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const match = value.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!match) return null;
+    const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+    if (y < 1900 || y > 2200) return null;
+    return `${match[1]}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+};
+
+/** Only web pages: no javascript:, intent:, file:, content: or app schemes. */
+export const normalizeUrl = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const url = value.trim();
+    if (url.length > LIMITS.url || /\s/.test(url)) return null;
+    const match = url.match(/^https?:\/\/([^/?#@]+)(?:[/?#]|$)/i);
+    if (!match) return null;
+    const host = match[1].toLowerCase().replace(/:\d+$/, '');
+    if (!/^[a-z0-9.-]+$/.test(host) || !host.includes('.') || host.startsWith('.') || host.endsWith('.')) return null;
+    return url;
+};
+
+export const normalizePackage = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const pkg = value.trim();
+    return pkg.length <= 120 && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(pkg) ? pkg : null;
+};
+
+const normalizePath = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const path = value.trim().replace(/^\$\.?/, '').replace(/\[(\d+)\]/g, '.$1');
+    return path.length > 0 && path.length <= LIMITS.path && /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(path) ? path : null;
+};
+
+const cleanItems = (value: unknown, maxItems: number, maxLength: number): string[] => {
+    const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : [];
+    return list.map(item => cleanText(isObject(item) ? item.text ?? item.title ?? item.label : item, maxLength))
+        .filter(Boolean)
+        .slice(0, maxItems);
+};
+
+// ─── actions ─────────────────────────────────────────────────────────────────
+
+const ACTION_ALIASES: Record<string, WidgetAction['kind']> = {
+    record: 'record', voice: 'record', mic: 'record', dictate: 'record',
+    new: 'new', newnote: 'new', new_note: 'new', note_new: 'new', write: 'new',
+    ask: 'ask', question: 'ask', chat: 'ask',
+    tag: 'tag', opentag: 'tag', open_tag: 'tag', list: 'tag', openlist: 'tag',
+    note: 'note', opennote: 'note', open_note: 'note',
+    home: 'home', open: 'home', app_home: 'home',
+    url: 'url', link: 'url', web: 'url', open_url: 'url',
+    app: 'app', open_app: 'app', launch: 'app',
+};
+
+export const normalizeAction = (value: unknown): WidgetAction | null => {
+    if (!isObject(value)) return null;
+    const kind = ACTION_ALIASES[String(value.kind ?? value.type ?? '').toLowerCase().replace(/[\s-]/g, '_')];
+    switch (kind) {
+        case 'record':
+        case 'new': {
+            const tag = normalizeTag(value.tag);
+            return tag ? { kind, tag } : { kind };
+        }
+        case 'ask': {
+            const question = cleanText(value.question ?? value.text, 300);
+            return question ? { kind, question } : { kind };
+        }
+        case 'tag': {
+            const tag = normalizeTag(value.tag);
+            return tag ? { kind, tag } : null;
+        }
+        case 'note': {
+            const id = typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value.id) ? value.id : null;
+            return id ? { kind, id } : null;
+        }
+        case 'home':
+            return { kind };
+        case 'url': {
+            const url = normalizeUrl(value.url ?? value.href);
+            return url ? { kind, url } : null;
+        }
+        case 'app': {
+            const pkg = normalizePackage(value.package ?? value.packageName ?? value.app);
+            return pkg ? { kind, package: pkg } : null;
+        }
+        default:
+            return null;
+    }
+};
+
+const defaultIcon = (action: WidgetAction): WidgetIcon => {
+    switch (action.kind) {
+        case 'record': return 'mic';
+        case 'new': return 'edit';
+        case 'ask': return 'ask';
+        case 'tag': return 'tag';
+        case 'note': return 'note';
+        case 'url': return 'link';
+        case 'app': return 'app';
+        default: return 'note';
+    }
+};
+
+// ─── blocks ──────────────────────────────────────────────────────────────────
+
+const BLOCK_ALIASES: Record<string, WidgetBlockType> = {
+    header: 'header', title: 'header', heading: 'header',
+    text: 'text', label: 'text', paragraph: 'text',
+    clock: 'clock', time: 'clock', date: 'clock',
+    countdown: 'countdown', days_until: 'countdown', days_since: 'countdown', timer: 'countdown',
+    counter: 'counter', habit: 'counter', tracker: 'counter',
+    checklist: 'checklist', todo: 'checklist', check_list: 'checklist',
+    quote: 'quote', quotes: 'quote', phrases: 'quote', affirmation: 'quote',
+    buttons: 'buttons', actions: 'buttons', button: 'buttons',
+    notes: 'notes', note_list: 'notes', recent_notes: 'notes',
+    tasks: 'tasks', task_list: 'tasks',
+    stat: 'stat', stats: 'stat', metric: 'stat',
+    web: 'web', json: 'web', fetch: 'web',
+};
+
+type BlockDraft = Record<string, unknown>;
+type BlockWithoutId = WidgetBlock extends infer B ? B extends WidgetBlock ? Omit<B, 'id'> : never : never;
+
+const blockFrom = (raw: BlockDraft, type: WidgetBlockType, issues: ValidationIssue[], path: string): BlockWithoutId | null => {
+    switch (type) {
+        case 'header': {
+            const text = cleanText(raw.text ?? raw.title ?? raw.label, LIMITS.title);
+            return text ? { type, text } : null;
+        }
+        case 'text': {
+            const text = cleanText(raw.text ?? raw.label ?? raw.value, LIMITS.text);
+            if (!text) return null;
+            return {
+                type, text,
+                size: oneOf(raw.size, ['s', 'm', 'l'] as const, 'm'),
+                align: oneOf(raw.align, ['start', 'center'] as const, 'start'),
+            };
+        }
+        case 'clock':
+            return { type, show: oneOf(raw.show ?? raw.format, ['time', 'date', 'time_date'] as const, 'time_date') };
+        case 'countdown': {
+            const date = normalizeDate(raw.date ?? raw.target ?? raw.from);
+            if (!date) {
+                issues.push({ path: `${path}.date`, code: 'bad_date' });
+                return null;
+            }
+            return {
+                type, date,
+                mode: oneOf(raw.mode, ['until', 'since'] as const, raw.type === 'days_since' ? 'since' : 'until'),
+                repeat: oneOf(raw.repeat, ['none', 'yearly'] as const, 'none'),
+                label: cleanText(raw.label ?? raw.text ?? raw.title, LIMITS.label),
+            };
+        }
+        case 'counter': {
+            const goal = clampInt(raw.goal ?? raw.target, 1, LIMITS.counterAbs, 0);
+            const unit = cleanText(raw.unit, 16);
+            return {
+                type,
+                label: cleanText(raw.label ?? raw.title ?? raw.text, LIMITS.label),
+                step: clampInt(raw.step, 1, 1000, 1),
+                ...(goal > 0 ? { goal } : {}),
+                ...(unit ? { unit } : {}),
+                reset: oneOf(raw.reset, ['never', 'daily', 'weekly', 'monthly'] as const, 'never'),
+            };
+        }
+        case 'checklist': {
+            const items = cleanItems(raw.items ?? raw.tasks, LIMITS.checklistItems, LIMITS.label);
+            if (!items.length) return null;
+            const title = cleanText(raw.title ?? raw.label, LIMITS.label);
+            return {
+                type, items,
+                ...(title ? { title } : {}),
+                reset: oneOf(raw.reset, ['never', 'daily', 'weekly', 'monthly'] as const, 'never'),
+            };
+        }
+        case 'quote': {
+            const items = cleanItems(raw.items ?? raw.quotes ?? raw.text, LIMITS.quoteItems, LIMITS.text);
+            if (!items.length) return null;
+            return { type, items, rotate: oneOf(raw.rotate, ['daily', 'tap'] as const, 'daily') };
+        }
+        case 'buttons': {
+            const list = Array.isArray(raw.buttons) ? raw.buttons : Array.isArray(raw.items) ? raw.items : [raw];
+            const buttons: WidgetButton[] = [];
+            list.forEach((item, index) => {
+                if (!isObject(item) || buttons.length >= LIMITS.buttons) return;
+                const action = normalizeAction(item.action ?? item);
+                if (!action) {
+                    issues.push({ path: `${path}.buttons.${index}`, code: 'bad_action' });
+                    return;
+                }
+                buttons.push({
+                    label: cleanText(item.label ?? item.text ?? item.title, 24),
+                    icon: oneOf(item.icon, WIDGET_ICONS, defaultIcon(action)),
+                    action,
+                });
+            });
+            return buttons.length ? { type, buttons } : null;
+        }
+        case 'notes': {
+            const tag = normalizeTag(raw.tag);
+            return {
+                type, ...(tag ? { tag } : {}),
+                pinned: raw.pinned === true,
+                limit: clampInt(raw.limit, 1, LIMITS.listRows, 4),
+            };
+        }
+        case 'tasks': {
+            const tag = normalizeTag(raw.tag);
+            return {
+                type, ...(tag ? { tag } : {}),
+                due: oneOf(raw.due, ['any', 'today', 'overdue', 'week'] as const, 'any'),
+                limit: clampInt(raw.limit, 1, LIMITS.listRows, 4),
+            };
+        }
+        case 'stat': {
+            const metric = oneOf(raw.metric, STAT_METRICS, 'notes_week');
+            return { type, metric, label: cleanText(raw.label ?? raw.text, LIMITS.label) };
+        }
+        case 'web': {
+            const url = normalizeUrl(raw.url);
+            const valuePath = normalizePath(raw.path ?? raw.field);
+            if (!url || !valuePath || !url.toLowerCase().startsWith('https://')) {
+                issues.push({ path, code: 'bad_web_source' });
+                return null;
+            }
+            const prefix = cleanText(raw.prefix, 8);
+            const suffix = cleanText(raw.suffix ?? raw.unit, 12);
+            const decimals = clampInt(raw.decimals, 0, 4, -1);
+            return {
+                type, url, path: valuePath,
+                label: cleanText(raw.label ?? raw.title, LIMITS.label),
+                ...(prefix ? { prefix } : {}),
+                ...(suffix ? { suffix } : {}),
+                ...(decimals >= 0 ? { decimals } : {}),
+            };
+        }
+        default:
+            return null;
+    }
+};
+
+const ID_PATTERN = /^[a-z0-9_-]{1,24}$/;
+
+// How much room a block takes, in rows of a 4x2 widget (about 5 fit).
+export const blockWeight = (block: WidgetBlock): number => {
+    switch (block.type) {
+        case 'header':
+        case 'buttons':
+            return 1;
+        case 'text':
+            return block.size === 'l' ? 2 : 1;
+        case 'clock':
+            return block.show === 'time_date' ? 3 : 2;
+        case 'checklist':
+            return block.items.length + (block.title ? 1 : 0);
+        case 'notes':
+        case 'tasks':
+            return block.limit;
+        default:
+            return 2;
+    }
+};
+
+export const SIZE_CAPACITY: Record<WidgetSize, number> = { small: 4, medium: 5, large: 11 };
+
+/** The smallest size the blocks fit in, never smaller than asked. */
+export const fitSize = (blocks: WidgetBlock[], asked: WidgetSize): WidgetSize => {
+    const weight = blocks.reduce((sum, block) => sum + blockWeight(block), 0);
+    const start = WIDGET_SIZES.indexOf(asked);
+    for (let i = start; i < WIDGET_SIZES.length; i++) {
+        if (weight <= SIZE_CAPACITY[WIDGET_SIZES[i]]) return WIDGET_SIZES[i];
+    }
+    return 'large';
+};
+
+/**
+ * Checks and normalises a schema from the AI (or from storage). Lenient on
+ * values (clamps, defaults, drops what it cannot use, with a warning), strict
+ * on what matters: only known blocks and actions, only web links, no code.
+ * Fails only when nothing usable is left.
+ */
+export const validateWidgetSchema = (input: unknown): ValidationResult => {
+    const warnings: ValidationIssue[] = [];
+    if (!isObject(input)) return { ok: false, errors: [{ path: '', code: 'not_object' }] };
+    const root = isObject(input.widget) ? input.widget : input;
+    if (root.v !== undefined && Number(root.v) !== WIDGET_SCHEMA_VERSION) {
+        return { ok: false, errors: [{ path: 'v', code: 'unsupported_version' }] };
+    }
+
+    const rawBlocks = Array.isArray(root.blocks) ? root.blocks : Array.isArray(root.layout) ? root.layout : [];
+    const blocks: WidgetBlock[] = [];
+    const usedIds = new Set<string>();
+    rawBlocks.forEach((raw, index) => {
+        const path = `blocks.${index}`;
+        if (!isObject(raw)) {
+            warnings.push({ path, code: 'not_object' });
+            return;
+        }
+        if (blocks.length >= LIMITS.blocks) {
+            warnings.push({ path, code: 'too_many_blocks' });
+            return;
+        }
+        const type = BLOCK_ALIASES[String(raw.type ?? '').toLowerCase().replace(/[\s-]/g, '_')];
+        if (!type) {
+            warnings.push({ path, code: 'unknown_block' });
+            return;
+        }
+        const block = blockFrom(raw, type, warnings, path);
+        if (!block) {
+            warnings.push({ path, code: 'empty_block' });
+            return;
+        }
+        let id = typeof raw.id === 'string' && ID_PATTERN.test(raw.id) ? raw.id : '';
+        if (!id || usedIds.has(id)) {
+            let n = blocks.length + 1;
+            while (usedIds.has(`b${n}`)) n++;
+            id = `b${n}`;
+        }
+        usedIds.add(id);
+        blocks.push({ ...block, id } as WidgetBlock);
+    });
+
+    if (!blocks.length) return { ok: false, errors: [...warnings, { path: 'blocks', code: 'no_blocks' }] };
+
+    const asked = oneOf(root.size, WIDGET_SIZES, 'medium');
+    const size = fitSize(blocks, asked);
+    if (size !== asked) warnings.push({ path: 'size', code: 'size_grown' });
+
+    const header = blocks.find((block): block is HeaderBlock => block.type === 'header');
+    const title = cleanText(root.title ?? root.name, LIMITS.title) || header?.text || '';
+    const unsupported = cleanText(root.unsupported, 240);
+    const schema: WidgetSchema = {
+        v: WIDGET_SCHEMA_VERSION,
+        title,
+        size,
+        background: oneOf(root.background ?? root.theme, WIDGET_BACKGROUNDS, 'auto'),
+        accent: normalizeAccent(root.accent ?? (isObject(root.theme) ? root.theme.accent : undefined)),
+        privacy: oneOf(root.privacy, ['titles', 'counts'] as const, 'titles'),
+        ...(root.includeProtected === true ? { includeProtected: true } : {}),
+        blocks,
+        ...(unsupported ? { unsupported } : {}),
+    };
+    return { ok: true, schema, warnings };
+};
+
+/**
+ * The JSON object in a model's reply: models wrap it in ``` fences or add a
+ * sentence around it. Returns null when there is no parseable object.
+ */
+export const extractJsonObject = (raw: string): unknown => {
+    if (typeof raw !== 'string') return null;
+    const text = raw.replace(/```(?:json)?/gi, '');
+    const start = text.indexOf('{');
+    if (start < 0) return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') {
+            depth--;
+            if (depth === 0) {
+                try {
+                    return JSON.parse(text.slice(start, i + 1));
+                } catch {
+                    return null;
+                }
+            }
+        }
+    }
+    return null;
+};
+
+export const parseWidgetReply = (raw: string): ValidationResult => {
+    const json = extractJsonObject(raw);
+    if (json === null) return { ok: false, errors: [{ path: '', code: 'no_json' }] };
+    return validateWidgetSchema(json);
+};
+
+export const usesNoteData = (schema: WidgetSchema): boolean =>
+    schema.blocks.some(block => NOTE_DATA_BLOCKS.includes(block.type));
+
+// ─── deep links of actions ───────────────────────────────────────────────────
+
+/**
+ * The link a button opens. Vaulto actions are vaultonote:// links the app
+ * routes (src/navigation/deepLinks.ts); `app` is opened by package natively.
+ */
+export const actionHref = (action: WidgetAction): string => {
+    const q = (key: string, value: string | undefined) => (value ? `?${key}=${encodeURIComponent(value)}` : '');
+    switch (action.kind) {
+        case 'record': return `vaultonote://record${q('tag', action.tag)}`;
+        case 'new': return `vaultonote://new${q('tag', action.tag)}`;
+        case 'ask': return `vaultonote://ask${q('q', action.question)}`;
+        case 'tag': return `vaultonote://tag/${encodeURIComponent(action.tag)}`;
+        case 'note': return `vaultonote://note/${encodeURIComponent(action.id)}`;
+        case 'url': return action.url;
+        case 'app': return `package:${action.package}`;
+        default: return 'vaultonote://home';
+    }
+};
