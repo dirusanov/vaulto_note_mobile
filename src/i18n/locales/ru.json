@@ -1790,7 +1790,9 @@
       "meetingTag": "встреча",
       "planCount": "Планы и встречи",
       "eventCount": "Встречи",
-      "markDone": "Отметить выполненным"
+      "markDone": "Отметить выполненным",
+      "dataUnavailable": "Данные пока недоступны",
+      "loading": "Загрузка…"
     },
     "templates": {
       "countdown": {

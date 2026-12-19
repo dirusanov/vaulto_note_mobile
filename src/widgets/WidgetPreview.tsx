@@ -107,6 +107,29 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
             }
             case 'counter': {
                 const value = inPeriod(block) ? stateNumber(block, 'v') : 0;
+                const middle = (
+                    <View style={{ flex: schema.size === 'small' ? undefined : 1, alignItems: 'center' }}>
+                        <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
+                        <Text style={{ color: palette.secondary, fontSize: 13, textAlign: 'center' }} numberOfLines={schema.size === 'small' ? 2 : 1}>{[block.unit, block.label].filter(Boolean).join(' · ')}</Text>
+                        {!!block.goal && (
+                            <View style={[styles.progressTrack, { backgroundColor: `${palette.accent}33`, alignSelf: 'stretch' }]}>
+                                <View style={{ height: 4, borderRadius: 2, backgroundColor: palette.accent, width: `${Math.min(100, Math.max(0, (value / block.goal) * 100))}%` }} />
+                            </View>
+                        )}
+                    </View>
+                );
+                // 2x2 (same as the home screen): number and label across, - and + below.
+                if (schema.size === 'small') {
+                    return (
+                        <View key={block.id} style={[styles.blockGap, { flex: 1, justifyContent: 'center' }]}>
+                            {middle}
+                            <View style={[styles.row, { justifyContent: 'space-between', marginTop: 6 }]}>
+                                <View style={styles.circle}><MaterialIcons name="remove" size={20} color={palette.accent} /></View>
+                                <View style={styles.circle}><MaterialIcons name="add" size={20} color={palette.accent} /></View>
+                            </View>
+                        </View>
+                    );
+                }
                 return (
                     <View key={block.id} style={[styles.row, styles.blockGap]}>
                         <View style={styles.circle}><MaterialIcons name="remove" size={20} color={palette.accent} /></View>
@@ -120,7 +143,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                             )}
                         </View>
                         <View style={styles.circle}><MaterialIcons name="add" size={20} color={palette.accent} /></View>
-                        {schema.size !== 'small' && <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />}
+                        <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />
                     </View>
                 );
             }
@@ -225,11 +248,17 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 const view = data?.blocks[block.id] as DataView | undefined;
                 const label = block.place || block.label;
                 if (!view || (!view.value && !view.rows)) {
+                    const tried = view?.unavailable && view.triedAt
+                        ? new Date(view.triedAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+                        : '';
+                    const status = view?.unavailable
+                        ? t('widgets.native.dataUnavailable', 'Data not available yet')
+                        : t('widgets.native.loading', 'Loading…');
                     return (
                         <View key={block.id} style={styles.blockGap}>
                             <Text style={[styles.big, { color: palette.accent }]}>—</Text>
                             <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
-                                {[label, t('widgets.native.loadData', 'Open Vaulto to load')].filter(Boolean).join(' · ')}
+                                {[label, status, tried].filter(Boolean).join(' · ')}
                             </Text>
                         </View>
                     );

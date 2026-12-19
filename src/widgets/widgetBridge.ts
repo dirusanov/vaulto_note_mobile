@@ -6,7 +6,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
-import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import type { WidgetSnapshot } from './widgetSnapshot';
 import { actionHref, validateWidgetSchema, type WidgetAction, type WidgetSchema } from './widgetSchema';
 
 type NativeAiWidgets = {
@@ -19,6 +20,7 @@ type NativeAiWidgets = {
     requestPin(id: string, size: string): Promise<boolean>;
     bindWidget(appWidgetId: number, id: string): Promise<boolean>;
     setSnapshot(id: string, snapshot: string | null): Promise<boolean>;
+    getSnapshot(id: string): Promise<string | null>;
     setData(id: string, data: string | null): Promise<boolean>;
     getData(id: string): Promise<string | null>;
     takeTicks(): Promise<string>;
@@ -168,6 +170,18 @@ export async function setWidgetSnapshot(id: string, snapshot: object | null): Pr
     await native.setSnapshot(id, snapshot ? JSON.stringify(snapshot) : null);
 }
 
+/** What the home screen shows now for note blocks (to avoid wiping it while notes are locked). */
+export async function getWidgetSnapshot(id: string): Promise<WidgetSnapshot | null> {
+    if (!native) return null;
+    try {
+        const raw = await native.getSnapshot(id);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed === 'object' && parsed.blocks ? parsed as WidgetSnapshot : null;
+    } catch {
+        return null;
+    }
+}
+
 /** Rates, weather, news ready to show: { blocks: { <blockId>: DataView } }. */
 export async function getWidgetData(id: string): Promise<{ blocks: Record<string, unknown> }> {
     try {
@@ -205,6 +219,21 @@ export async function refreshAllWidgets(): Promise<void> {
     await native?.refreshAll().catch(() => undefined);
 }
 
+/** Resolves once the app is in front again (and a moment after), at most after 3 s. */
+export const untilAppActive = (settleMs = 400): Promise<void> => new Promise(resolve => {
+    let done = false;
+    const finish = () => {
+        if (done) return;
+        done = true;
+        subscription.remove();
+        clearTimeout(timeout);
+        setTimeout(resolve, settleMs);
+    };
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') finish(); });
+    const timeout = setTimeout(finish, 3000);
+    if (AppState.currentState === 'active') finish();
+});
+
 /**
  * Calendar widgets read the phone's events on the phone. Asked only when
  * someone saves such a widget; a refusal leaves the widget saying how to allow it.
@@ -215,6 +244,9 @@ export async function ensureCalendarAccess(): Promise<boolean> {
         const permission = PermissionsAndroid.PERMISSIONS.READ_CALENDAR;
         if (await PermissionsAndroid.check(permission)) return true;
         const granted = (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
+        // The answer can come while the system dialog is still closing (dismissed by a
+        // tap outside it); a pin request sent then is dropped by the launcher.
+        await untilAppActive();
         if (granted) await refreshAllWidgets();
         return granted;
     } catch {
@@ -233,7 +265,7 @@ export async function clearWidgetSnapshots(): Promise<void> {
 }
 
 const NATIVE_KEYS = [
-    'setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated', 'loadData',
+    'setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated', 'loadData', 'dataUnavailable', 'loading',
     'noMeetings', 'noPlans', 'noEvents', 'calendarOff', 'now', 'inMinutes', 'allDay', 'recordMeeting', 'meetingTag',
     'planCount', 'eventCount', 'markDone',
 ] as const;

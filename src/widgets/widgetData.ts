@@ -99,6 +99,9 @@ export type DataView = {
     attribution?: string;
     fetchedAt: number;
     stale?: boolean;
+    /** Asked, but the server had nothing (offline, 404 before the endpoint ships): no value yet. */
+    unavailable?: boolean;
+    triedAt?: number;
 };
 
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);

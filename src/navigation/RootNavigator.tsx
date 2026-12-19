@@ -9,6 +9,7 @@ import { useShareIntake } from '../services/shareIntake';
 import { useTranscriptionResume } from '../services/transcriptionResume';
 import { useRecordingRecovery } from '../services/recordingRecovery';
 import { useNotesContext } from '../contexts/NotesContext';
+import { useEncryption } from '../context/EncryptionContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
 import { useHomeWidgets } from '../widgets/useHomeWidgets';
 import { useAuth } from '../hooks/useAuth';
@@ -36,7 +37,8 @@ export const RootNavigator = () => {
     useNoteShortcutLabels(getAllNotes(), isHydrated);
     const { userId } = useAuth();
     // Widgets built in the app: their words follow the language, note blocks get fresh snapshots.
-    useHomeWidgets(getAllNotes(), isHydrated, userId, { updateNoteWith, updateImprovement });
+    const { status: encryptionStatus } = useEncryption();
+    useHomeWidgets(getAllNotes(), isHydrated, userId, { updateNoteWith, updateImprovement }, encryptionStatus);
     const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
     const theme = {
         ...base,

@@ -6,6 +6,7 @@
 import { generateWidgetJson } from '../services/AIService';
 import { getEffectiveAIProvider, isLocalLLMReady } from '../services/effectiveProvider';
 import { getErrorMessage } from '../utils/errorMessage';
+import i18n from 'i18next';
 import { buildWidgetInstruction, buildWidgetRequest, WIDGET_JSON_SCHEMA } from './widgetPrompt';
 import { parseWidgetReply, type ValidationIssue, type WidgetSchema } from './widgetSchema';
 
@@ -22,8 +23,10 @@ export async function generateWidget(
     const provider = options.onDeviceOnly ? 'local' : await getEffectiveAIProvider();
     const onDevice = isLocal(provider);
     const canTryOnDevice = !onDevice && (await isLocalLLMReady());
-    const instruction = buildWidgetInstruction(new Date());
-    const request = buildWidgetRequest(description, options.current);
+    // The app's language, not the description's: the widget is read in the app's words.
+    const language = i18n.language || 'en';
+    const instruction = buildWidgetInstruction(new Date(), language);
+    const request = buildWidgetRequest(description, options.current, language);
     let lastError = '';
     // A reply that is not a usable widget is asked for once more: small models slip.
     for (let attempt = 0; attempt < 2; attempt++) {

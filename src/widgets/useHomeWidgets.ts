@@ -13,9 +13,9 @@ import type { Note } from '../api/notes';
 import { storage } from '../utils/storage';
 import { richContentToPlainText, richContentToTaskAwarePlainText } from '../utils/richContent';
 import { stripStoredTitleMarkdown } from '../utils/markdownUtils';
-import { homeScreenWidgetsAvailable, listWidgets, pushWidgetStrings, setWidgetSnapshot, takeWidgetTicks } from './widgetBridge';
+import { getWidgetSnapshot, homeScreenWidgetsAvailable, listWidgets, pushWidgetStrings, setWidgetSnapshot, takeWidgetTicks } from './widgetBridge';
 import { checkChecklistItemByText } from '../utils/checklistVoiceCommand';
-import { buildWidgetSnapshot, isMeetingText, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
+import { buildWidgetSnapshot, isMeetingText, mergeWhileLocked, snapshotsAllowed, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
 import { usesNoteData } from './widgetSchema';
 import { refreshWidgetData } from './widgetDataService';
 
@@ -71,11 +71,13 @@ const readReminders = async (userId: string | null): Promise<SnapshotReminder[]>
 };
 
 let running: Promise<void> = Promise.resolve();
+/** The end-to-end key's state (EncryptionContext), set by useHomeWidgets. */
+let encryptionStatus: string | null = null;
 
 /** Writes the snapshot of every saved widget that shows note data. */
 export const refreshWidgetSnapshots = (notes: Note[], userId: string | null): Promise<void> => {
     running = running.then(async () => {
-        if (!homeScreenWidgetsAvailable()) return;
+        if (!homeScreenWidgetsAvailable() || !snapshotsAllowed(encryptionStatus)) return;
         const widgets = (await listWidgets()).filter(widget => usesNoteData(widget.schema));
         if (!widgets.length) return;
         const appLocked = userId ? await storage.getBiometricsEnabled(userId) : false;
@@ -83,8 +85,9 @@ export const refreshWidgetSnapshots = (notes: Note[], userId: string | null): Pr
         const prepared = notes.map(toSnapshotNote);
         const now = Date.now();
         for (const widget of widgets) {
-            const snapshot = buildWidgetSnapshot(widget.schema, prepared, reminders, { now, appLocked });
-            await setWidgetSnapshot(widget.id, snapshot).catch(() => undefined);
+            const fresh = buildWidgetSnapshot(widget.schema, prepared, reminders, { now, appLocked });
+            const snapshot = mergeWhileLocked(await getWidgetSnapshot(widget.id), fresh, prepared);
+            if (snapshot || !fresh) await setWidgetSnapshot(widget.id, snapshot).catch(() => undefined);
         }
     }).catch(() => undefined);
     return running;
@@ -134,7 +137,8 @@ export const applyWidgetTicks = async (notes: Note[], writers: TickWriters): Pro
     return applied;
 };
 
-export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string | null, writers?: TickWriters) {
+export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string | null, writers?: TickWriters, encryption?: string) {
+    encryptionStatus = encryption ?? null;
     useEffect(() => {
         if (!homeScreenWidgetsAvailable()) return;
         void pushWidgetStrings();
@@ -154,9 +158,10 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
         void applyWidgetTicks(latest.current.notes, w);
     };
     useEffect(() => {
-        if (hydrated && userId && homeScreenWidgetsAvailable()) applyTicks();
+        // Ticks need the notes' text: only once the key is loaded.
+        if (hydrated && userId && snapshotsAllowed(encryption) && homeScreenWidgetsAvailable()) applyTicks();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [hydrated, userId]);
+    }, [hydrated, userId, encryption]);
 
     // A cheap fingerprint: the list changes size, a note is edited, a note locks or
     // unlocks, or its text is decrypted after start (same dates, longer text).
@@ -168,7 +173,7 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
         if (note.locked) locked++;
         textLength += (note.content?.length ?? 0) + (note.title?.length ?? 0);
     }
-    const fingerprint = `${userId}:${notes.length}:${newest}:${locked}:${textLength}`;
+    const fingerprint = `${userId}:${notes.length}:${newest}:${locked}:${textLength}:${encryption}`;
 
     useEffect(() => {
         if (!hydrated || !homeScreenWidgetsAvailable()) return;
@@ -186,7 +191,7 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
             }
             // Back in the app: ticks go into notes; rates, weather and news that are due are asked for.
             if (state === 'active') {
-                if (hydrated) applyTicks();
+                if (hydrated && snapshotsAllowed(encryptionStatus)) applyTicks();
                 void refreshWidgetData();
             }
         });

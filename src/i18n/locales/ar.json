@@ -1801,7 +1801,9 @@
       "meetingTag": "اجتماع",
       "planCount": "الخطط والاجتماعات",
       "eventCount": "الاجتماعات",
-      "markDone": "وضع علامة كمنجزة"
+      "markDone": "وضع علامة كمنجزة",
+      "dataUnavailable": "البيانات غير متاحة بعد",
+      "loading": "جارٍ التحميل…"
     },
     "templates": {
       "countdown": {

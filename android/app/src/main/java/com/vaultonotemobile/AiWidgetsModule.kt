@@ -174,6 +174,11 @@ class AiWidgetsModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun getSnapshot(schemaId: String, promise: Promise) {
+        promise.resolve(AiWidgetStore.snapshot(context, schemaId)?.toString())
+    }
+
+    @ReactMethod
     fun setData(schemaId: String, data: String?, promise: Promise) {
         try {
             AiWidgetStore.saveData(context, schemaId, data?.takeIf { isJsonObject(it) })

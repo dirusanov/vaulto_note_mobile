@@ -291,8 +291,12 @@ test('snapshot: no note blocks, no snapshot; streak and voice minutes', () => {
 });
 
 test('the prompt carries the description and the current widget, never notes', () => {
-    const instruction = prompt.buildWidgetInstruction(new Date(2026, 11, 19));
+    const instruction = prompt.buildWidgetInstruction(new Date(2026, 11, 19), 'en-US');
     assert.match(instruction, /Today is 2026-12-19/);
+    assert.match(instruction, /must be in English/, 'the app language, not the description\'s');
+    assert.match(prompt.buildWidgetInstruction(new Date(2026, 11, 19), 'ru'), /must be in Russian/);
+    assert.equal(prompt.languageName('xx'), 'English');
+    assert.match(prompt.buildWidgetRequest('days to new year', undefined, 'en'), /in English/);
     assert.match(instruction, /"type":"countdown"/);
     const request = prompt.buildWidgetRequest('  добавь кнопку записи  ', widget([{ type: 'clock' }]));
     assert.match(request, /Current widget:/);
@@ -354,6 +358,24 @@ test('notes: only voice recordings, newest first; calendar blocks parse and need
     assert.equal(usesCalendar(w), true);
     assert.equal(usesCalendar(ok({ blocks: [{ type: 'agenda', events: false }] }).schema), false);
     assert.equal(actionHref({ kind: 'digest' }), 'vaultonote://digest?period=day');
+});
+
+test('snapshot timing: nothing is written before the key is loaded; locked notes never wipe a filled block', () => {
+    assert.equal(snap.snapshotsAllowed('loading'), false);
+    assert.equal(snap.snapshotsAllowed('locked'), false);
+    assert.equal(snap.snapshotsAllowed(null), false);
+    assert.equal(snap.snapshotsAllowed('ready'), true);
+    assert.equal(snap.snapshotsAllowed('uninitialized'), true, 'no encryption yet: plain notes');
+    const previous = { updatedAt: 1, blocks: { m: { rows: [{ text: 'Planning', href: 'x' }] }, s: { value: 3 } } };
+    const lockedNotes = [note('a', { locked: true }), note('b')];
+    const empty = { updatedAt: 2, blocks: { m: { rows: [] }, s: { value: 0 } } };
+    assert.equal(snap.mergeWhileLocked(previous, empty, lockedNotes), null, 'all empty while locked: keep the widget as it is');
+    const partly = { updatedAt: 2, blocks: { m: { rows: [] }, s: { value: 5 } } };
+    assert.deepEqual(snap.mergeWhileLocked(previous, partly, lockedNotes), { updatedAt: 2, blocks: { m: previous.blocks.m, s: { value: 5 } } });
+    assert.deepEqual(snap.mergeWhileLocked(previous, empty, [note('b')]), empty, 'nothing locked: empty is the truth');
+    assert.deepEqual(snap.mergeWhileLocked(null, empty, lockedNotes), empty);
+    const privacy = { updatedAt: 2, blocks: { m: { locked: true }, s: { value: 0 } } };
+    assert.deepEqual(snap.mergeWhileLocked(previous, privacy, lockedNotes).blocks.m, { locked: true }, 'privacy lock is not "empty"');
 });
 
 // ─── server data (POST /widgets/data, mocked answers) ───────────────────────

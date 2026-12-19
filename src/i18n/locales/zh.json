@@ -1750,7 +1750,9 @@
       "meetingTag": "会议",
       "planCount": "计划和会议",
       "eventCount": "会议",
-      "markDone": "标记为完成"
+      "markDone": "标记为完成",
+      "dataUnavailable": "数据暂不可用",
+      "loading": "加载中…"
     },
     "templates": {
       "countdown": {

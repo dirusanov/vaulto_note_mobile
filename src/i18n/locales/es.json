@@ -1768,7 +1768,9 @@
       "meetingTag": "reunion",
       "planCount": "Planes y reuniones",
       "eventCount": "Reuniones",
-      "markDone": "Marcar como hecha"
+      "markDone": "Marcar como hecha",
+      "dataUnavailable": "Datos aún no disponibles",
+      "loading": "Cargando…"
     },
     "templates": {
       "countdown": {

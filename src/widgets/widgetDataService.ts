@@ -72,8 +72,11 @@ export const refreshWidgetData = (options: { force?: boolean } = {}): Promise<vo
                     const fetchedAt = Date.parse(answer.fetched_at ?? '') || now;
                     const view = formatDataView(block, answer.data, fetchedAt, locale, answer.stale);
                     if (view) blocks[blockId] = view;
-                } else if (blocks[blockId] && typeof blocks[blockId] === 'object') {
+                } else if (blocks[blockId] && typeof blocks[blockId] === 'object' && !(blocks[blockId] as { unavailable?: boolean }).unavailable) {
                     blocks[blockId] = { ...(blocks[blockId] as object), stale: true };
+                } else {
+                    // Nothing shown yet: say so honestly (and when it was tried), not "open Vaulto".
+                    blocks[blockId] = { unavailable: true, fetchedAt: 0, triedAt: now };
                 }
             }
             // Blocks no longer in the widget are dropped.

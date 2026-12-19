@@ -245,3 +245,42 @@ export const buildWidgetSnapshot = (
     }
     return { updatedAt: options.now, blocks };
 };
+
+// ─── when to write ──────────────────────────────────────────────────────────
+
+/**
+ * Note text exists only once the end-to-end key is loaded: while encryption
+ * is still loading or locked, notes read as locked and empty, and a snapshot
+ * made then would wipe the widget ("no meetings") until the key arrives.
+ * Accounts without encryption yet ('uninitialized') have plain notes.
+ */
+export const snapshotsAllowed = (encryptionStatus: string | null | undefined): boolean =>
+    encryptionStatus === 'ready' || encryptionStatus === 'uninitialized';
+
+const isEmptyBlock = (block: SnapshotBlock | undefined) =>
+    !block || (!block.locked && (block.rows ? block.rows.length === 0 : !block.value));
+
+/**
+ * While some notes are still locked (their key not loaded), a block that
+ * comes out empty may only be missing them: keep what the widget showed.
+ * Returns the snapshot to write, or null when nothing changed for the better.
+ */
+export const mergeWhileLocked = (
+    previous: WidgetSnapshot | null,
+    next: WidgetSnapshot | null,
+    notes: SnapshotNote[],
+): WidgetSnapshot | null => {
+    if (!next || !previous || !notes.some(note => note.locked && !note.deleted)) return next;
+    const blocks: Record<string, SnapshotBlock> = {};
+    let kept = 0;
+    for (const [id, block] of Object.entries(next.blocks)) {
+        if (isEmptyBlock(block) && !isEmptyBlock(previous.blocks[id])) {
+            blocks[id] = previous.blocks[id];
+            kept++;
+        } else {
+            blocks[id] = block;
+        }
+    }
+    if (kept === Object.keys(next.blocks).length) return null;
+    return { updatedAt: next.updatedAt, blocks };
+};

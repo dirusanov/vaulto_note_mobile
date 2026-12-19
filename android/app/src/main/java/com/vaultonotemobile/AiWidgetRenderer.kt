@@ -275,7 +275,7 @@ object AiWidgetRenderer {
         } catch (e: RuntimeException) {
             0
         }
-        val narrow = minWidth in 1 until 200
+        val narrow = minWidth in 1 until 200 || (minWidth == 0 && schema.optString("size") == "small")
         val snapshot = AiWidgetStore.snapshot(context, schemaId)
         val snapshotBlocks = snapshot?.optJSONObject("blocks")
         val dataBlocks = AiWidgetStore.data(context, schemaId)?.optJSONObject("blocks")
@@ -334,7 +334,8 @@ object AiWidgetRenderer {
                     root.addView(R.id.aiw_container, v)
                 }
                 "counter" -> {
-                    val v = RemoteViews(pkg, R.layout.ai_widget_counter)
+                    // 2x2: the number and label take the whole width, - and + below them.
+                    val v = RemoteViews(pkg, if (narrow) R.layout.ai_widget_counter_narrow else R.layout.ai_widget_counter)
                     val value = counterValue(context, schemaId, block, now)
                     val goal = block.optInt("goal", 0)
                     v.setTextViewText(R.id.aiw_value, if (goal > 0) "$value / $goal" else value.toString())
@@ -568,7 +569,14 @@ object AiWidgetRenderer {
                     if (view == null || (rows == null && !view.has("value"))) {
                         val v = RemoteViews(pkg, R.layout.ai_widget_big)
                         v.setTextViewText(R.id.aiw_value, "—")
-                        v.setTextViewText(R.id.aiw_caption, listOf(label, strings.get("loadData", "Open Vaulto to load")).filter { it.isNotEmpty() }.joinToString(" · "))
+                        // Asked and unavailable (offline, server without data yet) or not asked yet.
+                        val tried = view?.optLong("triedAt", 0L) ?: 0L
+                        val status = if (view?.optBoolean("unavailable") == true) {
+                            listOf(strings.get("dataUnavailable", "Data not available yet"), if (tried > 0L) timeText(context, now, tried) else "")
+                        } else {
+                            listOf(strings.get("loading", "Loading…"))
+                        }
+                        v.setTextViewText(R.id.aiw_caption, (listOf(label) + status).filter { it.isNotEmpty() }.joinToString(" · "))
                         v.setTextColor(R.id.aiw_value, theme.accent)
                         v.textColor(R.id.aiw_caption, theme.secondary)
                         v.setOnClickPendingIntent(R.id.aiw_block, open)

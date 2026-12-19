@@ -1761,7 +1761,9 @@
       "meetingTag": "besprechung",
       "planCount": "Pläne und Termine",
       "eventCount": "Termine",
-      "markDone": "Als erledigt markieren"
+      "markDone": "Als erledigt markieren",
+      "dataUnavailable": "Daten noch nicht verfügbar",
+      "loading": "Wird geladen…"
     },
     "templates": {
       "countdown": {

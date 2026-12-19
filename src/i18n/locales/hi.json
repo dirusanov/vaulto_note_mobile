@@ -1761,7 +1761,9 @@
       "meetingTag": "मीटिंग",
       "planCount": "योजनाएँ और मीटिंग",
       "eventCount": "मीटिंग",
-      "markDone": "पूरा चिह्नित करें"
+      "markDone": "पूरा चिह्नित करें",
+      "dataUnavailable": "डेटा अभी उपलब्ध नहीं",
+      "loading": "लोड हो रहा है…"
     },
     "templates": {
       "countdown": {

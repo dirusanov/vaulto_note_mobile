@@ -1750,7 +1750,9 @@
       "meetingTag": "会議",
       "planCount": "予定と会議",
       "eventCount": "会議",
-      "markDone": "完了にする"
+      "markDone": "完了にする",
+      "dataUnavailable": "データはまだありません",
+      "loading": "読み込み中…"
     },
     "templates": {
       "countdown": {

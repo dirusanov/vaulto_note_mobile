@@ -1766,7 +1766,9 @@
       "meetingTag": "meeting",
       "planCount": "Plans and meetings",
       "eventCount": "Meetings",
-      "markDone": "Mark done"
+      "markDone": "Mark done",
+      "dataUnavailable": "Data not available yet",
+      "loading": "Loading…"
     },
     "templates": {
       "countdown": {

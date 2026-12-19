@@ -78,8 +78,16 @@ export const WidgetBuilderScreen = () => {
     const [listening, setListening] = useState<null | 'description' | 'change'>(null);
     const sessionRef = useRef<LiveSession | null>(null);
 
+    /** Counter/checklist state and server data of saved widgets, for their previews in the list. */
+    const [savedExtras, setSavedExtras] = useState<Record<string, { state: Record<string, unknown>; data: { blocks: Record<string, unknown> } }>>({});
     const reload = useCallback(async () => {
-        setWidgets(await listWidgets().catch(() => []));
+        const list = await listWidgets().catch(() => []);
+        setWidgets(list);
+        const entries = await Promise.all(list.map(async widget => [
+            widget.id,
+            { state: await getWidgetState(widget.id).catch(() => ({})), data: await getWidgetData(widget.id) },
+        ] as const));
+        setSavedExtras(Object.fromEntries(entries));
     }, []);
 
     useFocusEffect(useCallback(() => {
@@ -570,7 +578,14 @@ export const WidgetBuilderScreen = () => {
                         <MaterialIcons name={bindAppWidgetId !== undefined ? 'add-to-home-screen' : 'chevron-right'} size={24} color={colors.textTertiary} style={rtlFlip} />
                     </View>
                     <View style={styles.previewWrap}>
-                        <WidgetPreview schema={widget.schema} snapshot={snapshotFor(widget.schema)} systemDark={systemDark} maxWidth={240} />
+                        <WidgetPreview
+                            schema={widget.schema}
+                            state={savedExtras[widget.id]?.state}
+                            snapshot={snapshotFor(widget.schema)}
+                            data={savedExtras[widget.id]?.data}
+                            systemDark={systemDark}
+                            maxWidth={240}
+                        />
                     </View>
                 </TouchableOpacity>
             ))}
