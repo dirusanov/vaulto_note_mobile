@@ -698,6 +698,25 @@ export const usesNoteData = (schema: WidgetSchema): boolean =>
     schema.blocks.some(block => NOTE_DATA_BLOCKS.includes(block.type));
 
 /**
+ * What to call a widget in lists: its title, else the first words it shows
+ * (a header, a label, a place, a checklist title, a text). Mirrored by
+ * AiWidgetLayout.displayName. Empty when it shows no words at all.
+ */
+export const widgetDisplayName = (schema: WidgetSchema): string => {
+    if (schema.title) return schema.title;
+    for (const block of schema.blocks) {
+        const words = block as { text?: unknown; label?: unknown; place?: unknown; title?: unknown };
+        for (const value of [words.title, words.label, words.place, block.type === 'header' || block.type === 'text' ? words.text : undefined]) {
+            if (typeof value === 'string' && value.trim()) {
+                const line = value.trim().split('\n')[0];
+                return Array.from(line).length > 40 ? `${Array.from(line).slice(0, 39).join('')}…` : line;
+            }
+        }
+    }
+    return '';
+};
+
+/**
  * The AI could build nothing asked (e.g. "my Gmail inbox"): the widget would
  * only be its refusal in words. Such a widget is not offered for the home screen.
  */

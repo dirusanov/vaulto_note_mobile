@@ -8,8 +8,8 @@ import { getEffectiveAIProvider, isLocalLLMReady } from '../services/effectivePr
 import { getErrorMessage } from '../utils/errorMessage';
 import i18n from 'i18next';
 import { getLocales } from 'expo-localization';
-import { buildWidgetInstruction, buildWidgetRequest, homeCurrencyFor, WIDGET_JSON_SCHEMA } from './widgetPrompt';
-import { parseWidgetReply, type ValidationIssue, type WidgetSchema } from './widgetSchema';
+import { buildWidgetInstruction, buildWidgetRequest, homeCurrencyFor, keepBlocksOnChange, WIDGET_JSON_SCHEMA } from './widgetPrompt';
+import { parseWidgetReply, validateWidgetSchema, type ValidationIssue, type WidgetSchema } from './widgetSchema';
 
 export type WidgetGeneration =
     | { ok: true; schema: WidgetSchema; warnings: ValidationIssue[]; onDevice: boolean }
@@ -52,8 +52,11 @@ export async function generateWidget(
         }
         const result = parseWidgetReply(raw);
         if (result.ok) {
+            // A change keeps the blocks the model dropped without being asked to (size fitted again).
+            const changed = options.current ? validateWidgetSchema(keepBlocksOnChange(options.current, result.schema, description)) : null;
+            const built = changed?.ok ? changed.schema : result.schema;
             // Privacy switches are the person's, never the model's: kept from the widget being changed.
-            const { includeProtected: _p, titlesWhenLocked: _t, ...schema } = result.schema;
+            const { includeProtected: _p, titlesWhenLocked: _t, ...schema } = built;
             const kept = {
                 ...schema,
                 ...(options.current?.privacy === 'counts' ? { privacy: 'counts' as const } : {}),

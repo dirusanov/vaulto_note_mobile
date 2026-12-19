@@ -8,9 +8,24 @@ import type { CountdownBlock, QuoteBlock, ResetPeriod } from './widgetSchema';
 
 const DAY_MS = 86_400_000;
 
-/** "12 days · until New Year", but not "days · days until New Year" when the label says it. */
+/**
+ * Whether the label already names the unit, in any form ("glasses" in "Glasses
+ * of water", "дня" in "осталось дней"): a word sharing all but its last letter
+ * with it. Mirrored by AiWidgetRenderer.repeatsUnit.
+ */
+export const repeatsUnit = (unit: string, label: string): boolean => {
+    const u = unit.toLocaleLowerCase().trim();
+    if (!u) return true;
+    return label.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).some(word => {
+        let common = 0;
+        while (common < word.length && common < u.length && word[common] === u[common]) common++;
+        return common >= Math.max(2, Math.min(word.length, u.length) - 1);
+    });
+};
+
+/** "days · until New Year", or the label alone when it names the unit itself. */
 export const countdownCaption = (unit: string, label: string): string =>
-    !label ? unit : label.toLocaleLowerCase().includes(unit.toLocaleLowerCase()) ? label : `${unit} · ${label}`;
+    !label ? unit : repeatsUnit(unit, label) ? label : `${unit} · ${label}`;
 
 /** Days since 1970-01-01 of the local calendar date of `date`. */
 export const localEpochDay = (date: Date): number =>

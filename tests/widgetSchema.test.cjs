@@ -302,6 +302,7 @@ test('the prompt carries the description and the current widget, never notes', (
     assert.match(request, /Current widget:/);
     assert.match(request, /Request: добавь кнопку записи$/);
     assert.equal(prompt.buildWidgetRequest('x'), 'Description: x');
+    assert.match(request, /Keep every existing block/);
     // The schema for the on-device model is itself valid JSON Schema-ish and lists every block type.
     const variants = prompt.WIDGET_JSON_SCHEMA.properties.blocks.items.anyOf;
     assert.deepEqual(variants.map(v => v.properties.type.enum[0]), schema.WIDGET_BLOCK_TYPES);
@@ -497,6 +498,20 @@ test('data: weather, rates, crypto and news become the lines the widget shows', 
     assert.equal(data.formatDataView(blocks[1], { rates: {} }, NOW, 'en'), null);
 });
 
+test('a change in words keeps the blocks it was not asked to remove', () => {
+    const before = widget([{ type: 'countdown', date: '2027-03-03', label: 'until birthday' }]);
+    const after = widget([{ type: 'text', text: '🎂 Mar 3' }]);
+    after.blocks[0].id = 'b9';
+    const kept = prompt.keepBlocksOnChange(before, after, 'show the date and a cake icon');
+    assert.deepEqual(kept.blocks.map(b => b.type), ['text', 'countdown'], 'the day count comes back');
+    assert.ok(kept.blocks.length >= before.blocks.length);
+    assert.equal(prompt.keepBlocksOnChange(before, after, 'remove the countdown, only the date'), after);
+    assert.equal(prompt.keepBlocksOnChange(before, after, 'убери отсчёт'), after);
+    assert.equal(prompt.keepBlocksOnChange(before, after, 'без счётчика'), after);
+    const same = widget([{ type: 'countdown', date: '2027-03-03', label: 'until birthday 🎂' }]);
+    assert.equal(prompt.keepBlocksOnChange(before, same, 'add a cake'), same, 'nothing lost: unchanged');
+});
+
 // ─── sizes (mirrored by AiWidgetLayout.kt) ──────────────────────────────────
 
 const layout = require('../.test-build/widgets/widgets/widgetLayout.js');
@@ -576,6 +591,9 @@ test('a countdown label that already says "days" is not repeated', () => {
     assert.equal(runtime.countdownCaption('days', 'until New Year'), 'days · until New Year');
     assert.equal(runtime.countdownCaption('days', 'Days until New Year'), 'Days until New Year');
     assert.equal(runtime.countdownCaption('дней', ''), 'дней');
+    assert.equal(runtime.countdownCaption('дня', 'осталось дней'), 'осталось дней', 'another form of the unit');
+    assert.equal(runtime.countdownCaption('glasses', 'Glasses of water'), 'Glasses of water');
+    assert.equal(runtime.countdownCaption('days', 'date of the trip'), 'days · date of the trip');
 });
 
 // ─── safeguards for what small models get wrong (reports 2026-12-19) ───────
@@ -593,6 +611,13 @@ test('an invented "unsupported" block becomes text and the refusal', () => {
     assert.equal(schema.isRefusalOnly(s), true);
     assert.equal(schema.isRefusalOnly(t), false);
     assert.equal(schema.isRefusalOnly(ok({ blocks: [{ type: 'text', text: 'Stay calm' }] }).schema), false, 'a text widget asked for');
+});
+
+test('an untitled widget is named by what it shows', () => {
+    assert.equal(schema.widgetDisplayName(ok({ title: 'Water', blocks: [{ type: 'clock' }] }).schema), 'Water');
+    assert.equal(schema.widgetDisplayName(ok({ blocks: [{ type: 'clock' }, { type: 'countdown', date: '2027-01-01', label: 'New year' }] }).schema), 'New year');
+    assert.equal(schema.widgetDisplayName(ok({ blocks: [{ type: 'checklist', title: 'Morning', items: ['Keys'] }] }).schema), 'Morning');
+    assert.equal(schema.widgetDisplayName(ok({ blocks: [{ type: 'clock' }] }).schema), '', 'no words: the caller says "Widget"');
 });
 
 test('an agenda without tasks and meetings is dropped, not turned into tasks', () => {

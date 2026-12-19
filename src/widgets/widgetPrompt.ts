@@ -73,7 +73,30 @@ export const buildWidgetRequest = (description: string, current?: WidgetSchema, 
     const text = description.trim().slice(0, 1000);
     const language = appLanguage ? `\n(Write the widget's texts in ${languageName(appLanguage)}.)` : '';
     if (!current) return `Description: ${text}${language}`;
-    return `Current widget:\n${JSON.stringify({ ...current, unsupported: undefined })}\n\nChange it as asked and return the whole new widget. Keep the block ids of blocks that stay. Do not add blocks or buttons that were not asked for.\nRequest: ${text}${language}`;
+    return `Current widget:\n${JSON.stringify({ ...current, unsupported: undefined })}\n\nChange it as asked and return the whole new widget. Keep every existing block, its id and its values unless the request asks to remove or replace it; change only what is asked and add new blocks after the existing ones. Do not add blocks or buttons that were not asked for.\nRequest: ${text}${language}`;
+};
+
+/** Words that ask to take something away ("remove", "without", "instead", "only"…), in the app's languages. */
+const REMOVAL = /\b(remove|delete|drop|without|instead|replace|only|just|no more|get rid|sans|seulement|supprim|entfern|ohne|nur|statt|quita|elimin|solo|sin|remov|sem|apenas)\b|убер|удал|без |вместо|замен|только|остав|削除|だけ|删除|去掉|只|حذف|بدون|हटा|सिर्फ/i;
+
+/**
+ * A change in words keeps what the widget had: blocks the model dropped
+ * without being asked to remove anything come back after the others (seen:
+ * "show the date and a cake" lost the day count). Up to 6 blocks.
+ */
+export const keepBlocksOnChange = (current: WidgetSchema, next: WidgetSchema, request: string): WidgetSchema => {
+    if (REMOVAL.test(request)) return next;
+    const ids = new Set(next.blocks.map(block => block.id));
+    const lost = current.blocks.filter(block => !ids.has(block.id));
+    if (!lost.length) return next;
+    const blocks = [...next.blocks];
+    for (const block of lost) {
+        if (blocks.length >= 6) break;
+        // A dropped header is replaced by the new title, not brought back.
+        if (block.type === 'header' && next.blocks.some(b => b.type === 'header')) continue;
+        blocks.push(block);
+    }
+    return { ...next, blocks };
 };
 
 const str = { type: 'string' };
