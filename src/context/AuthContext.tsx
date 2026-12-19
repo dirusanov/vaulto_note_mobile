@@ -14,6 +14,7 @@ import { noteAccountPlan, noteAiTokensRemaining } from '../utils/aiLimitState';
 import { guestSessionRetryDelay, registerGuestSessionStarter } from '../utils/guestSession';
 import { warmUpGuestAttestation } from '../services/guestAttestation';
 import { prefetchCloudAIProvider } from '../services/cloudAIConsent';
+import { clearWidgetSnapshots } from '../widgets/widgetBridge';
 
 interface AuthContextType {
     token: string | null;
@@ -423,6 +424,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         console.log('[AuthContext] Signing out, reverting to guest...');
         // Drain sync before changing credentials or deleting local rows. Keep
         // the current key available until encrypted trash/audio are cleaned up.
+        // Note titles on home-screen widgets go with the account (the widgets stay, showing "open Vaulto").
+        await clearWidgetSnapshots();
         syncService.setAuthenticated(false);
         await syncService.setCurrentUser(null);
         if (shouldWipeLocal && previousUserId) {

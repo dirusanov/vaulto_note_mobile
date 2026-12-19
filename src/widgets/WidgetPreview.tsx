@@ -1,0 +1,252 @@
+/**
+ * The widget as it will look on the home screen, drawn with React Native from
+ * the same schema and the same rules (widgetRuntime.ts) the native renderer
+ * uses. Approximate in pixels, exact in content.
+ */
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
+import type { WidgetBlock, WidgetIcon, WidgetSchema } from './widgetSchema';
+import { countdownDays, periodKey, quoteIndex } from './widgetRuntime';
+import type { WidgetSnapshot } from './widgetSnapshot';
+
+const SIZES: Record<WidgetSchema['size'], { width: number; height: number }> = {
+    small: { width: 168, height: 168 },
+    medium: { width: 336, height: 168 },
+    large: { width: 336, height: 336 },
+};
+
+const ICONS: Record<WidgetIcon, keyof typeof MaterialIcons.glyphMap> = {
+    mic: 'mic', edit: 'edit', ask: 'chat-bubble-outline', note: 'description', tag: 'local-offer',
+    link: 'link', app: 'apps', check: 'check', star: 'star', heart: 'favorite', clock: 'schedule',
+};
+
+const isDark = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 < 0.6;
+};
+
+type Palette = { bg: string; text: string; secondary: string; accent: string; buttonBg: string; buttonContent: string };
+
+const paletteOf = (schema: WidgetSchema, systemDark: boolean): Palette => {
+    const accent = schema.accent;
+    const background = schema.background === 'auto' ? (systemDark ? 'dark' : 'light') : schema.background;
+    if (background === 'accent') {
+        const on = isDark(accent) ? '#FFFFFF' : '#1A1A1A';
+        return { bg: accent, text: on, secondary: `${on}CC`, accent: on, buttonBg: `${on}33`, buttonContent: on };
+    }
+    if (background === 'dark') return { bg: '#181B1F', text: '#ECEEF1', secondary: '#9AA3AD', accent, buttonBg: `${accent}40`, buttonContent: accent };
+    return { bg: '#FFFFFF', text: '#1A1A1A', secondary: '#66707A', accent, buttonBg: `${accent}2E`, buttonContent: accent };
+};
+
+type Props = {
+    schema: WidgetSchema;
+    /** Tap state stored natively ("<block>:v" etc.), when known. */
+    state?: Record<string, unknown>;
+    snapshot?: WidgetSnapshot | null;
+    systemDark: boolean;
+    /** Fit into this width (the list shows smaller copies). */
+    maxWidth?: number;
+};
+
+export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, systemDark, maxWidth }) => {
+    const { t, i18n } = useTranslation();
+    const palette = paletteOf(schema, systemDark);
+    const size = SIZES[schema.size];
+    const scale = maxWidth && maxWidth < size.width ? maxWidth / size.width : 1;
+    const now = new Date();
+    const lang = i18n.language || 'en';
+
+    const stateNumber = (block: WidgetBlock, key: string) => {
+        const value = state[`${block.id}:${key}`];
+        return typeof value === 'number' ? value : 0;
+    };
+    const inPeriod = (block: WidgetBlock & { reset: Parameters<typeof periodKey>[0] }) =>
+        (state[`${block.id}:p`] ?? '') === periodKey(block.reset, now);
+
+    const renderBlock = (block: WidgetBlock) => {
+        switch (block.type) {
+            case 'header':
+                return <Text key={block.id} style={[styles.header, { color: palette.text }]} numberOfLines={1}>{block.text}</Text>;
+            case 'text':
+                return (
+                    <Text
+                        key={block.id}
+                        numberOfLines={3}
+                        style={{ color: palette.text, fontSize: block.size === 's' ? 12 : block.size === 'l' ? 20 : 14, textAlign: block.align === 'center' ? 'center' : 'auto', paddingVertical: 2 }}
+                    >
+                        {block.text}
+                    </Text>
+                );
+            case 'clock': {
+                const timeText = now.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+                const dateText = now.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' });
+                return (
+                    <View key={block.id} style={styles.blockGap}>
+                        {block.show !== 'date' && <Text style={[styles.clock, { color: palette.text }]}>{timeText}</Text>}
+                        {block.show !== 'time' && <Text style={{ color: palette.secondary, fontSize: block.show === 'date' ? 22 : 14 }} numberOfLines={1}>{dateText}</Text>}
+                    </View>
+                );
+            }
+            case 'countdown': {
+                const days = countdownDays(block, now);
+                const today = block.mode === 'until' && days === 0;
+                const unit = t('widgets.native.days', { count: days, defaultValue: 'days' });
+                return (
+                    <View key={block.id} style={styles.blockGap}>
+                        <Text style={[styles.big, { color: palette.accent }]}>{today ? t('widgets.native.today', 'Today') : days}</Text>
+                        <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
+                            {today ? block.label : [unit, block.label].filter(Boolean).join(' · ')}
+                        </Text>
+                    </View>
+                );
+            }
+            case 'counter': {
+                const value = inPeriod(block) ? stateNumber(block, 'v') : 0;
+                return (
+                    <View key={block.id} style={[styles.row, styles.blockGap]}>
+                        <View style={styles.circle}><MaterialIcons name="remove" size={20} color={palette.accent} /></View>
+                        <View style={{ flex: 1, alignItems: 'center' }}>
+                            <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
+                            <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={1}>{[block.unit, block.label].filter(Boolean).join(' · ')}</Text>
+                            {!!block.goal && (
+                                <View style={[styles.progressTrack, { backgroundColor: `${palette.accent}33` }]}>
+                                    <View style={{ height: 4, borderRadius: 2, backgroundColor: palette.accent, width: `${Math.min(100, Math.max(0, (value / block.goal) * 100))}%` }} />
+                                </View>
+                            )}
+                        </View>
+                        <View style={styles.circle}><MaterialIcons name="add" size={20} color={palette.accent} /></View>
+                        <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />
+                    </View>
+                );
+            }
+            case 'checklist': {
+                const mask = inPeriod(block) ? stateNumber(block, 'm') : 0;
+                return (
+                    <View key={block.id}>
+                        {!!block.title && <Text style={[styles.header, { color: palette.text }]} numberOfLines={1}>{block.title}</Text>}
+                        {block.items.map((item, index) => {
+                            const done = ((mask >> index) & 1) === 1;
+                            return (
+                                <View key={index} style={[styles.row, styles.listRow]}>
+                                    <MaterialIcons name={done ? 'check-box' : 'check-box-outline-blank'} size={20} color={palette.accent} />
+                                    <Text style={{ color: done ? palette.secondary : palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{item}</Text>
+                                </View>
+                            );
+                        })}
+                    </View>
+                );
+            }
+            case 'quote':
+                return (
+                    <Text key={block.id} style={{ color: palette.text, fontSize: 15, fontStyle: 'italic', paddingVertical: 4 }} numberOfLines={4}>
+                        {block.items[quoteIndex(block, now, stateNumber(block, 'q'))]}
+                    </Text>
+                );
+            case 'buttons':
+                return (
+                    <View key={block.id} style={[styles.row, { paddingTop: 6 }]}>
+                        {block.buttons.map((button, index) => (
+                            <View key={index} style={[styles.button, { backgroundColor: palette.buttonBg }]}>
+                                <MaterialIcons name={ICONS[button.icon ?? 'note']} size={18} color={palette.buttonContent} />
+                                {!!button.label && <Text style={{ color: palette.buttonContent, fontSize: 13, fontWeight: '700', marginStart: 6, flexShrink: 1 }} numberOfLines={1}>{button.label}</Text>}
+                            </View>
+                        ))}
+                    </View>
+                );
+            case 'notes':
+            case 'tasks': {
+                const data = snapshot?.blocks[block.id];
+                if (!data || !data.rows) {
+                    return (
+                        <Text key={block.id} style={{ color: palette.secondary, fontSize: 12, paddingVertical: 2 }}>
+                            {data?.locked ? t('widgets.native.countsOnly', 'Titles are hidden while the app lock is on') : t('widgets.native.openApp', 'Open Vaulto to show your notes')}
+                        </Text>
+                    );
+                }
+                if (!data.rows.length) {
+                    return (
+                        <Text key={block.id} style={{ color: palette.secondary, fontSize: 14 }}>
+                            {block.type === 'tasks' ? t('widgets.native.noTasks', 'No open tasks') : t('widgets.native.noNotes', 'No notes yet')}
+                        </Text>
+                    );
+                }
+                return (
+                    <View key={block.id}>
+                        {data.rows.map((row, index) => (
+                            <View key={index} style={[styles.row, styles.listRow]}>
+                                <MaterialIcons name={block.type === 'tasks' ? 'check-box-outline-blank' : 'circle'} size={block.type === 'tasks' ? 20 : 8} color={palette.accent} style={block.type === 'tasks' ? undefined : { marginHorizontal: 6 }} />
+                                <Text style={{ color: palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{row.text}</Text>
+                            </View>
+                        ))}
+                    </View>
+                );
+            }
+            case 'stat': {
+                const value = snapshot?.blocks[block.id]?.value;
+                return (
+                    <View key={block.id} style={styles.blockGap}>
+                        <Text style={[styles.big, { color: palette.accent }]}>{value ?? '—'}</Text>
+                        <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{block.label}</Text>
+                    </View>
+                );
+            }
+            case 'web': {
+                const value = state[`${block.id}:web`];
+                return (
+                    <View key={block.id} style={styles.blockGap}>
+                        <Text style={[styles.big, { color: palette.accent }]} numberOfLines={1}>
+                            {typeof value === 'string' ? `${block.prefix ?? ''}${value}${block.suffix ?? ''}` : '—'}
+                        </Text>
+                        <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{block.label}</Text>
+                    </View>
+                );
+            }
+            default:
+                return null;
+        }
+    };
+
+    return (
+        <View style={{ width: size.width * scale, height: size.height * scale }}>
+            <View
+                style={[styles.frame, {
+                    width: size.width,
+                    height: size.height,
+                    backgroundColor: palette.bg,
+                    transform: scale !== 1 ? [{ scale }] : undefined,
+                    // Scaled around the top-left corner.
+                    marginStart: scale !== 1 ? -(size.width * (1 - scale)) / 2 : 0,
+                    marginTop: scale !== 1 ? -(size.height * (1 - scale)) / 2 : 0,
+                }]}
+                accessible
+                accessibilityLabel={schema.title}
+            >
+                {schema.blocks.map(renderBlock)}
+            </View>
+        </View>
+    );
+};
+
+const styles = StyleSheet.create({
+    frame: {
+        borderRadius: 28,
+        paddingHorizontal: 14,
+        paddingTop: 12,
+        paddingBottom: 10,
+        overflow: 'hidden',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: 'rgba(128,128,128,0.3)',
+    },
+    header: { fontSize: 15, fontWeight: '700', paddingBottom: 4 },
+    clock: { fontSize: 40, lineHeight: 46 },
+    big: { fontSize: 34, lineHeight: 40, fontWeight: '700' },
+    counter: { fontSize: 30, lineHeight: 36, fontWeight: '700' },
+    row: { flexDirection: 'row', alignItems: 'center' },
+    listRow: { minHeight: 30 },
+    blockGap: { paddingTop: 2, paddingBottom: 4 },
+    circle: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(128,128,128,0.15)' },
+    progressTrack: { height: 4, borderRadius: 2, alignSelf: 'stretch', marginTop: 4, overflow: 'hidden' },
+    button: { flex: 1, height: 44, marginHorizontal: 3, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+});

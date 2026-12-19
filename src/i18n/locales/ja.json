@@ -1673,5 +1673,130 @@
     "save": "メモとして保存",
     "delete": "削除",
     "later": "後で"
+  },
+  "widgets": {
+    "title": "ホーム画面ウィジェット",
+    "subtitle": "どんなウィジェットも言葉で説明するだけ。作成後は単独で動作します：オフラインでも、サブスクや AI なしでも。",
+    "settingDetail": "どんなウィジェットも言葉で説明",
+    "new": "ウィジェットを作成",
+    "editTitle": "ウィジェットを編集",
+    "empty": "まだウィジェットはありません。言葉で説明してください：カウントダウン、習慣トラッカー、チェックリスト、タグに録音するボタン、タスク、天気など。",
+    "androidOnly": "ホーム画面ウィジェットは現在 Android のみ対応です。",
+    "describeTitle": "ウィジェットを説明",
+    "describePlaceholder": "例：7月1日の休暇まであと何日か、#旅行 に録音するボタン",
+    "create": "AI で作成",
+    "aiHint": "AI は作成時だけ使います。送信されるのは説明だけで、メモは送信されません。",
+    "dictate": "音声入力",
+    "stopDictation": "音声入力を停止",
+    "voiceUnavailableTitle": "音声入力は利用できません",
+    "voiceUnavailableText": "キーボードのマイクで説明を音声入力してください。",
+    "errorInvalid": "AI はこれをウィジェットにできませんでした。別の言い方を試すか、テンプレートを選んでください。",
+    "errorConsent": "言葉でウィジェットを作るにはクラウド AI の許可が必要です。テンプレートはそのまま使えます。",
+    "errorFailed": "ウィジェットを作成できませんでした。",
+    "tryOnDevice": "この端末の AI で試す",
+    "sizeGrown": "すべて収まるようにサイズを大きくしました。",
+    "privacyTitle": "ホーム画面でのプライバシー",
+    "privacyHint": "スマホを手にした人は誰でもウィジェットを見られます。メモは Vaulto を開いたときに更新されます。",
+    "countsOnly": "数字のみ、メモのタイトルなし",
+    "titlesWhenLocked": "アプリのロック中でもタイトルを表示",
+    "includeProtected": "保護・非表示・この端末のみのメモも含める",
+    "changeTitle": "言葉で変更",
+    "changePlaceholder": "例：緑にして日付を追加",
+    "applyChange": "適用",
+    "addToHome": "ホーム画面に追加",
+    "showOnPlaced": "新しいウィジェットに表示",
+    "save": "保存",
+    "saved": "保存しました",
+    "saveFailed": "ウィジェットを保存できませんでした",
+    "report": "このウィジェットの問題を報告",
+    "reportBody": "問題の内容：",
+    "orTemplate": "またはテンプレートを選択（AI 不要）",
+    "startOverTemplate": "またはテンプレートからやり直す",
+    "build": "作成",
+    "onePerLine": "1 行に 1 つ",
+    "templateIncomplete": "上の項目を入力してください（日付は YYYY-MM-DD）。",
+    "manualTitle": "ホーム画面から追加",
+    "manualText": "ホーム画面の空いている場所を長押しし、「ウィジェット」を選んで Vaulto を探し、「Vaulto：マイウィジェット」を画面にドラッグします。その後タップしてこのウィジェットを選びます。",
+    "deleteTitle": "このウィジェットを削除しますか？",
+    "deletePlaced": "ホーム画面に置かれています。そこで別のウィジェットを選ぶよう表示されます。",
+    "deleteText": "いつでも作り直せます。",
+    "bindTitle": "新しいウィジェットに表示する内容を選択",
+    "bindHint": "下のウィジェットをタップするか、新しく作成してください。",
+    "bound": "ホーム画面のウィジェットに表示されるようになりました",
+    "untitled": "ウィジェット",
+    "notPlaced": "ホーム画面にありません",
+    "placed_other": "ホーム画面に配置：{{count}}",
+    "native": {
+      "setup": "タップして表示する内容を選択",
+      "missing": "このウィジェットは Vaulto で削除されました。タップして別のものを選択",
+      "today": "今日",
+      "reset": "リセット",
+      "openApp": "Vaulto を開いてメモを表示",
+      "countsOnly": "アプリのロック中はタイトルを非表示",
+      "noTasks": "未完了のタスクはありません",
+      "noNotes": "まだメモはありません",
+      "updated": "{time} に更新",
+      "days_other": "日"
+    },
+    "templates": {
+      "countdown": {
+        "name": "カウントダウン",
+        "label": "イベント",
+        "date": "日付",
+        "repeat": "繰り返し"
+      },
+      "since": {
+        "name": "経過日数",
+        "label": "内容",
+        "date": "開始日"
+      },
+      "habit": {
+        "name": "習慣トラッカー",
+        "label": "習慣",
+        "goal": "目標（0 は目標なし）",
+        "reset": "リセットの周期"
+      },
+      "checklist": {
+        "name": "チェックリスト",
+        "title": "タイトル",
+        "items": "項目",
+        "reset": "リセットの周期"
+      },
+      "quotes": {
+        "name": "フレーズ",
+        "items": "フレーズ",
+        "rotate": "切り替え"
+      },
+      "record": {
+        "name": "タグに録音",
+        "tags": "タグ（3 つまで）"
+      },
+      "tasks": {
+        "name": "タスク",
+        "tag": "タグ（任意）",
+        "due": "対象"
+      },
+      "notes": {
+        "name": "タグ別のメモ",
+        "tag": "タグ（任意）"
+      },
+      "clock": {
+        "name": "時計",
+        "text": "下に表示するテキスト（任意）"
+      }
+    },
+    "options": {
+      "none": "1 回のみ",
+      "yearly": "毎年",
+      "daily": "毎日",
+      "weekly": "毎週",
+      "monthly": "毎月",
+      "never": "しない",
+      "tap": "タップ時",
+      "any": "すべて",
+      "today": "今日",
+      "overdue": "期限切れ",
+      "week": "今週"
+    }
   }
 }

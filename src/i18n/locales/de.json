@@ -1682,5 +1682,132 @@
     "save": "Als Notiz speichern",
     "delete": "Löschen",
     "later": "Später"
+  },
+  "widgets": {
+    "title": "Startbildschirm-Widgets",
+    "subtitle": "Beschreibe jedes Widget in Worten. Einmal erstellt, läuft es von allein: offline, ohne Abo und ohne KI.",
+    "settingDetail": "Beschreibe jedes Widget in Worten",
+    "new": "Widget erstellen",
+    "editTitle": "Widget bearbeiten",
+    "empty": "Noch keine Widgets. Beschreibe eines: Countdown, Gewohnheits-Tracker, Checkliste, Aufnahme-Buttons für einen Tag, deine Aufgaben, das Wetter…",
+    "androidOnly": "Startbildschirm-Widgets gibt es vorerst nur für Android.",
+    "describeTitle": "Beschreibe dein Widget",
+    "describePlaceholder": "Zum Beispiel: Tage bis zum Urlaub am 1. Juli und ein Button für Aufnahmen in #reise",
+    "create": "Mit KI erstellen",
+    "aiHint": "KI wird nur zum Erstellen genutzt. Gesendet wird nur deine Beschreibung, nie deine Notizen.",
+    "dictate": "Diktieren",
+    "stopDictation": "Diktat beenden",
+    "voiceUnavailableTitle": "Spracheingabe nicht verfügbar",
+    "voiceUnavailableText": "Nutze das Mikrofon deiner Tastatur, um die Beschreibung zu diktieren.",
+    "errorInvalid": "Die KI konnte daraus kein Widget machen. Versuche andere Worte oder wähle eine Vorlage.",
+    "errorConsent": "Ein Widget in Worten zu erstellen braucht die Erlaubnis für Cloud-KI. Vorlagen gehen auch ohne.",
+    "errorFailed": "Widget konnte nicht erstellt werden.",
+    "tryOnDevice": "Mit der KI auf diesem Telefon versuchen",
+    "sizeGrown": "Vergrößert, damit alles passt.",
+    "privacyTitle": "Privatsphäre auf dem Startbildschirm",
+    "privacyHint": "Wer dein Telefon in der Hand hat, sieht das Widget. Notizen werden aktualisiert, wenn du Vaulto öffnest.",
+    "countsOnly": "Nur Zahlen, keine Notiztitel",
+    "titlesWhenLocked": "Titel trotz App-Sperre zeigen",
+    "includeProtected": "Geschützte, versteckte und Nur-auf-dem-Telefon-Notizen einbeziehen",
+    "changeTitle": "In Worten ändern",
+    "changePlaceholder": "Zum Beispiel: mach es grün und füge das Datum hinzu",
+    "applyChange": "Anwenden",
+    "addToHome": "Zum Startbildschirm hinzufügen",
+    "showOnPlaced": "Im neuen Widget zeigen",
+    "save": "Speichern",
+    "saved": "Gespeichert",
+    "saveFailed": "Widget konnte nicht gespeichert werden",
+    "report": "Problem mit diesem Widget melden",
+    "reportBody": "Was ist schiefgelaufen:",
+    "orTemplate": "Oder wähle eine Vorlage (ohne KI)",
+    "startOverTemplate": "Oder fang mit einer Vorlage neu an",
+    "build": "Erstellen",
+    "onePerLine": "Eins pro Zeile",
+    "templateIncomplete": "Fülle die Felder oben aus (Datum als JJJJ-MM-TT).",
+    "manualTitle": "Über den Startbildschirm hinzufügen",
+    "manualText": "Halte eine freie Stelle auf dem Startbildschirm gedrückt, wähle Widgets, suche Vaulto und ziehe „Vaulto: mein Widget“ auf den Bildschirm. Tippe es dann an und wähle dieses Widget.",
+    "deleteTitle": "Dieses Widget löschen?",
+    "deletePlaced": "Es ist auf deinem Startbildschirm. Dort fragt es dann nach einem anderen Widget.",
+    "deleteText": "Du kannst es jederzeit neu erstellen.",
+    "bindTitle": "Wähle, was das neue Widget zeigt",
+    "bindHint": "Tippe unten auf eines deiner Widgets oder erstelle ein neues.",
+    "bound": "Das Widget auf deinem Startbildschirm zeigt es jetzt",
+    "untitled": "Widget",
+    "notPlaced": "Nicht auf dem Startbildschirm",
+    "placed_one": "Auf dem Startbildschirm",
+    "placed_other": "Auf dem Startbildschirm: {{count}}",
+    "native": {
+      "setup": "Tippen, um auszuwählen, was das Widget zeigt",
+      "missing": "Dieses Widget wurde in Vaulto gelöscht. Tippen, um ein anderes zu wählen",
+      "today": "Heute",
+      "reset": "Zurücksetzen",
+      "openApp": "Öffne Vaulto, um deine Notizen zu zeigen",
+      "countsOnly": "Titel sind ausgeblendet, solange die App-Sperre an ist",
+      "noTasks": "Keine offenen Aufgaben",
+      "noNotes": "Noch keine Notizen",
+      "updated": "Aktualisiert {time}",
+      "days_one": "Tag",
+      "days_other": "Tage"
+    },
+    "templates": {
+      "countdown": {
+        "name": "Countdown",
+        "label": "Ereignis",
+        "date": "Datum",
+        "repeat": "Wiederholen"
+      },
+      "since": {
+        "name": "Tage seit",
+        "label": "Was",
+        "date": "Startdatum"
+      },
+      "habit": {
+        "name": "Gewohnheits-Tracker",
+        "label": "Gewohnheit",
+        "goal": "Ziel (0 = keins)",
+        "reset": "Neu beginnen"
+      },
+      "checklist": {
+        "name": "Checkliste",
+        "title": "Titel",
+        "items": "Punkte",
+        "reset": "Neu beginnen"
+      },
+      "quotes": {
+        "name": "Sätze",
+        "items": "Sätze",
+        "rotate": "Wechseln"
+      },
+      "record": {
+        "name": "Aufnahme in Tags",
+        "tags": "Tags (bis zu 3)"
+      },
+      "tasks": {
+        "name": "Aufgaben",
+        "tag": "Tag (optional)",
+        "due": "Welche"
+      },
+      "notes": {
+        "name": "Notizen nach Tag",
+        "tag": "Tag (optional)"
+      },
+      "clock": {
+        "name": "Uhr",
+        "text": "Text darunter (optional)"
+      }
+    },
+    "options": {
+      "none": "Einmal",
+      "yearly": "Jedes Jahr",
+      "daily": "Jeden Tag",
+      "weekly": "Jede Woche",
+      "monthly": "Jeden Monat",
+      "never": "Nie",
+      "tap": "Beim Tippen",
+      "any": "Alle",
+      "today": "Heute",
+      "overdue": "Überfällig",
+      "week": "Diese Woche"
+    }
   }
 }

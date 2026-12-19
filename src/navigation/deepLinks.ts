@@ -13,6 +13,10 @@ import { deepLinkStackAction } from './deepLinkTarget';
  *   digest      open the chat with the weekly summary question
  *   note/<id>   open a note (task reminders)
  *   home        the notes list
+ * Widgets built in the app (src/widgets) add parameters:
+ *   record?tag=x  record into #x      new?tag=x  a new note with #x
+ *   ask?q=…       ask this question   tag/<x>    the list filtered by #x
+ *   widgets       the widget builder  widgets/bind/<appWidgetId>  pick what a placed widget shows
  */
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
@@ -21,21 +25,57 @@ let pendingUrl: string | null = null;
 export type DeepLinkAction =
     | { screen: 'NotesList'; params?: RootStackParamList['NotesList'] }
     | { screen: 'NoteEdit'; params: RootStackParamList['NoteEdit'] }
-    | { screen: 'AskNotes'; params?: RootStackParamList['AskNotes'] };
+    | { screen: 'AskNotes'; params?: RootStackParamList['AskNotes'] }
+    | { screen: 'Widgets'; params?: RootStackParamList['Widgets'] };
+
+const safeDecode = (value: string) => {
+    try {
+        return decodeURIComponent(value.replace(/\+/g, ' '));
+    } catch {
+        return value;
+    }
+};
+
+const queryParams = (query: string | undefined): Record<string, string> => {
+    const params: Record<string, string> = {};
+    for (const part of (query ?? '').split('&')) {
+        const [key, ...value] = part.split('=');
+        if (key) params[safeDecode(key)] = safeDecode(value.join('='));
+    }
+    return params;
+};
+
+/** A #tag from a link: letters, digits, _ and - only, as in the notes. */
+const cleanTag = (value: string | undefined): string | undefined => {
+    const tag = (value ?? '').trim().replace(/^#+/, '');
+    return /^[\p{L}\p{N}_][\p{L}\p{N}_-]{0,39}$/u.test(tag) ? tag.toLowerCase() : undefined;
+};
 
 export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAction | null => {
-    const match = url.match(/^vaultonote:\/\/+([^?#]*)/i);
+    const match = url.match(/^vaultonote:\/\/+([^?#]*)(?:\?([^#]*))?/i);
     if (!match) return null;
     const [head, ...rest] = match[1].split('/').filter(Boolean);
+    const query = queryParams(match[2]);
+    const tag = cleanTag(query.tag);
     switch ((head || 'home').toLowerCase()) {
         case 'record':
-            return { screen: 'NotesList', params: { startRecordingAt: now } };
+            return { screen: 'NotesList', params: { startRecordingAt: now, ...(tag ? { recordTag: tag } : {}) } };
         case 'new':
-            return { screen: 'NoteEdit', params: {} };
+            return { screen: 'NoteEdit', params: tag ? { initialTag: tag } : {} };
         case 'ink':
             return { screen: 'NoteEdit', params: { initialDrawing: true } };
-        case 'ask':
-            return { screen: 'AskNotes' };
+        case 'ask': {
+            const question = (query.q ?? '').trim().slice(0, 500);
+            return question ? { screen: 'AskNotes', params: { question } } : { screen: 'AskNotes' };
+        }
+        case 'tag': {
+            const filter = cleanTag(safeDecode(rest[0] ?? ''));
+            return filter ? { screen: 'NotesList', params: { filterTag: filter, filterTagAt: now } } : { screen: 'NotesList' };
+        }
+        case 'widgets': {
+            const appWidgetId = rest[0] === 'bind' && /^\d{1,10}$/.test(rest[1] ?? '') ? Number(rest[1]) : undefined;
+            return { screen: 'Widgets', params: appWidgetId !== undefined ? { bindAppWidgetId: appWidgetId } : undefined };
+        }
         case 'digest':
             return { screen: 'AskNotes', params: { question: i18n.t('digest.question', 'What happened in my notes this week? Summarise the main points and the open tasks.'), recentDays: 7 } };
         case 'shortcut':

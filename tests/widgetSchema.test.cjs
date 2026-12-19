@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const schema = require('../.test-build/widgets/widgetSchema.js');
-const runtime = require('../.test-build/widgets/widgetRuntime.js');
-const templates = require('../.test-build/widgets/widgetTemplates.js');
+const schema = require('../.test-build/widgets/widgets/widgetSchema.js');
+const runtime = require('../.test-build/widgets/widgets/widgetRuntime.js');
+const templates = require('../.test-build/widgets/widgets/widgetTemplates.js');
 
 const { validateWidgetSchema, parseWidgetReply, actionHref, fitSize } = schema;
 
@@ -229,4 +229,80 @@ test('a template without its required input fails instead of building an empty w
     assert.equal(templates.buildFromTemplate('countdown', { label: 'x' }).ok, false);
     assert.equal(templates.buildFromTemplate('checklist', { title: '' }).ok, false);
     assert.equal(templates.buildFromTemplate('nope', {}).ok, false);
+});
+
+// ─── note snapshot and privacy ──────────────────────────────────────────────
+
+const snap = require('../.test-build/widgets/widgets/widgetSnapshot.js');
+const prompt = require('../.test-build/widgets/widgets/widgetPrompt.js');
+
+const NOW = new Date(2026, 11, 19, 15, 0, 0).getTime();
+const DAY = 86400000;
+const note = (id, extra = {}) => ({
+    id, title: `Note ${id}`, plain: `Note ${id}\ntext`, taskText: '', createdAt: NOW - DAY * 10, updatedAt: NOW - 1000,
+    pinned: false, audioSeconds: 0, protected: false, hidden: false, localOnly: false, locked: false, deleted: false, ...extra,
+});
+const widget = (blocks, extra = {}) => validateWidgetSchema({ blocks, ...extra }).schema;
+
+test('snapshot: protected, hidden, phone-only, locked and deleted notes stay off the home screen', () => {
+    const notes = [
+        note('a'), note('p', { protected: true }), note('h', { hidden: true }), note('l', { localOnly: true }),
+        note('x', { locked: true }), note('d', { deleted: true }),
+    ];
+    const s = snap.buildWidgetSnapshot(widget([{ type: 'notes', limit: 6 }]), notes, [], { now: NOW, appLocked: false });
+    assert.deepEqual(s.blocks.b1.rows.map(r => r.text), ['Note a']);
+    const all = snap.buildWidgetSnapshot(widget([{ type: 'notes', limit: 6 }], { includeProtected: true }), notes, [], { now: NOW, appLocked: false });
+    assert.deepEqual(all.blocks.b1.rows.map(r => r.text).sort(), ['Note a', 'Note h', 'Note l', 'Note p']);
+});
+
+test('snapshot: with the app lock only numbers, unless titles were allowed; "numbers only" never shows titles', () => {
+    const notes = [note('a', { createdAt: NOW - 1000 })];
+    const blocks = [{ type: 'notes' }, { type: 'stat', metric: 'notes_today' }];
+    const locked = snap.buildWidgetSnapshot(widget(blocks), notes, [], { now: NOW, appLocked: true });
+    assert.deepEqual(locked.blocks.b1, { locked: true });
+    assert.equal(locked.blocks.b2.value, 1);
+    const allowed = snap.buildWidgetSnapshot(widget(blocks, { titlesWhenLocked: true }), notes, [], { now: NOW, appLocked: true });
+    assert.equal(allowed.blocks.b1.rows.length, 1);
+    const counts = snap.buildWidgetSnapshot(widget(blocks, { privacy: 'counts' }), notes, [], { now: NOW, appLocked: false });
+    assert.deepEqual(counts.blocks.b1, { locked: true });
+});
+
+test('snapshot: notes by tag and pinned first; tasks open only, by tag and due date', () => {
+    const notes = [
+        note('a', { plain: 'Shop #покупки', title: 'Shop', taskText: '- [ ] Молоко\n- [x] Хлеб\n- [ ] Сыр', updatedAt: NOW - 5000 }),
+        note('b', { plain: 'Work #work', title: 'Work', taskText: '- [ ] Call Anna', pinned: true }),
+    ];
+    const s = snap.buildWidgetSnapshot(widget([
+        { type: 'notes', tag: 'покупки' },
+        { type: 'notes' },
+        { type: 'tasks', tag: 'покупки' },
+        { type: 'tasks', due: 'today' },
+        { type: 'stat', metric: 'open_tasks' },
+    ]), notes, [{ noteId: 'b', title: 'Call Anna', at: NOW + 3600000 }], { now: NOW, appLocked: false });
+    assert.deepEqual(s.blocks.b1.rows.map(r => r.text), ['Shop']);
+    assert.deepEqual(s.blocks.b2.rows.map(r => r.text), ['Work', 'Shop']);
+    assert.deepEqual(s.blocks.b3.rows.map(r => r.text), ['Молоко', 'Сыр']);
+    assert.equal(s.blocks.b3.rows[0].href, 'vaultonote://note/a');
+    assert.deepEqual(s.blocks.b4.rows.map(r => r.text), ['Call Anna']);
+    assert.equal(s.blocks.b5.value, 3);
+});
+
+test('snapshot: no note blocks, no snapshot; streak and voice minutes', () => {
+    assert.equal(snap.buildWidgetSnapshot(widget([{ type: 'clock' }]), [note('a')], [], { now: NOW, appLocked: false }), null);
+    const notes = [0, 1, 2, 4].map(d => note(`n${d}`, { createdAt: NOW - d * DAY, audioSeconds: 90 }));
+    assert.equal(snap.statValue('streak_days', notes, [], NOW), 3);
+    assert.equal(snap.statValue('voice_minutes_week', notes, [], NOW), 6);
+    assert.equal(snap.statValue('notes_week', notes, [], NOW), 4);
+});
+
+test('the prompt carries the description and the current widget, never notes', () => {
+    const instruction = prompt.buildWidgetInstruction(new Date(2026, 11, 19));
+    assert.match(instruction, /Today is 2026-12-19/);
+    assert.match(instruction, /"type":"countdown"/);
+    const request = prompt.buildWidgetRequest('  добавь кнопку записи  ', widget([{ type: 'clock' }]));
+    assert.match(request, /Current widget:/);
+    assert.match(request, /Request: добавь кнопку записи$/);
+    assert.equal(prompt.buildWidgetRequest('x'), 'Description: x');
+    // The schema for the on-device model is itself valid JSON Schema-ish and lists every block type.
+    assert.deepEqual(prompt.WIDGET_JSON_SCHEMA.properties.blocks.items.properties.type.enum, schema.WIDGET_BLOCK_TYPES);
 });

@@ -1,0 +1,203 @@
+/**
+ * Saved widgets and the native home-screen side (AiWidgetsModule.kt). On
+ * Android the native store is the only copy: what the home screen draws and
+ * what the app lists cannot drift apart. Elsewhere (no home-screen widgets
+ * yet) the list lives in AsyncStorage so the builder and preview still work.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import i18n from 'i18next';
+import { NativeModules, Platform } from 'react-native';
+import { actionHref, validateWidgetSchema, type WidgetAction, type WidgetSchema } from './widgetSchema';
+
+type NativeAiWidgets = {
+    saveWidget(id: string, payload: string): Promise<boolean>;
+    deleteWidget(id: string): Promise<boolean>;
+    listWidgets(): Promise<Array<{ id: string; payload: string; placed: number }>>;
+    getState(id: string): Promise<string>;
+    setStrings(strings: string): Promise<boolean>;
+    isPinSupported(): Promise<boolean>;
+    requestPin(id: string, size: string): Promise<boolean>;
+    bindWidget(appWidgetId: number, id: string): Promise<boolean>;
+    setSnapshot(id: string, snapshot: string | null): Promise<boolean>;
+    clearSnapshots(): Promise<boolean>;
+};
+
+const native: NativeAiWidgets | undefined = Platform.OS === 'android'
+    ? (NativeModules.AiWidgets as NativeAiWidgets | undefined)
+    : undefined;
+
+export const homeScreenWidgetsAvailable = () => !!native;
+
+const STORAGE_KEY = 'vaulto_widgets_v1';
+
+export type SavedWidget = {
+    id: string;
+    schema: WidgetSchema;
+    /** The words it was made from, for "change in words". Never note text. */
+    prompt?: string;
+    createdAt: number;
+    updatedAt: number;
+    /** How many of it are on the home screen. */
+    placed: number;
+};
+
+type StoredPayload = { schema: unknown; prompt?: string; createdAt?: number; updatedAt?: number };
+
+/** Actions carry the link the native side opens, built and encoded here (tested in TS). */
+const withHrefs = (schema: WidgetSchema) => ({
+    ...schema,
+    blocks: schema.blocks.map(block => block.type !== 'buttons' ? block : {
+        ...block,
+        buttons: block.buttons.map(button => ({
+            ...button,
+            action: { ...button.action, href: actionHref(button.action) } as WidgetAction & { href: string },
+        })),
+    }),
+});
+
+const fromPayload = (id: string, payload: string, placed: number): SavedWidget | null => {
+    try {
+        const stored = JSON.parse(payload) as StoredPayload;
+        // Re-validated on read: a schema from an older version is normalised or dropped.
+        const result = validateWidgetSchema(stored.schema);
+        if (!result.ok) return null;
+        return {
+            id,
+            schema: result.schema,
+            prompt: typeof stored.prompt === 'string' ? stored.prompt : undefined,
+            createdAt: Number(stored.createdAt) || 0,
+            updatedAt: Number(stored.updatedAt) || 0,
+            placed,
+        };
+    } catch {
+        return null;
+    }
+};
+
+const readLocal = async (): Promise<Record<string, string>> => {
+    try {
+        return JSON.parse((await AsyncStorage.getItem(STORAGE_KEY)) || '{}') as Record<string, string>;
+    } catch {
+        return {};
+    }
+};
+
+export async function listWidgets(): Promise<SavedWidget[]> {
+    const rows = native
+        ? await native.listWidgets()
+        : Object.entries(await readLocal()).map(([id, payload]) => ({ id, payload, placed: 0 }));
+    return rows
+        .map(row => fromPayload(row.id, row.payload, row.placed))
+        .filter((item): item is SavedWidget => !!item)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export const newWidgetId = () => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export async function saveWidget(widget: { id: string; schema: WidgetSchema; prompt?: string; createdAt?: number }): Promise<void> {
+    const now = Date.now();
+    const payload = JSON.stringify({
+        schema: withHrefs(widget.schema),
+        prompt: widget.prompt?.slice(0, 1000),
+        createdAt: widget.createdAt || now,
+        updatedAt: now,
+    });
+    if (native) {
+        await native.saveWidget(widget.id, payload);
+        return;
+    }
+    const all = await readLocal();
+    all[widget.id] = payload;
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+}
+
+export async function deleteWidget(id: string): Promise<void> {
+    if (native) {
+        await native.deleteWidget(id);
+        return;
+    }
+    const all = await readLocal();
+    delete all[id];
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+}
+
+/** Tap state of counters/checklists/phrases, for the preview: { "<block>:v": 3, ... }. */
+export async function getWidgetState(id: string): Promise<Record<string, unknown>> {
+    if (!native) return {};
+    try {
+        return JSON.parse(await native.getState(id)) as Record<string, unknown>;
+    } catch {
+        return {};
+    }
+}
+
+export async function isPinSupported(): Promise<boolean> {
+    if (!native || Number(Platform.Version) < 26) return false;
+    try {
+        return await native.isPinSupported();
+    } catch {
+        return false;
+    }
+}
+
+/** True when the launcher's dialog was shown (not that it was accepted). */
+export async function pinWidget(id: string, size: WidgetSchema['size']): Promise<boolean> {
+    if (!native) return false;
+    try {
+        return await native.requestPin(id, size);
+    } catch {
+        return false;
+    }
+}
+
+export async function bindWidget(appWidgetId: number, id: string): Promise<boolean> {
+    if (!native) return false;
+    try {
+        return await native.bindWidget(appWidgetId, id);
+    } catch {
+        return false;
+    }
+}
+
+export async function setWidgetSnapshot(id: string, snapshot: object | null): Promise<void> {
+    if (!native) return;
+    await native.setSnapshot(id, snapshot ? JSON.stringify(snapshot) : null);
+}
+
+/** Sign-out, encryption reset: no note text stays on the home screen. */
+export async function clearWidgetSnapshots(): Promise<void> {
+    if (!native) return;
+    try {
+        await native.clearSnapshots();
+    } catch {
+        // Nothing to clear.
+    }
+}
+
+const NATIVE_KEYS = ['setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated'] as const;
+
+/** Words the widgets show, in the app's language (the home screen cannot ask i18next). */
+export async function pushWidgetStrings(): Promise<void> {
+    if (!native) return;
+    const lang = (i18n.language || 'en').split('-')[0];
+    const strings: Record<string, unknown> = { lang };
+    for (const key of NATIVE_KEYS) {
+        const value = i18n.t(`widgets.native.${key}`, { defaultValue: '' });
+        if (value) strings[key] = value;
+    }
+    // Plural forms of "days" for the device's plural rules (android.icu PluralRules).
+    const days: Record<string, string> = {};
+    const own = (i18n.getResource(lang, 'translation', 'widgets.native') ?? {}) as Record<string, unknown>;
+    const english = (i18n.getResource('en', 'translation', 'widgets.native') ?? {}) as Record<string, unknown>;
+    for (const source of [english, own]) {
+        for (const [key, value] of Object.entries(source)) {
+            if (key.startsWith('days_') && typeof value === 'string') days[key.slice(5)] = value;
+        }
+    }
+    strings.days = days;
+    try {
+        await native.setStrings(JSON.stringify(strings));
+    } catch {
+        // Widgets keep their English defaults.
+    }
+}

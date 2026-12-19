@@ -14,6 +14,7 @@ import { ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
 import { ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { LegalAcceptanceScreen } from '../screens/LegalAcceptanceScreen';
 import { TrashScreen } from '../screens/TrashScreen';
+import { WidgetBuilderScreen } from '../screens/WidgetBuilderScreen';
 
 
 const Stack = createNativeStackNavigator();
@@ -90,6 +91,11 @@ export const AppNavigator = ({ initialRouteName }: { initialRouteName?: string }
             <Stack.Screen
                 name="Trash"
                 component={TrashScreen}
+                options={{ headerShown: false }}
+            />
+            <Stack.Screen
+                name="Widgets"
+                component={WidgetBuilderScreen}
                 options={{ headerShown: false }}
             />
             <Stack.Screen

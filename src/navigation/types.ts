@@ -2,7 +2,15 @@ export type RootStackParamList = {
     SignIn: undefined;
     SignUp: undefined;
     LegalAcceptance: { legalToken: string; provider?: 'google' | 'email' | string };
-    NotesList: { startRecordingAt?: number; shortcutNoteId?: string } | undefined;
+    NotesList: {
+        startRecordingAt?: number;
+        shortcutNoteId?: string;
+        /** Widget "record into #tag": the recording becomes a note with this tag. */
+        recordTag?: string;
+        /** Widget "open #tag": the list filtered by it (stamped, so the same tag again re-applies). */
+        filterTag?: string;
+        filterTagAt?: number;
+    } | undefined;
     NoteEdit: {
         noteId?: string;
         initialRecording?: any;
@@ -22,4 +30,6 @@ export type RootStackParamList = {
     Settings: { section?: 'voice' } | undefined;
     Trash: undefined;
     AskNotes: { question?: string; recentDays?: number } | undefined;
+    /** The widget builder; bindAppWidgetId: a widget placed from the launcher list waits for its choice. */
+    Widgets: { bindAppWidgetId?: number } | undefined;
 };

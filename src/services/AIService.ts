@@ -568,6 +568,23 @@ const TASKS_RESPONSE_SCHEMA = {
     required: ['tasks'],
 };
 
+/**
+ * A home-screen widget from the person's description (src/widgets): the raw
+ * JSON reply, validated by the caller. Only the description is sent, never notes.
+ */
+export async function generateWidgetJson(
+    instruction: string,
+    request: string,
+    options: { jsonSchema: object; onDeviceOnly?: boolean },
+): Promise<string> {
+    return runInstruction(instruction, request, {
+        json: true,
+        jsonSchema: options.jsonSchema,
+        maxTokens: 1500,
+        onDeviceOnly: options.onDeviceOnly,
+    });
+}
+
 /** Whether AI runs on this phone (nothing is sent anywhere). */
 export async function isOnDeviceAI(): Promise<boolean> {
     const provider = await getEffectiveAIProvider();

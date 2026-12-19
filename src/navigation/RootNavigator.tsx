@@ -10,6 +10,8 @@ import { useTranscriptionResume } from '../services/transcriptionResume';
 import { useRecordingRecovery } from '../services/recordingRecovery';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useNoteShortcutLabels } from '../services/noteShortcuts';
+import { useHomeWidgets } from '../widgets/useHomeWidgets';
+import { useAuth } from '../hooks/useAuth';
 import { useNotificationRouting } from '../services/notifications';
 import { requestPendingTranscriptionRetry, usePendingTranscriptionRetry } from '../services/pendingTranscriptionRetry';
 import { useRecordingIntakeRecovery } from '../services/recordingIntake';
@@ -32,6 +34,9 @@ export const RootNavigator = () => {
     const { scheme } = useTheme();
     const { createNote, getAllNotes, isHydrated } = useNotesContext();
     useNoteShortcutLabels(getAllNotes(), isHydrated);
+    const { userId } = useAuth();
+    // Widgets built in the app: their words follow the language, note blocks get fresh snapshots.
+    useHomeWidgets(getAllNotes(), isHydrated, userId);
     const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
     const theme = {
         ...base,

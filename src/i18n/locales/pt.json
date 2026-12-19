@@ -1689,5 +1689,133 @@
     "save": "Salvar como nota",
     "delete": "Excluir",
     "later": "Mais tarde"
+  },
+  "widgets": {
+    "title": "Widgets da tela inicial",
+    "subtitle": "Descreva qualquer widget com palavras. Depois de criado, funciona sozinho: offline, sem assinatura e sem IA.",
+    "settingDetail": "Descreva qualquer widget com palavras",
+    "new": "Criar um widget",
+    "editTitle": "Editar widget",
+    "empty": "Ainda não há widgets. Descreva um: contagem regressiva, controle de hábito, checklist, botões para gravar em uma tag, suas tarefas, o tempo…",
+    "androidOnly": "Por enquanto os widgets funcionam só no Android.",
+    "describeTitle": "Descreva seu widget",
+    "describePlaceholder": "Por exemplo: dias até minhas férias em 1º de julho e um botão para gravar em #viagem",
+    "create": "Criar com IA",
+    "aiHint": "A IA é usada só para criar. Só a sua descrição é enviada, nunca suas notas.",
+    "dictate": "Ditar",
+    "stopDictation": "Parar ditado",
+    "voiceUnavailableTitle": "Entrada de voz indisponível",
+    "voiceUnavailableText": "Use o microfone do teclado para ditar a descrição.",
+    "errorInvalid": "A IA não conseguiu transformar isso em widget. Tente outras palavras ou escolha um modelo.",
+    "errorConsent": "Criar um widget com palavras exige permissão para a IA na nuvem. Você ainda pode usar um modelo.",
+    "errorFailed": "Não foi possível criar o widget.",
+    "tryOnDevice": "Tentar com a IA deste telefone",
+    "sizeGrown": "Aumentado para caber tudo.",
+    "privacyTitle": "Privacidade na tela inicial",
+    "privacyHint": "Quem estiver com seu telefone vê o widget. As notas atualizam quando você abre o Vaulto.",
+    "countsOnly": "Só números, sem títulos de notas",
+    "titlesWhenLocked": "Mostrar títulos mesmo com o bloqueio do app ativado",
+    "includeProtected": "Incluir notas protegidas, ocultas e só neste telefone",
+    "changeTitle": "Alterar com palavras",
+    "changePlaceholder": "Por exemplo: deixe verde e adicione a data",
+    "applyChange": "Aplicar",
+    "addToHome": "Adicionar à tela inicial",
+    "showOnPlaced": "Mostrar no novo widget",
+    "save": "Salvar",
+    "saved": "Salvo",
+    "saveFailed": "Não foi possível salvar o widget",
+    "report": "Informar um problema com este widget",
+    "reportBody": "O que deu errado:",
+    "orTemplate": "Ou escolha um modelo (sem IA)",
+    "startOverTemplate": "Ou recomece a partir de um modelo",
+    "build": "Criar",
+    "onePerLine": "Um por linha",
+    "templateIncomplete": "Preencha os campos acima (datas como AAAA-MM-DD).",
+    "manualTitle": "Adicione pela tela inicial",
+    "manualText": "Toque e segure um espaço vazio da tela inicial, escolha Widgets, encontre o Vaulto e arraste “Vaulto: meu widget” para a tela. Depois toque nele e escolha este widget.",
+    "deleteTitle": "Excluir este widget?",
+    "deletePlaced": "Ele está na sua tela inicial. Lá ele vai pedir para escolher outro widget.",
+    "deleteText": "Você sempre pode criá-lo de novo.",
+    "bindTitle": "Escolha o que o novo widget mostra",
+    "bindHint": "Toque em um dos seus widgets abaixo ou crie um novo.",
+    "bound": "O widget da sua tela inicial agora mostra isso",
+    "untitled": "Widget",
+    "notPlaced": "Não está na tela inicial",
+    "placed_one": "Na tela inicial",
+    "placed_other": "Na tela inicial: {{count}}",
+    "native": {
+      "setup": "Toque para escolher o que este widget mostra",
+      "missing": "Este widget foi excluído no Vaulto. Toque para escolher outro",
+      "today": "Hoje",
+      "reset": "Zerar",
+      "openApp": "Abra o Vaulto para mostrar suas notas",
+      "countsOnly": "Os títulos ficam ocultos enquanto o bloqueio do app estiver ativado",
+      "noTasks": "Nenhuma tarefa aberta",
+      "noNotes": "Ainda não há notas",
+      "updated": "Atualizado {time}",
+      "days_one": "dia",
+      "days_many": "dias",
+      "days_other": "dias"
+    },
+    "templates": {
+      "countdown": {
+        "name": "Contagem regressiva",
+        "label": "Evento",
+        "date": "Data",
+        "repeat": "Repetir"
+      },
+      "since": {
+        "name": "Dias desde",
+        "label": "O quê",
+        "date": "Data de início"
+      },
+      "habit": {
+        "name": "Controle de hábito",
+        "label": "Hábito",
+        "goal": "Meta (0 = sem meta)",
+        "reset": "Recomeçar"
+      },
+      "checklist": {
+        "name": "Checklist",
+        "title": "Título",
+        "items": "Itens",
+        "reset": "Recomeçar"
+      },
+      "quotes": {
+        "name": "Frases",
+        "items": "Frases",
+        "rotate": "Trocar"
+      },
+      "record": {
+        "name": "Gravar em tags",
+        "tags": "Tags (até 3)"
+      },
+      "tasks": {
+        "name": "Tarefas",
+        "tag": "Tag (opcional)",
+        "due": "Quais"
+      },
+      "notes": {
+        "name": "Notas por tag",
+        "tag": "Tag (opcional)"
+      },
+      "clock": {
+        "name": "Relógio",
+        "text": "Texto abaixo (opcional)"
+      }
+    },
+    "options": {
+      "none": "Uma vez",
+      "yearly": "Todo ano",
+      "daily": "Todo dia",
+      "weekly": "Toda semana",
+      "monthly": "Todo mês",
+      "never": "Nunca",
+      "tap": "Ao tocar",
+      "any": "Todas",
+      "today": "Hoje",
+      "overdue": "Atrasadas",
+      "week": "Esta semana"
+    }
   }
 }

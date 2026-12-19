@@ -93,6 +93,8 @@ export type WidgetSchema = {
      */
     privacy: 'titles' | 'counts';
     includeProtected?: boolean;
+    /** With the app lock on, titles show only when the person allowed it for this widget. */
+    titlesWhenLocked?: boolean;
     blocks: WidgetBlock[];
     /** The part of the request that could not be built, said plainly to the person. */
     unsupported?: string;
@@ -505,6 +507,7 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
         accent: normalizeAccent(root.accent ?? (isObject(root.theme) ? root.theme.accent : undefined)),
         privacy: oneOf(root.privacy, ['titles', 'counts'] as const, 'titles'),
         ...(root.includeProtected === true ? { includeProtected: true } : {}),
+        ...(root.titlesWhenLocked === true ? { titlesWhenLocked: true } : {}),
         blocks,
         ...(unsupported ? { unsupported } : {}),
     };

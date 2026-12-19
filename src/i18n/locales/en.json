@@ -1687,5 +1687,132 @@
     "save": "Save as note",
     "delete": "Delete",
     "later": "Later"
+  },
+  "widgets": {
+    "title": "Home-screen widgets",
+    "subtitle": "Describe any widget in words. Once made, it works on its own: offline, without a subscription or AI.",
+    "settingDetail": "Describe any widget in words",
+    "new": "Create a widget",
+    "editTitle": "Edit widget",
+    "empty": "No widgets yet. Describe one in words: a countdown, a habit tracker, a checklist, buttons to record into a tag, your tasks, the weather…",
+    "androidOnly": "Home-screen widgets work on Android for now.",
+    "describeTitle": "Describe your widget",
+    "describePlaceholder": "For example: days until my vacation on 1 July, and a button to record into #travel",
+    "create": "Create with AI",
+    "aiHint": "AI is used only to build it. Only your description is sent, never your notes.",
+    "dictate": "Dictate",
+    "stopDictation": "Stop dictation",
+    "voiceUnavailableTitle": "Voice input is not available",
+    "voiceUnavailableText": "Use the microphone on your keyboard to dictate the description.",
+    "errorInvalid": "The AI could not turn this into a widget. Try other words or pick a template.",
+    "errorConsent": "Creating a widget in words needs cloud AI permission. You can still use a template.",
+    "errorFailed": "Could not create the widget.",
+    "tryOnDevice": "Try with the AI on this phone",
+    "sizeGrown": "Made bigger so everything fits.",
+    "privacyTitle": "Privacy on the home screen",
+    "privacyHint": "Anyone holding your phone sees the widget. Notes update when you open Vaulto.",
+    "countsOnly": "Numbers only, no note titles",
+    "titlesWhenLocked": "Show titles although the app lock is on",
+    "includeProtected": "Include protected, hidden and phone-only notes",
+    "changeTitle": "Change in words",
+    "changePlaceholder": "For example: make it green and add the date",
+    "applyChange": "Apply",
+    "addToHome": "Add to home screen",
+    "showOnPlaced": "Show on the new widget",
+    "save": "Save",
+    "saved": "Saved",
+    "saveFailed": "Could not save the widget",
+    "report": "Report a problem with this widget",
+    "reportBody": "What went wrong:",
+    "orTemplate": "Or pick a template (no AI needed)",
+    "startOverTemplate": "Or start over from a template",
+    "build": "Build",
+    "onePerLine": "One per line",
+    "templateIncomplete": "Fill in the fields above (dates as YYYY-MM-DD).",
+    "manualTitle": "Add it from the home screen",
+    "manualText": "Touch and hold an empty spot on the home screen, choose Widgets, find Vaulto and drag \"Vaulto: my widget\" to the screen. Then tap it and choose this widget.",
+    "deleteTitle": "Delete this widget?",
+    "deletePlaced": "It is on your home screen. There it will ask to choose another widget.",
+    "deleteText": "You can always create it again.",
+    "bindTitle": "Choose what the new widget shows",
+    "bindHint": "Tap one of your widgets below, or create a new one.",
+    "bound": "The widget on your home screen now shows it",
+    "untitled": "Widget",
+    "notPlaced": "Not on the home screen",
+    "placed_one": "On the home screen",
+    "placed_other": "On the home screen: {{count}}",
+    "native": {
+      "setup": "Tap to choose what this widget shows",
+      "missing": "This widget was deleted in Vaulto. Tap to choose another",
+      "today": "Today",
+      "reset": "Reset",
+      "openApp": "Open Vaulto to show your notes",
+      "countsOnly": "Titles are hidden while the app lock is on",
+      "noTasks": "No open tasks",
+      "noNotes": "No notes yet",
+      "updated": "Updated {time}",
+      "days_one": "day",
+      "days_other": "days"
+    },
+    "templates": {
+      "countdown": {
+        "name": "Countdown",
+        "label": "Event",
+        "date": "Date",
+        "repeat": "Repeat"
+      },
+      "since": {
+        "name": "Days since",
+        "label": "What",
+        "date": "Start date"
+      },
+      "habit": {
+        "name": "Habit tracker",
+        "label": "Habit",
+        "goal": "Goal (0 for none)",
+        "reset": "Start over"
+      },
+      "checklist": {
+        "name": "Checklist",
+        "title": "Title",
+        "items": "Items",
+        "reset": "Start over"
+      },
+      "quotes": {
+        "name": "Phrases",
+        "items": "Phrases",
+        "rotate": "Change"
+      },
+      "record": {
+        "name": "Record into tags",
+        "tags": "Tags (up to 3)"
+      },
+      "tasks": {
+        "name": "Tasks",
+        "tag": "Tag (optional)",
+        "due": "Which"
+      },
+      "notes": {
+        "name": "Notes by tag",
+        "tag": "Tag (optional)"
+      },
+      "clock": {
+        "name": "Clock",
+        "text": "Text below (optional)"
+      }
+    },
+    "options": {
+      "none": "Once",
+      "yearly": "Every year",
+      "daily": "Every day",
+      "weekly": "Every week",
+      "monthly": "Every month",
+      "never": "Never",
+      "tap": "On tap",
+      "any": "All",
+      "today": "Today",
+      "overdue": "Overdue",
+      "week": "This week"
+    }
   }
 }

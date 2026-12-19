@@ -41,6 +41,7 @@ import { isSameKeyGeneration } from '../services/encryptionState';
 import { generateUUID } from '../utils/uuid';
 import * as ExpoCrypto from 'expo-crypto';
 import { backupKey, removeKeyBackup, restoreKey } from '../services/keyBackup';
+import { clearWidgetSnapshots } from '../widgets/widgetBridge';
 
 export type EncryptionStatus = 'loading' | 'uninitialized' | 'locked' | 'ready';
 export type ResetEncryptionResult = { purged: boolean; syncSucceeded: boolean };
@@ -1920,6 +1921,8 @@ export const EncryptionProvider = ({ children }: { children: React.ReactNode }) 
         if (!isAuthenticated || isGuest) {
             throw new Error('Sign in required to reset encryption');
         }
+        // Home-screen widgets must not keep showing note text from before the reset.
+        await clearWidgetSnapshots();
 
         if (userId) {
             await storage.setAutoEncryptionOptOut(userId, true);
@@ -1940,6 +1943,8 @@ export const EncryptionProvider = ({ children }: { children: React.ReactNode }) 
         if (!isAuthenticated || isGuest) {
             throw new Error('Sign in required to reset encryption');
         }
+        // Home-screen widgets must not keep showing note text from before the reset.
+        await clearWidgetSnapshots();
         if (!userId) {
             throw new Error('User not available');
         }

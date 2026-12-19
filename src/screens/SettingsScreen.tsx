@@ -1868,6 +1868,16 @@ export const SettingsScreen = () => {
                         title={t('trash.title', 'Trash')}
                         onPress={() => navigation.navigate('Trash')}
                     />
+                    {Platform.OS === 'android' && (
+                        <>
+                            <Divider />
+                            <Row
+                                title={t('widgets.title', 'Home-screen widgets')}
+                                detail={t('widgets.settingDetail', 'Describe any widget in words')}
+                                onPress={() => navigation.navigate('Widgets')}
+                            />
+                        </>
+                    )}
                     <Divider />
                     <Row
                         title={t('data.exportTitle', 'Export notes')}

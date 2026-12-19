@@ -1689,5 +1689,133 @@
     "save": "Enregistrer comme note",
     "delete": "Supprimer",
     "later": "Plus tard"
+  },
+  "widgets": {
+    "title": "Widgets d’écran d’accueil",
+    "subtitle": "Décrivez n’importe quel widget avec vos mots. Une fois créé, il fonctionne seul : hors ligne, sans abonnement ni IA.",
+    "settingDetail": "Décrivez n’importe quel widget avec vos mots",
+    "new": "Créer un widget",
+    "editTitle": "Modifier le widget",
+    "empty": "Aucun widget pour l’instant. Décrivez-en un : compte à rebours, suivi d’habitude, checklist, boutons pour enregistrer dans un tag, vos tâches, la météo…",
+    "androidOnly": "Les widgets fonctionnent pour l’instant sur Android.",
+    "describeTitle": "Décrivez votre widget",
+    "describePlaceholder": "Par exemple : jours avant mes vacances le 1er juillet et un bouton pour enregistrer dans #voyage",
+    "create": "Créer avec l’IA",
+    "aiHint": "L’IA sert seulement à le créer. Seule votre description est envoyée, jamais vos notes.",
+    "dictate": "Dicter",
+    "stopDictation": "Arrêter la dictée",
+    "voiceUnavailableTitle": "La saisie vocale n’est pas disponible",
+    "voiceUnavailableText": "Utilisez le micro de votre clavier pour dicter la description.",
+    "errorInvalid": "L’IA n’a pas pu en faire un widget. Essayez d’autres mots ou choisissez un modèle.",
+    "errorConsent": "Créer un widget avec des mots nécessite l’autorisation de l’IA cloud. Vous pouvez toujours utiliser un modèle.",
+    "errorFailed": "Impossible de créer le widget.",
+    "tryOnDevice": "Essayer avec l’IA de ce téléphone",
+    "sizeGrown": "Agrandi pour que tout tienne.",
+    "privacyTitle": "Confidentialité sur l’écran d’accueil",
+    "privacyHint": "Toute personne qui tient votre téléphone voit le widget. Les notes se mettent à jour quand vous ouvrez Vaulto.",
+    "countsOnly": "Chiffres seulement, sans titres de notes",
+    "titlesWhenLocked": "Afficher les titres même avec le verrouillage de l’app",
+    "includeProtected": "Inclure les notes protégées, masquées et uniquement sur ce téléphone",
+    "changeTitle": "Modifier avec des mots",
+    "changePlaceholder": "Par exemple : mets-le en vert et ajoute la date",
+    "applyChange": "Appliquer",
+    "addToHome": "Ajouter à l’écran d’accueil",
+    "showOnPlaced": "Afficher sur le nouveau widget",
+    "save": "Enregistrer",
+    "saved": "Enregistré",
+    "saveFailed": "Impossible d’enregistrer le widget",
+    "report": "Signaler un problème avec ce widget",
+    "reportBody": "Ce qui n’a pas marché :",
+    "orTemplate": "Ou choisissez un modèle (sans IA)",
+    "startOverTemplate": "Ou recommencez à partir d’un modèle",
+    "build": "Créer",
+    "onePerLine": "Un par ligne",
+    "templateIncomplete": "Remplissez les champs ci-dessus (dates au format AAAA-MM-JJ).",
+    "manualTitle": "Ajoutez-le depuis l’écran d’accueil",
+    "manualText": "Appuyez longuement sur un espace vide de l’écran d’accueil, choisissez Widgets, trouvez Vaulto et faites glisser « Vaulto : mon widget » sur l’écran. Touchez-le ensuite et choisissez ce widget.",
+    "deleteTitle": "Supprimer ce widget ?",
+    "deletePlaced": "Il est sur votre écran d’accueil. Il vous demandera d’en choisir un autre.",
+    "deleteText": "Vous pourrez toujours le recréer.",
+    "bindTitle": "Choisissez ce qu’affiche le nouveau widget",
+    "bindHint": "Touchez l’un de vos widgets ci-dessous ou créez-en un.",
+    "bound": "Le widget de votre écran d’accueil l’affiche maintenant",
+    "untitled": "Widget",
+    "notPlaced": "Pas sur l’écran d’accueil",
+    "placed_one": "Sur l’écran d’accueil",
+    "placed_other": "Sur l’écran d’accueil : {{count}}",
+    "native": {
+      "setup": "Touchez pour choisir ce qu’affiche ce widget",
+      "missing": "Ce widget a été supprimé dans Vaulto. Touchez pour en choisir un autre",
+      "today": "Aujourd’hui",
+      "reset": "Réinitialiser",
+      "openApp": "Ouvrez Vaulto pour afficher vos notes",
+      "countsOnly": "Les titres sont masqués tant que le verrouillage de l’app est activé",
+      "noTasks": "Aucune tâche en cours",
+      "noNotes": "Pas encore de notes",
+      "updated": "Mis à jour {time}",
+      "days_one": "jour",
+      "days_many": "jours",
+      "days_other": "jours"
+    },
+    "templates": {
+      "countdown": {
+        "name": "Compte à rebours",
+        "label": "Événement",
+        "date": "Date",
+        "repeat": "Répéter"
+      },
+      "since": {
+        "name": "Jours depuis",
+        "label": "Quoi",
+        "date": "Date de début"
+      },
+      "habit": {
+        "name": "Suivi d’habitude",
+        "label": "Habitude",
+        "goal": "Objectif (0 = aucun)",
+        "reset": "Recommencer"
+      },
+      "checklist": {
+        "name": "Checklist",
+        "title": "Titre",
+        "items": "Éléments",
+        "reset": "Recommencer"
+      },
+      "quotes": {
+        "name": "Phrases",
+        "items": "Phrases",
+        "rotate": "Changer"
+      },
+      "record": {
+        "name": "Enregistrer dans des tags",
+        "tags": "Tags (3 max)"
+      },
+      "tasks": {
+        "name": "Tâches",
+        "tag": "Tag (facultatif)",
+        "due": "Lesquelles"
+      },
+      "notes": {
+        "name": "Notes par tag",
+        "tag": "Tag (facultatif)"
+      },
+      "clock": {
+        "name": "Horloge",
+        "text": "Texte dessous (facultatif)"
+      }
+    },
+    "options": {
+      "none": "Une fois",
+      "yearly": "Chaque année",
+      "daily": "Chaque jour",
+      "weekly": "Chaque semaine",
+      "monthly": "Chaque mois",
+      "never": "Jamais",
+      "tap": "Au toucher",
+      "any": "Toutes",
+      "today": "Aujourd’hui",
+      "overdue": "En retard",
+      "week": "Cette semaine"
+    }
   }
 }
