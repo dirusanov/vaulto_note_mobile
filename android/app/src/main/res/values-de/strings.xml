@@ -12,10 +12,23 @@
   <string name="transcription_notification_title">Notiz wird transkribiert…</string>
   <string name="shortcut_ink_short">Handschrift</string>
   <string name="shortcut_ink_long">Handschriftliche Notiz</string>
-  <string name="aiw_label">Vaulto: mein Widget</string>
-  <string name="aiw_label_small">Vaulto: mein Widget (klein)</string>
-  <string name="aiw_label_large">Vaulto: mein Widget (groß)</string>
+  <string name="aiw_label">Vaulto: mein Widget · mittel</string>
+  <string name="aiw_label_small">Vaulto: mein Widget · klein</string>
+  <string name="aiw_label_large">Vaulto: mein Widget · groß</string>
   <string name="aiw_description">Ein Widget, das du in Worten beschrieben hast</string>
   <string name="aiw_setup">Tippen, um auszuwählen, was das Widget zeigt</string>
   <string name="aiw_missing">Dieses Widget wurde in Vaulto gelöscht. Tippen, um ein anderes zu wählen</string>
+  <string name="aiw_label_tiny">Vaulto: mein Widget · Mini</string>
+  <string name="aiw_config_title">Wähle, was dieses Widget zeigt</string>
+  <string name="aiw_config_hint">Ein Widget passt in jede Größe. Die Vorschau zeigt es in dieser Größe.</string>
+  <string name="aiw_config_current">Wird gerade gezeigt</string>
+  <string name="aiw_config_create">Neues Widget erstellen</string>
+  <string name="aiw_config_empty">Noch keine Widgets. Erstelle eines in Vaulto: beschreibe es in Worten oder wähle eine Vorlage.</string>
+  <string name="aiw_sample_days">Tage bis zum Urlaub</string>
+  <string name="aiw_sample_water">Gläser Wasser</string>
+  <string name="aiw_sample_today">Heute</string>
+  <string name="aiw_sample_row1">Team-Call</string>
+  <string name="aiw_sample_row2">Tickets kaufen</string>
+  <string name="aiw_sample_row3">Entwurf lesen</string>
+  <string name="aiw_sample_record">Aufnehmen</string>
 </resources>

@@ -24,6 +24,7 @@ import { useNotesContext } from '../contexts/NotesContext';
 import { useAuth } from '../hooks/useAuth';
 import { storage } from '../utils/storage';
 import { WidgetPreview } from '../widgets/WidgetPreview';
+import { LAYOUT_CELLS, LAYOUT_SIZES } from '../widgets/widgetLayout';
 import {
     bindWidget, deleteWidget, ensureCalendarAccess, getWidgetData, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
     newWidgetId, pinWidget, saveWidget, type SavedWidget,
@@ -69,6 +70,8 @@ export const WidgetBuilderScreen = () => {
     const [busy, setBusy] = useState<null | 'ai' | 'change'>(null);
     const [failure, setFailure] = useState<Failure | null>(null);
     const [draft, setDraft] = useState<Draft | null>(null);
+    /** The size to place, picked under the preview (default: the one the widget suggests). */
+    const [pinSize, setPinSize] = useState<typeof LAYOUT_SIZES[number] | null>(null);
     const [draftState, setDraftState] = useState<Record<string, unknown>>({});
     const [draftData, setDraftData] = useState<{ blocks: Record<string, unknown> }>({ blocks: {} });
     const [template, setTemplate] = useState<WidgetTemplate | null>(null);
@@ -156,6 +159,7 @@ export const WidgetBuilderScreen = () => {
 
     const openDraft = async (next: Draft) => {
         setDraft(next);
+        setPinSize(null);
         setFailure(null);
         setTemplate(null);
         setMode('edit');
@@ -264,8 +268,9 @@ export const WidgetBuilderScreen = () => {
             await reload();
             return;
         }
-        const shown = pinSupported && await pinWidget(draft.id, draft.schema.size);
+        const shown = pinSupported && await pinWidget(draft.id, pinSize ?? draft.schema.size);
         if (!shown) showManualSteps();
+        else toast(t('widgets.addAnother', 'You can add it again in another size, or several copies.'));
     };
 
     const removeWidget = (widget: { id: string; placed?: number }) => {
@@ -406,7 +411,7 @@ export const WidgetBuilderScreen = () => {
                             onChangeText={setDescription}
                             multiline
                             maxLength={1000}
-                            placeholder={t('widgets.describePlaceholder', 'For example: days until my vacation on 1 July, and a button to record into #travel')}
+                            placeholder={t('widgets.describePlaceholder', 'For example: days until my vacation on 1 July')}
                             placeholderTextColor={colors.textTertiary}
                         />
                         {micButton('description')}
@@ -437,8 +442,38 @@ export const WidgetBuilderScreen = () => {
             {draft && (
                 <View style={styles.card}>
                     <View style={styles.previewWrap}>
-                        <WidgetPreview schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} systemDark={systemDark} maxWidth={320} />
+                        <WidgetPreview schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} systemDark={systemDark} maxWidth={320} size={pinSize ?? draft.schema.size} />
                     </View>
+                    {bindAppWidgetId === undefined && (
+                        <>
+                            <Text style={styles.fieldLabel}>{t('widgets.sizesTitle', 'Size on the home screen')}</Text>
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sizeStrip}>
+                                {LAYOUT_SIZES.map(size => {
+                                    const active = (pinSize ?? draft.schema.size) === size;
+                                    return (
+                                        <TouchableOpacity
+                                            key={size}
+                                            onPress={() => setPinSize(size)}
+                                            style={[styles.sizeOption, active && styles.sizeOptionActive]}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected: active }}
+                                            accessibilityLabel={`${t(`widgets.size.${size}`, size)} ${LAYOUT_CELLS[size]}`}
+                                        >
+                                            <View pointerEvents="none" style={styles.sizeThumb}>
+                                                <WidgetPreview
+                                                    schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData}
+                                                    systemDark={systemDark} size={size} maxWidth={size === 'medium' || size === 'large' ? 132 : 72}
+                                                />
+                                            </View>
+                                            <Text style={[styles.sizeLabel, active && { color: colors.primary }]} numberOfLines={1}>{t(`widgets.size.${size}`, size)}</Text>
+                                            <Text style={styles.hint}>{LAYOUT_CELLS[size]}</Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
+                            <Text style={styles.hint}>{t('widgets.sizesHint', 'One widget fits every size: the smaller it is, the less it shows. You can resize it on the home screen and add it several times.')}</Text>
+                        </>
+                    )}
                     {usesServerData(draft.schema) && (
                         <Text style={styles.hint}>{t('widgets.dataHint', 'Rates, weather and news come through the Vaulto server and update while the app is open. Without a connection the widget keeps the last values and their time.')}</Text>
                     )}
@@ -499,7 +534,9 @@ export const WidgetBuilderScreen = () => {
                     </View>
                     <TouchableOpacity onPress={() => { void addToHomeScreen(); }} style={styles.primaryButton} accessibilityRole="button">
                         <Text style={styles.primaryButtonText}>
-                            {bindAppWidgetId !== undefined ? t('widgets.showOnPlaced', 'Show on the new widget') : t('widgets.addToHome', 'Add to home screen')}
+                            {bindAppWidgetId !== undefined
+                                ? t('widgets.showOnPlaced', 'Show on the new widget')
+                                : `${t('widgets.addToHome', 'Add to home screen')} · ${LAYOUT_CELLS[pinSize ?? draft.schema.size]}`}
                         </Text>
                     </TouchableOpacity>
                     <View style={styles.rowButtons}>
@@ -689,6 +726,14 @@ const styles = createStyles(() => ({
         borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
     },
     previewWrap: { alignItems: 'center', paddingVertical: spacing.s },
+    sizeStrip: { gap: spacing.s, paddingVertical: spacing.xs, alignItems: 'flex-end' },
+    sizeOption: {
+        alignItems: 'center', padding: spacing.xs, borderRadius: 12, minWidth: 88,
+        borderWidth: 2, borderColor: 'transparent',
+    },
+    sizeOptionActive: { borderColor: colors.primary },
+    sizeThumb: { minHeight: 72, justifyContent: 'flex-end' },
+    sizeLabel: { fontSize: 13, fontWeight: '600', color: colors.text, marginTop: 4 },
     notice: { flexDirection: 'row', gap: spacing.s, padding: spacing.s, borderRadius: 10, backgroundColor: colors.warningLight },
     noticeText: { flex: 1, fontSize: 13, lineHeight: 18, color: colors.text },
     privacy: { gap: spacing.xs },

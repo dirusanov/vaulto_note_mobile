@@ -11,7 +11,8 @@ export const isoDay = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth
 export const WIDGET_INSTRUCTION_LINES = [
     'You design an Android home-screen widget for the Vaulto notes app from the user\'s description.',
     'Reply with ONE JSON object only, no prose. The widget is data drawn by the app; you cannot write code, HTML or scripts.',
-    'Schema: {"v":1,"title":string<=40,"size":"small"(2x2)|"medium"(4x2)|"large"(4x4),"background":"auto"|"light"|"dark"|"accent","accent":"#RRGGBB" or blue|green|red|orange|yellow|purple|pink|teal|gray,"blocks":[BLOCK, ...] (an array of 1 to 6 block objects),"unsupported":string (optional)}',
+    'Schema: {"v":1,"title":string<=40,"size":"small"(2x2)|"medium"(4x2)|"large"(4x4),"background":"auto"|"light"|"dark"|"accent","accent":"#RRGGBB" or blue|green|red|orange|yellow|purple|pink|teal|gray,"blocks":[BLOCK, ...] (an array of 1 to 6 block objects),"compact":[block ids] (optional),"unsupported":string (optional)}',
+    'The person can place the same widget in any size (2x1, 2x2, 4x2, 4x4) and resize it; "size" is the one suggested first. Smaller sizes show fewer blocks: put the most important block first. With several blocks, give them ids and list in "compact" what a small widget keeps, most important first: a 2x1 widget shows only the first (one number, the next item or the main button), a 2x2 about 4 rows.',
     'Example for "days until my vacation on 1 July": {"v":1,"title":"Vacation","size":"small","background":"accent","accent":"teal","blocks":[{"type":"countdown","date":"2027-07-01","mode":"until","repeat":"none","label":"until vacation"}]}',
     'BLOCK is one of (each may have "id": short lowercase id):',
     '- {"type":"header","text":string}',
@@ -70,6 +71,7 @@ export const WIDGET_JSON_SCHEMA = {
         background: { type: 'string', enum: ['auto', 'light', 'dark', 'accent'] },
         accent: { type: 'string' },
         unsupported: { type: 'string' },
+        compact: { type: 'array', maxItems: 6, items: { type: 'string' } },
         blocks: {
             type: 'array',
             minItems: 1,
@@ -77,6 +79,7 @@ export const WIDGET_JSON_SCHEMA = {
             items: {
                 type: 'object',
                 properties: {
+                    id: { type: 'string' },
                     type: { type: 'string', enum: ['header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'agenda', 'events', 'meetings', 'stat', 'data'] },
                     text: { type: 'string' },
                     label: { type: 'string' },

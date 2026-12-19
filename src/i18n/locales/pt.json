@@ -1700,7 +1700,7 @@
     "empty": "Ainda não há widgets. Descreva um: contagem regressiva, controle de hábito, checklist, botões para gravar em uma tag, suas tarefas, o tempo…",
     "androidOnly": "Por enquanto os widgets funcionam só no Android.",
     "describeTitle": "Descreva seu widget",
-    "describePlaceholder": "Por exemplo: dias até minhas férias em 1º de julho e um botão para gravar em #viagem",
+    "describePlaceholder": "Por exemplo: dias até minhas férias em 1º de julho",
     "create": "Criar com IA",
     "aiHint": "A IA é usada só para criar. Só a sua descrição é enviada, nunca suas notas.",
     "dictate": "Ditar",
@@ -1733,7 +1733,7 @@
     "onePerLine": "Um por linha",
     "templateIncomplete": "Preencha os campos acima (datas como AAAA-MM-DD).",
     "manualTitle": "Adicione pela tela inicial",
-    "manualText": "Toque e segure um espaço vazio da tela inicial, escolha Widgets, encontre o Vaulto e arraste “Vaulto: meu widget” para a tela. Depois toque nele e escolha este widget.",
+    "manualText": "Toque e segure um espaço vazio na tela inicial, escolha Widgets, encontre o Vaulto e arraste um widget do tamanho desejado para a tela. Depois escolha este widget na lista que abrir.",
     "deleteTitle": "Excluir este widget?",
     "deletePlaced": "Ele está na sua tela inicial. Lá ele vai pedir para escolher outro widget.",
     "deleteText": "Você sempre pode criá-lo de novo.",
@@ -1857,7 +1857,16 @@
     },
     "dataHint": "Cotações, clima e notícias chegam pelo servidor do Vaulto e são atualizados enquanto o app está aberto. Sem conexão, o widget mantém os últimos valores e o horário deles.",
     "previewNextEvent": "Próxima reunião do seu calendário: “em 25 min”",
-    "previewEvents": "Os eventos do calendário do telefone aparecerão aqui",
-    "calendarDenied": "Sem acesso ao calendário, o widget mostra só as tarefas das notas"
+    "previewEvents": "E as reuniões da agenda do telefone: elas aparecem na tela inicial",
+    "calendarDenied": "Sem acesso ao calendário, o widget mostra só as tarefas das notas",
+    "addAnother": "Você pode adicioná-lo de novo em outro tamanho ou em várias cópias.",
+    "sizesTitle": "Tamanho na tela inicial",
+    "sizesHint": "Um widget serve para qualquer tamanho: quanto menor, menos mostra. Você pode redimensioná-lo na tela inicial e adicioná-lo várias vezes.",
+    "size": {
+      "tiny": "Mini",
+      "small": "Pequeno",
+      "medium": "Médio",
+      "large": "Grande"
+    }
   }
 }

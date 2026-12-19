@@ -440,3 +440,73 @@ test('data: weather, rates, crypto and news become the lines the widget shows', 
     assert.equal(data.formatDataView(blocks[0], { current: {} }, NOW, 'en'), null);
     assert.equal(data.formatDataView(blocks[1], { rates: {} }, NOW, 'en'), null);
 });
+
+// ─── sizes (mirrored by AiWidgetLayout.kt) ──────────────────────────────────
+
+const layout = require('../.test-build/widgets/widgets/widgetLayout.js');
+
+test('the size class follows the room a widget has', () => {
+    const { layoutSizeFor } = layout;
+    assert.equal(layoutSizeFor(180, 60), 'tiny');
+    assert.equal(layoutSizeFor(320, 80), 'tiny');
+    assert.equal(layoutSizeFor(150, 150), 'small');
+    assert.equal(layoutSizeFor(180, 200), 'small');
+    assert.equal(layoutSizeFor(320, 180), 'medium');
+    assert.equal(layoutSizeFor(150, 400), 'tall');
+    assert.equal(layoutSizeFor(320, 400), 'large');
+    // Not measured yet (0): never tiny.
+    assert.equal(layoutSizeFor(0, 0), 'small');
+});
+
+test('one widget fits every size: tiny shows the main thing, large everything', () => {
+    const { schema: s } = ok({
+        title: 'Day', size: 'large',
+        blocks: [
+            { id: 'h', type: 'header', text: 'My day' },
+            { id: 'next', type: 'events', range: 'next', record: true },
+            { id: 'plan', type: 'agenda', range: 'today', limit: 6 },
+            { id: 'rec', type: 'buttons', buttons: [{ label: 'Record', action: { kind: 'record' } }] },
+        ],
+    });
+    const ids = (size) => layout.planBlocks(s, size).map(p => p.limit ? `${p.block.id}:${p.limit}` : p.block.id);
+    assert.deepEqual(ids('tiny'), ['next']);
+    // 4 rows: the button, then the main thing (3 rows); the title gives way.
+    assert.deepEqual(ids('small'), ['next', 'rec']);
+    assert.deepEqual(ids('medium'), ['h', 'next', 'rec']);
+    assert.deepEqual(ids('large'), ['h', 'next', 'plan:5', 'rec']);
+    assert.deepEqual(ids('tall'), ['h', 'next', 'plan:3', 'rec']);
+});
+
+test('the AI can choose what small sizes show; unknown ids are dropped', () => {
+    const { schema: s, warnings } = ok({
+        title: 'Water', size: 'medium',
+        compact: ['w', 'nope', 'w'],
+        blocks: [
+            { id: 'h', type: 'header', text: 'Water' },
+            { id: 'q', type: 'quote', items: ['Drink'] },
+            { id: 'w', type: 'counter', label: 'glasses', goal: 8 },
+        ],
+    });
+    assert.deepEqual(s.compact, ['w']);
+    assert.equal(warnings.filter(w => w.code === 'unknown_block_id').length, 2);
+    assert.deepEqual(layout.planBlocks(s, 'tiny').map(p => p.block.id), ['w']);
+    assert.deepEqual(layout.planBlocks(s, 'small').map(p => p.block.id), ['w']);
+    assert.deepEqual(layout.planBlocks(s, 'medium').map(p => p.block.id), ['h', 'q', 'w']);
+});
+
+test('saved widgets without compact still plan; a lone list is cut, not dropped', () => {
+    const { schema: s } = ok({ title: 'Tasks', size: 'large', blocks: [{ id: 't', type: 'tasks', limit: 6 }] });
+    assert.equal(s.compact, undefined);
+    assert.deepEqual(layout.planBlocks(s, 'tiny'), [{ block: s.blocks[0], limit: 1 }]);
+    assert.deepEqual(layout.planBlocks(s, 'small'), [{ block: s.blocks[0], limit: 4 }]);
+    assert.deepEqual(layout.planBlocks(s, 'large'), [{ block: s.blocks[0] }]);
+    // A checklist keeps its title row.
+    const { schema: c } = ok({ title: 'x', blocks: [{ id: 'c', type: 'checklist', title: 'Morning', items: ['a', 'b', 'c', 'd', 'e'] }] });
+    assert.deepEqual(layout.planBlocks(c, 'small'), [{ block: c.blocks[0], limit: 3 }]);
+});
+
+test('a countdown label that already says "days" is not repeated', () => {
+    assert.equal(runtime.countdownCaption('days', 'until New Year'), 'days · until New Year');
+    assert.equal(runtime.countdownCaption('days', 'Days until New Year'), 'Days until New Year');
+    assert.equal(runtime.countdownCaption('дней', ''), 'дней');
+});

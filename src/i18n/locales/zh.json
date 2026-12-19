@@ -1684,7 +1684,7 @@
     "empty": "还没有小组件。用文字描述一个：倒计时、习惯打卡、清单、录音到标签的按钮、你的任务、天气……",
     "androidOnly": "主屏幕小组件目前仅支持 Android。",
     "describeTitle": "描述你的小组件",
-    "describePlaceholder": "例如：距离 7 月 1 日假期还有几天，再加一个录音到 #旅行 的按钮",
+    "describePlaceholder": "例如：距离 7 月 1 日休假还有几天",
     "create": "用 AI 创建",
     "aiHint": "AI 仅用于创建。只发送你的描述，绝不发送笔记。",
     "dictate": "听写",
@@ -1717,7 +1717,7 @@
     "onePerLine": "每行一个",
     "templateIncomplete": "请填写上面的字段（日期格式为 YYYY-MM-DD）。",
     "manualTitle": "从主屏幕添加",
-    "manualText": "长按主屏幕空白处，选择“小组件”，找到 Vaulto，把“Vaulto：我的小组件”拖到屏幕上。然后点按它并选择此小组件。",
+    "manualText": "在主屏幕空白处长按，选择“小组件”，找到 Vaulto，把所需尺寸的小组件拖到屏幕上。然后在打开的列表中选择这个小组件。",
     "deleteTitle": "删除此小组件？",
     "deletePlaced": "它在你的主屏幕上，届时会提示选择其他小组件。",
     "deleteText": "你随时可以重新创建。",
@@ -1838,7 +1838,16 @@
     },
     "dataHint": "汇率、天气和新闻通过 Vaulto 服务器获取，应用打开时更新。没有网络时，小组件会显示最近的数值及其时间。",
     "previewNextEvent": "日历中的下一个会议：“25 分钟后”",
-    "previewEvents": "手机日历中的活动会显示在这里",
-    "calendarDenied": "没有日历权限时，小组件只显示笔记中的任务"
+    "previewEvents": "以及手机日历中的会议：它们显示在主屏幕上",
+    "calendarDenied": "没有日历权限时，小组件只显示笔记中的任务",
+    "addAnother": "你可以再次添加它：换一个尺寸，或添加多个副本。",
+    "sizesTitle": "主屏幕上的尺寸",
+    "sizesHint": "同一个小组件适配所有尺寸：越小显示的内容越少。你可以在主屏幕上调整大小，也可以多次添加。",
+    "size": {
+      "tiny": "迷你",
+      "small": "小",
+      "medium": "中",
+      "large": "大"
+    }
   }
 }

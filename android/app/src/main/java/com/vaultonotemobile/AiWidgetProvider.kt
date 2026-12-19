@@ -9,7 +9,9 @@ import android.os.Bundle
 import java.util.Calendar
 
 /**
- * Widgets built in Vaulto (one class per default size; they draw the same).
+ * Widgets built in Vaulto: one class per entry in the launcher's list (2x1, 2x2,
+ * 4x2, 4x4). They draw alike; the layout follows the widget's real size
+ * (AiWidgetLayout), and AiWidgetConfigureActivity picks what each one shows.
  * The system asks for a redraw every 30 minutes, which is enough to move day
  * counts and daily resets along without waking the app.
  */
@@ -27,7 +29,7 @@ open class AiWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
-        // Resized: the counter shows or hides its reset button.
+        // Resized (before Android 12, which picks among the size layouts itself): redraw for the new size class.
         manager.updateAppWidget(appWidgetId, AiWidgetRenderer.render(context, appWidgetId))
     }
 
@@ -36,6 +38,7 @@ open class AiWidgetProvider : AppWidgetProvider() {
     }
 }
 
+class AiWidgetTinyProvider : AiWidgetProvider()
 class AiWidgetSmallProvider : AiWidgetProvider()
 class AiWidgetMediumProvider : AiWidgetProvider()
 class AiWidgetLargeProvider : AiWidgetProvider()

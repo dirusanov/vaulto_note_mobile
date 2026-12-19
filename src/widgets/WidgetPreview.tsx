@@ -8,12 +8,15 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import type { WidgetBlock, WidgetIcon, WidgetSchema } from './widgetSchema';
-import { countdownDays, periodKey, quoteIndex } from './widgetRuntime';
+import { countdownCaption, countdownDays, periodKey, quoteIndex } from './widgetRuntime';
 import type { WidgetSnapshot } from './widgetSnapshot';
 import type { DataView } from './widgetData';
+import { isNarrow, planBlocks, type LayoutSize } from './widgetLayout';
 
-const SIZES: Record<WidgetSchema['size'], { width: number; height: number }> = {
+const SIZES: Record<LayoutSize, { width: number; height: number }> = {
+    tiny: { width: 168, height: 76 },
     small: { width: 168, height: 168 },
+    tall: { width: 168, height: 336 },
     medium: { width: 336, height: 168 },
     large: { width: 336, height: 336 },
 };
@@ -51,12 +54,17 @@ type Props = {
     systemDark: boolean;
     /** Fit into this width (the list shows smaller copies). */
     maxWidth?: number;
+    /** The size drawn (default: the widget's suggested size); content is cut as on the home screen. */
+    size?: LayoutSize;
 };
 
-export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, data, systemDark, maxWidth }) => {
+export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, data, systemDark, maxWidth, size: layoutSize = schema.size }) => {
     const { t, i18n } = useTranslation();
     const palette = paletteOf(schema, systemDark);
-    const size = SIZES[schema.size];
+    const size = SIZES[layoutSize];
+    const tiny = layoutSize === 'tiny';
+    // 2x2 and tall: the counter stacks its buttons under the number (same as the home screen).
+    const stacked = isNarrow(layoutSize) && !tiny;
     const scale = maxWidth && maxWidth < size.width ? maxWidth / size.width : 1;
     const now = new Date();
     const lang = i18n.language || 'en';
@@ -68,7 +76,16 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
     const inPeriod = (block: WidgetBlock & { reset: Parameters<typeof periodKey>[0] }) =>
         (state[`${block.id}:p`] ?? '') === periodKey(block.reset, now);
 
-    const renderBlock = (block: WidgetBlock) => {
+    // One line on a 2x1 widget: the value, then what it is.
+    const tinyValue = (key: string, value: React.ReactNode, caption: string) => (
+        <View key={key} style={[styles.row, { flex: 1 }]}>
+            <Text style={[styles.tinyValue, { color: palette.accent }]} numberOfLines={1}>{value}</Text>
+            <Text style={{ color: palette.secondary, fontSize: 13, marginStart: 8, flex: 1 }} numberOfLines={2}>{caption}</Text>
+        </View>
+    );
+
+    const renderBlock = (block: WidgetBlock, limit?: number) => {
+        const rowsLimit = limit ?? 6;
         switch (block.type) {
             case 'header':
                 return <Text key={block.id} style={[styles.header, { color: palette.text }]} numberOfLines={1}>{block.text}</Text>;
@@ -96,11 +113,12 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 const days = countdownDays(block, now);
                 const today = block.mode === 'until' && days === 0;
                 const unit = t('widgets.native.days', { count: days, defaultValue: 'days' });
+                if (tiny) return tinyValue(block.id, today ? t('widgets.native.today', 'Today') : days, today ? block.label : countdownCaption(unit, block.label));
                 return (
                     <View key={block.id} style={styles.blockGap}>
                         <Text style={[styles.big, { color: palette.accent }]}>{today ? t('widgets.native.today', 'Today') : days}</Text>
                         <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
-                            {today ? block.label : [unit, block.label].filter(Boolean).join(' · ')}
+                            {today ? block.label : countdownCaption(unit, block.label)}
                         </Text>
                     </View>
                 );
@@ -108,9 +126,9 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
             case 'counter': {
                 const value = inPeriod(block) ? stateNumber(block, 'v') : 0;
                 const middle = (
-                    <View style={{ flex: schema.size === 'small' ? undefined : 1, alignItems: 'center' }}>
+                    <View style={{ flex: stacked ? undefined : 1, alignItems: 'center' }}>
                         <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
-                        <Text style={{ color: palette.secondary, fontSize: 13, textAlign: 'center' }} numberOfLines={schema.size === 'small' ? 2 : 1}>{[block.unit, block.label].filter(Boolean).join(' · ')}</Text>
+                        <Text style={{ color: palette.secondary, fontSize: 13, textAlign: 'center' }} numberOfLines={stacked ? 2 : 1}>{[block.unit, block.label].filter(Boolean).join(' · ')}</Text>
                         {!!block.goal && (
                             <View style={[styles.progressTrack, { backgroundColor: `${palette.accent}33`, alignSelf: 'stretch' }]}>
                                 <View style={{ height: 4, borderRadius: 2, backgroundColor: palette.accent, width: `${Math.min(100, Math.max(0, (value / block.goal) * 100))}%` }} />
@@ -119,7 +137,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     </View>
                 );
                 // 2x2 (same as the home screen): number and label across, - and + below.
-                if (schema.size === 'small') {
+                if (stacked) {
                     return (
                         <View key={block.id} style={[styles.blockGap, { flex: 1, justifyContent: 'center' }]}>
                             {middle}
@@ -131,7 +149,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     );
                 }
                 return (
-                    <View key={block.id} style={[styles.row, styles.blockGap]}>
+                    <View key={block.id} style={[styles.row, styles.blockGap, tiny ? { flex: 1 } : null]}>
                         <View style={styles.circle}><MaterialIcons name="remove" size={20} color={palette.accent} /></View>
                         <View style={{ flex: 1, alignItems: 'center' }}>
                             <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
@@ -143,16 +161,21 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                             )}
                         </View>
                         <View style={styles.circle}><MaterialIcons name="add" size={20} color={palette.accent} /></View>
-                        <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />
+                        {!tiny && <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />}
                     </View>
                 );
             }
             case 'checklist': {
                 const mask = inPeriod(block) ? stateNumber(block, 'm') : 0;
+                // Cut short: open items first, in their order.
+                const indexes = block.items.map((_, index) => index);
+                const shown = limit === undefined ? indexes
+                    : [...indexes.filter(i => ((mask >> i) & 1) === 0), ...indexes.filter(i => ((mask >> i) & 1) === 1)].slice(0, limit).sort((a, b) => a - b);
                 return (
                     <View key={block.id}>
-                        {!!block.title && <Text style={[styles.header, { color: palette.text }]} numberOfLines={1}>{block.title}</Text>}
-                        {block.items.map((item, index) => {
+                        {!!block.title && !tiny && <Text style={[styles.header, { color: palette.text }]} numberOfLines={1}>{block.title}</Text>}
+                        {shown.map(index => block.items[index]).map((item, n) => {
+                            const index = shown[n];
                             const done = ((mask >> index) & 1) === 1;
                             return (
                                 <View key={index} style={[styles.row, styles.listRow]}>
@@ -173,7 +196,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
             case 'buttons':
                 return (
                     <View key={block.id} style={[styles.row, { paddingTop: 6 }]}>
-                        {block.buttons.map((button, index) => (
+                        {block.buttons.slice(0, tiny ? 2 : 4).map((button, index) => (
                             <View key={index} style={[styles.button, { backgroundColor: palette.buttonBg }]}>
                                 <MaterialIcons name={ICONS[button.icon ?? 'note']} size={18} color={palette.buttonContent} />
                                 {!!button.label && <Text style={{ color: palette.buttonContent, fontSize: 13, fontWeight: '700', marginStart: 6, flexShrink: 1 }} numberOfLines={1}>{button.label}</Text>}
@@ -195,13 +218,13 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     );
                 }
                 // Calendar events are read by the widget itself on the home screen.
-                const calendarNote = (block.type === 'events' || (block.type === 'agenda' && block.events)) ? (
+                const calendarNote = (block.type === 'events' || (block.type === 'agenda' && block.events)) && !(tiny && block.type === 'agenda' && (data.rows?.length ?? 0) > 0) ? (
                     <View style={[styles.row, styles.listRow]}>
                         <MaterialIcons name="event" size={18} color={palette.accent} />
                         <Text style={{ color: palette.secondary, fontSize: 13, marginStart: 8, flex: 1 }} numberOfLines={2}>
                             {block.type === 'events' && block.range === 'next'
                                 ? t('widgets.previewNextEvent', 'Next meeting from your calendar: "in 25 min"')
-                                : t('widgets.previewEvents', 'Events from your phone calendar appear here')}
+                                : t('widgets.previewEvents', 'Plus meetings from your phone calendar: they show on the home screen')}
                         </Text>
                     </View>
                 ) : null;
@@ -221,7 +244,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 return (
                     <View key={block.id}>
                         {calendarNote}
-                        {rows.slice(0, 6).map((row, index) => (
+                        {rows.slice(0, rowsLimit).map((row, index) => (
                             <View key={index} style={[styles.row, styles.listRow, row.sub ? { paddingStart: 20 } : null]}>
                                 <MaterialIcons name={row.task ? 'radio-button-unchecked' : 'description'} size={18} color={palette.accent} />
                                 {row.at !== undefined && (!row.allDay || row.overdue) && (
@@ -237,6 +260,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
             }
             case 'stat': {
                 const value = snapshot?.blocks[block.id]?.value;
+                if (tiny) return tinyValue(block.id, value ?? '—', block.label);
                 return (
                     <View key={block.id} style={styles.blockGap}>
                         <Text style={[styles.big, { color: palette.accent }]}>{value ?? '—'}</Text>
@@ -264,6 +288,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     );
                 }
                 const time = new Date(view.fetchedAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+                if (tiny && view.value) return tinyValue(block.id, view.value, view.caption || label || '');
                 return (
                     <View key={block.id} style={styles.blockGap}>
                         {view.value ? (
@@ -272,7 +297,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                                 {!!view.caption && <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{view.caption}</Text>}
                             </>
                         ) : !!view.caption && <Text style={[styles.header, { color: palette.text }]} numberOfLines={1}>{view.caption}</Text>}
-                        {view.rows?.map((row, index) => (
+                        {view.rows?.slice(0, limit ?? 5).map((row, index) => (
                             <View key={index} style={[styles.row, styles.listRow]}>
                                 <MaterialIcons name="circle" size={8} color={palette.accent} style={{ marginHorizontal: 6 }} />
                                 <Text style={{ color: palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{row.text}</Text>
@@ -294,6 +319,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     width: size.width,
                     height: size.height,
                     backgroundColor: palette.bg,
+                    ...(tiny ? { paddingTop: 6, paddingBottom: 6, justifyContent: 'center' as const } : null),
                     transform: scale !== 1 ? [{ scale }] : undefined,
                     // Scaled around the top-left corner.
                     marginStart: scale !== 1 ? -(size.width * (1 - scale)) / 2 : 0,
@@ -302,7 +328,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 accessible
                 accessibilityLabel={schema.title}
             >
-                {schema.blocks.map(renderBlock)}
+                {planBlocks(schema, layoutSize).map(planned => renderBlock(planned.block, planned.limit))}
             </View>
         </View>
     );
@@ -322,6 +348,7 @@ const styles = StyleSheet.create({
     clock: { fontSize: 40, lineHeight: 46 },
     big: { fontSize: 34, lineHeight: 40, fontWeight: '700' },
     counter: { fontSize: 30, lineHeight: 36, fontWeight: '700' },
+    tinyValue: { fontSize: 26, lineHeight: 32, fontWeight: '700' },
     row: { flexDirection: 'row', alignItems: 'center' },
     listRow: { minHeight: 30 },
     blockGap: { paddingTop: 2, paddingBottom: 4 },

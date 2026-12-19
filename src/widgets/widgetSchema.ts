@@ -120,6 +120,12 @@ export type WidgetSchema = {
     /** With the app lock on, titles show only when the person allowed it for this widget. */
     titlesWhenLocked?: boolean;
     blocks: WidgetBlock[];
+    /**
+     * Block ids for the small sizes, most important first: a 2x1 widget shows the
+     * first, a 2x2 as many as fit. Optional: without it the blocks are shortened
+     * in their own order (src/widgets/widgetLayout.ts).
+     */
+    compact?: string[];
     /** The part of the request that could not be built, said plainly to the person. */
     unsupported?: string;
 };
@@ -559,6 +565,8 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
     const rawBlocks = blockKey ? root[blockKey] as unknown[] : [];
     const blocks: WidgetBlock[] = [];
     const usedIds = new Set<string>();
+    // The AI's own ids (as written) to the ids kept, for "compact".
+    const idOf = new Map<string, string>();
     rawBlocks.forEach((raw, index) => {
         const path = `blocks.${index}`;
         if (!isObject(raw)) {
@@ -586,6 +594,7 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
             id = `b${n}`;
         }
         usedIds.add(id);
+        if (typeof raw.id === 'string' && !idOf.has(raw.id)) idOf.set(raw.id, id);
         blocks.push({ ...block, id } as WidgetBlock);
     });
 
@@ -598,6 +607,14 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
     const header = blocks.find((block): block is HeaderBlock => block.type === 'header');
     const title = cleanText(root.title ?? root.name, LIMITS.title) || header?.text || '';
     const unsupported = cleanText(root.unsupported, 240);
+    const compact: string[] = [];
+    if (Array.isArray(root.compact)) {
+        root.compact.forEach((value, index) => {
+            const id = typeof value === 'string' ? idOf.get(value) ?? (usedIds.has(value) ? value : undefined) : undefined;
+            if (id && !compact.includes(id) && compact.length < LIMITS.blocks) compact.push(id);
+            else warnings.push({ path: `compact.${index}`, code: 'unknown_block_id' });
+        });
+    }
     const schema: WidgetSchema = {
         v: WIDGET_SCHEMA_VERSION,
         title,
@@ -608,6 +625,7 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
         ...(root.includeProtected === true ? { includeProtected: true } : {}),
         ...(root.titlesWhenLocked === true ? { titlesWhenLocked: true } : {}),
         blocks,
+        ...(compact.length ? { compact } : {}),
         ...(unsupported ? { unsupported } : {}),
     };
     return { ok: true, schema, warnings };

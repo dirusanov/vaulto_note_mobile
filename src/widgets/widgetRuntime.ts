@@ -8,6 +8,10 @@ import type { CountdownBlock, QuoteBlock, ResetPeriod } from './widgetSchema';
 
 const DAY_MS = 86_400_000;
 
+/** "12 days · until New Year", but not "days · days until New Year" when the label says it. */
+export const countdownCaption = (unit: string, label: string): string =>
+    !label ? unit : label.toLocaleLowerCase().includes(unit.toLocaleLowerCase()) ? label : `${unit} · ${label}`;
+
 /** Days since 1970-01-01 of the local calendar date of `date`. */
 export const localEpochDay = (date: Date): number =>
     Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS);

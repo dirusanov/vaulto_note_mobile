@@ -1698,7 +1698,7 @@
     "empty": "No widgets yet. Describe one in words: a countdown, a habit tracker, a checklist, buttons to record into a tag, your tasks, the weather…",
     "androidOnly": "Home-screen widgets work on Android for now.",
     "describeTitle": "Describe your widget",
-    "describePlaceholder": "For example: days until my vacation on 1 July, and a button to record into #travel",
+    "describePlaceholder": "For example: days until my vacation on 1 July",
     "create": "Create with AI",
     "aiHint": "AI is used only to build it. Only your description is sent, never your notes.",
     "dictate": "Dictate",
@@ -1731,7 +1731,7 @@
     "onePerLine": "One per line",
     "templateIncomplete": "Fill in the fields above (dates as YYYY-MM-DD).",
     "manualTitle": "Add it from the home screen",
-    "manualText": "Touch and hold an empty spot on the home screen, choose Widgets, find Vaulto and drag \"Vaulto: my widget\" to the screen. Then tap it and choose this widget.",
+    "manualText": "Touch and hold an empty spot on the home screen, choose Widgets, find Vaulto and drag a widget of the size you want to the screen. Then choose this widget in the list that opens.",
     "deleteTitle": "Delete this widget?",
     "deletePlaced": "It is on your home screen. There it will ask to choose another widget.",
     "deleteText": "You can always create it again.",
@@ -1854,7 +1854,16 @@
     },
     "dataHint": "Rates, weather and news come through the Vaulto server and update while the app is open. Without a connection the widget keeps the last values and their time.",
     "previewNextEvent": "Next meeting from your calendar: \"in 25 min\"",
-    "previewEvents": "Events from your phone calendar appear here",
-    "calendarDenied": "Without calendar access the widget shows only tasks from notes"
+    "previewEvents": "Plus meetings from your phone calendar: they show on the home screen",
+    "calendarDenied": "Without calendar access the widget shows only tasks from notes",
+    "addAnother": "You can add it again in another size, or several copies.",
+    "sizesTitle": "Size on the home screen",
+    "sizesHint": "One widget fits every size: the smaller it is, the less it shows. You can resize it on the home screen and add it several times.",
+    "size": {
+      "tiny": "Mini",
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large"
+    }
   }
 }

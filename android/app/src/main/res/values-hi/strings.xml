@@ -12,10 +12,23 @@
   <string name="transcription_notification_title">नोट को टेक्स्ट में बदला जा रहा है…</string>
   <string name="shortcut_ink_short">हस्तलेख</string>
   <string name="shortcut_ink_long">हाथ से लिखा नोट</string>
-  <string name="aiw_label">Vaulto: मेरा विजेट</string>
-  <string name="aiw_label_small">Vaulto: मेरा विजेट (छोटा)</string>
-  <string name="aiw_label_large">Vaulto: मेरा विजेट (बड़ा)</string>
+  <string name="aiw_label">Vaulto: मेरा विजेट · मध्यम</string>
+  <string name="aiw_label_small">Vaulto: मेरा विजेट · छोटा</string>
+  <string name="aiw_label_large">Vaulto: मेरा विजेट · बड़ा</string>
   <string name="aiw_description">आपके शब्दों में बताया गया विजेट</string>
   <string name="aiw_setup">यह विजेट क्या दिखाए, चुनने के लिए टैप करें</string>
   <string name="aiw_missing">यह विजेट Vaulto में हटा दिया गया है। दूसरा चुनने के लिए टैप करें</string>
+  <string name="aiw_label_tiny">Vaulto: मेरा विजेट · मिनी</string>
+  <string name="aiw_config_title">चुनें कि यह विजेट क्या दिखाए</string>
+  <string name="aiw_config_hint">एक ही विजेट हर साइज़ में फ़िट होता है। प्रीव्यू इसे इसी साइज़ में दिखाता है।</string>
+  <string name="aiw_config_current">अभी दिख रहा है</string>
+  <string name="aiw_config_create">नया विजेट बनाएँ</string>
+  <string name="aiw_config_empty">अभी कोई विजेट नहीं है। Vaulto में बनाएँ: शब्दों में बताएँ या टेम्पलेट चुनें।</string>
+  <string name="aiw_sample_days">दिन छुट्टी तक</string>
+  <string name="aiw_sample_water">गिलास पानी</string>
+  <string name="aiw_sample_today">आज</string>
+  <string name="aiw_sample_row1">टीम कॉल</string>
+  <string name="aiw_sample_row2">टिकट खरीदें</string>
+  <string name="aiw_sample_row3">ड्राफ़्ट पढ़ें</string>
+  <string name="aiw_sample_record">रिकॉर्ड</string>
 </resources>

@@ -147,7 +147,8 @@ export async function isPinSupported(): Promise<boolean> {
 }
 
 /** True when the launcher's dialog was shown (not that it was accepted). */
-export async function pinWidget(id: string, size: WidgetSchema['size']): Promise<boolean> {
+/** Places the widget in one of the launcher's sizes (src/widgets/widgetLayout.ts LAYOUT_SIZES). */
+export async function pinWidget(id: string, size: 'tiny' | WidgetSchema['size']): Promise<boolean> {
     if (!native) return false;
     try {
         return await native.requestPin(id, size);

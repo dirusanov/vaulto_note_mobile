@@ -1700,7 +1700,7 @@
     "empty": "Aucun widget pour l’instant. Décrivez-en un : compte à rebours, suivi d’habitude, checklist, boutons pour enregistrer dans un tag, vos tâches, la météo…",
     "androidOnly": "Les widgets fonctionnent pour l’instant sur Android.",
     "describeTitle": "Décrivez votre widget",
-    "describePlaceholder": "Par exemple : jours avant mes vacances le 1er juillet et un bouton pour enregistrer dans #voyage",
+    "describePlaceholder": "Par exemple : jours avant mes vacances le 1er juillet",
     "create": "Créer avec l’IA",
     "aiHint": "L’IA sert seulement à le créer. Seule votre description est envoyée, jamais vos notes.",
     "dictate": "Dicter",
@@ -1733,7 +1733,7 @@
     "onePerLine": "Un par ligne",
     "templateIncomplete": "Remplissez les champs ci-dessus (dates au format AAAA-MM-JJ).",
     "manualTitle": "Ajoutez-le depuis l’écran d’accueil",
-    "manualText": "Appuyez longuement sur un espace vide de l’écran d’accueil, choisissez Widgets, trouvez Vaulto et faites glisser « Vaulto : mon widget » sur l’écran. Touchez-le ensuite et choisissez ce widget.",
+    "manualText": "Appuyez longuement sur un espace vide de l’écran d’accueil, choisissez Widgets, trouvez Vaulto et faites glisser un widget de la taille voulue. Choisissez ensuite ce widget dans la liste qui s’ouvre.",
     "deleteTitle": "Supprimer ce widget ?",
     "deletePlaced": "Il est sur votre écran d’accueil. Il vous demandera d’en choisir un autre.",
     "deleteText": "Vous pourrez toujours le recréer.",
@@ -1857,7 +1857,16 @@
     },
     "dataHint": "Les cours, la météo et les actualités passent par le serveur Vaulto et se mettent à jour tant que l’app est ouverte. Hors connexion, le widget garde les dernières valeurs et leur heure.",
     "previewNextEvent": "Prochaine réunion de votre calendrier : « dans 25 min »",
-    "previewEvents": "Les événements du calendrier du téléphone apparaîtront ici",
-    "calendarDenied": "Sans accès au calendrier, le widget n’affiche que les tâches des notes"
+    "previewEvents": "Et les réunions de l’agenda du téléphone : elles s’affichent sur l’écran d’accueil",
+    "calendarDenied": "Sans accès au calendrier, le widget n’affiche que les tâches des notes",
+    "addAnother": "Vous pouvez l’ajouter à nouveau dans une autre taille, ou en plusieurs exemplaires.",
+    "sizesTitle": "Taille sur l’écran d’accueil",
+    "sizesHint": "Un même widget s’adapte à toutes les tailles : plus il est petit, moins il affiche. Vous pouvez le redimensionner sur l’écran d’accueil et l’ajouter plusieurs fois.",
+    "size": {
+      "tiny": "Mini",
+      "small": "Petit",
+      "medium": "Moyen",
+      "large": "Grand"
+    }
   }
 }

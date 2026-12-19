@@ -12,10 +12,23 @@
   <string name="transcription_notification_title">Transcrevendo a nota…</string>
   <string name="shortcut_ink_short">À mão</string>
   <string name="shortcut_ink_long">Nota à mão</string>
-  <string name="aiw_label">Vaulto: meu widget</string>
-  <string name="aiw_label_small">Vaulto: meu widget (pequeno)</string>
-  <string name="aiw_label_large">Vaulto: meu widget (grande)</string>
+  <string name="aiw_label">Vaulto: meu widget · médio</string>
+  <string name="aiw_label_small">Vaulto: meu widget · pequeno</string>
+  <string name="aiw_label_large">Vaulto: meu widget · grande</string>
   <string name="aiw_description">Um widget que você descreveu em palavras</string>
   <string name="aiw_setup">Toque para escolher o que este widget mostra</string>
   <string name="aiw_missing">Este widget foi excluído no Vaulto. Toque para escolher outro</string>
+  <string name="aiw_label_tiny">Vaulto: meu widget · mini</string>
+  <string name="aiw_config_title">Escolha o que este widget mostra</string>
+  <string name="aiw_config_hint">Um widget serve para qualquer tamanho. A prévia o mostra neste tamanho.</string>
+  <string name="aiw_config_current">Mostrado agora</string>
+  <string name="aiw_config_create">Criar um novo widget</string>
+  <string name="aiw_config_empty">Ainda não há widgets. Crie um no Vaulto: descreva em palavras ou escolha um modelo.</string>
+  <string name="aiw_sample_days">dias até as férias</string>
+  <string name="aiw_sample_water">copos de água</string>
+  <string name="aiw_sample_today">Hoje</string>
+  <string name="aiw_sample_row1">Chamada da equipe</string>
+  <string name="aiw_sample_row2">Comprar passagens</string>
+  <string name="aiw_sample_row3">Ler o rascunho</string>
+  <string name="aiw_sample_record">Gravar</string>
 </resources>

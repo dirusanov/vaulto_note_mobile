@@ -1693,7 +1693,7 @@
     "empty": "Noch keine Widgets. Beschreibe eines: Countdown, Gewohnheits-Tracker, Checkliste, Aufnahme-Buttons für einen Tag, deine Aufgaben, das Wetter…",
     "androidOnly": "Startbildschirm-Widgets gibt es vorerst nur für Android.",
     "describeTitle": "Beschreibe dein Widget",
-    "describePlaceholder": "Zum Beispiel: Tage bis zum Urlaub am 1. Juli und ein Button für Aufnahmen in #reise",
+    "describePlaceholder": "Zum Beispiel: Tage bis zu meinem Urlaub am 1. Juli",
     "create": "Mit KI erstellen",
     "aiHint": "KI wird nur zum Erstellen genutzt. Gesendet wird nur deine Beschreibung, nie deine Notizen.",
     "dictate": "Diktieren",
@@ -1726,7 +1726,7 @@
     "onePerLine": "Eins pro Zeile",
     "templateIncomplete": "Fülle die Felder oben aus (Datum als JJJJ-MM-TT).",
     "manualTitle": "Über den Startbildschirm hinzufügen",
-    "manualText": "Halte eine freie Stelle auf dem Startbildschirm gedrückt, wähle Widgets, suche Vaulto und ziehe „Vaulto: mein Widget“ auf den Bildschirm. Tippe es dann an und wähle dieses Widget.",
+    "manualText": "Halte eine freie Stelle auf dem Startbildschirm gedrückt, wähle Widgets, suche Vaulto und ziehe ein Widget in der gewünschten Größe auf den Bildschirm. Wähle dann in der Liste, die sich öffnet, dieses Widget.",
     "deleteTitle": "Dieses Widget löschen?",
     "deletePlaced": "Es ist auf deinem Startbildschirm. Dort fragt es dann nach einem anderen Widget.",
     "deleteText": "Du kannst es jederzeit neu erstellen.",
@@ -1849,7 +1849,16 @@
     },
     "dataHint": "Kurse, Wetter und Nachrichten kommen über den Vaulto-Server und werden aktualisiert, solange die App geöffnet ist. Ohne Verbindung zeigt das Widget die letzten Werte mit ihrer Uhrzeit.",
     "previewNextEvent": "Nächster Termin aus deinem Kalender: „in 25 Min.“",
-    "previewEvents": "Hier erscheinen Termine aus dem Kalender des Telefons",
-    "calendarDenied": "Ohne Kalenderzugriff zeigt das Widget nur Aufgaben aus Notizen"
+    "previewEvents": "Dazu Termine aus dem Telefonkalender: Sie erscheinen auf dem Startbildschirm",
+    "calendarDenied": "Ohne Kalenderzugriff zeigt das Widget nur Aufgaben aus Notizen",
+    "addAnother": "Du kannst es noch einmal in einer anderen Größe oder mehrfach hinzufügen.",
+    "sizesTitle": "Größe auf dem Startbildschirm",
+    "sizesHint": "Ein Widget passt in jede Größe: Je kleiner, desto weniger zeigt es. Du kannst die Größe auf dem Startbildschirm ändern und es mehrmals hinzufügen.",
+    "size": {
+      "tiny": "Mini",
+      "small": "Klein",
+      "medium": "Mittel",
+      "large": "Groß"
+    }
   }
 }

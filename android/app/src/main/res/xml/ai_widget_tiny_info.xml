@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One of four entries in the launcher's list; all show the same widgets and adapt to any size
+     (src/widgets/widgetLayout.ts). updatePeriodMillis: day counts and daily resets move on
+     without the app (30 min is the minimum). -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.vaultonotemobile.AiWidgetConfigureActivity"
+    android:description="@string/aiw_description"
+    android:initialLayout="@layout/ai_widget_root"
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:previewLayout="@layout/ai_widget_preview_tiny"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable" />

@@ -12,10 +12,23 @@
   <string name="transcription_notification_title">Расшифровка заметки…</string>
   <string name="shortcut_ink_short">Рукопись</string>
   <string name="shortcut_ink_long">Рукописная заметка</string>
-  <string name="aiw_label">Vaulto: мой виджет</string>
-  <string name="aiw_label_small">Vaulto: мой виджет (маленький)</string>
-  <string name="aiw_label_large">Vaulto: мой виджет (большой)</string>
+  <string name="aiw_label">Vaulto: мой виджет · средний</string>
+  <string name="aiw_label_small">Vaulto: мой виджет · маленький</string>
+  <string name="aiw_label_large">Vaulto: мой виджет · большой</string>
   <string name="aiw_description">Виджет, который вы описали словами</string>
   <string name="aiw_setup">Нажмите, чтобы выбрать, что показывать</string>
   <string name="aiw_missing">Этот виджет удалён в Vaulto. Нажмите, чтобы выбрать другой</string>
+  <string name="aiw_label_tiny">Vaulto: мой виджет · мини</string>
+  <string name="aiw_config_title">Выберите, что показывать</string>
+  <string name="aiw_config_hint">Один виджет подходит под любой размер. В превью он показан в этом размере.</string>
+  <string name="aiw_config_current">Показывается сейчас</string>
+  <string name="aiw_config_create">Создать новый виджет</string>
+  <string name="aiw_config_empty">Виджетов пока нет. Создайте его в Vaulto: опишите словами или выберите шаблон.</string>
+  <string name="aiw_sample_days">дней до отпуска</string>
+  <string name="aiw_sample_water">стаканов воды</string>
+  <string name="aiw_sample_today">Сегодня</string>
+  <string name="aiw_sample_row1">Созвон с командой</string>
+  <string name="aiw_sample_row2">Купить билеты</string>
+  <string name="aiw_sample_row3">Прочитать черновик</string>
+  <string name="aiw_sample_record">Записать</string>
 </resources>

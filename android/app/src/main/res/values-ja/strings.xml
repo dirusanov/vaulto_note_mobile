@@ -12,10 +12,23 @@
   <string name="transcription_notification_title">メモを文字起こし中…</string>
   <string name="shortcut_ink_short">手書き</string>
   <string name="shortcut_ink_long">手書きメモ</string>
-  <string name="aiw_label">Vaulto：マイウィジェット</string>
-  <string name="aiw_label_small">Vaulto：マイウィジェット（小）</string>
-  <string name="aiw_label_large">Vaulto：マイウィジェット（大）</string>
+  <string name="aiw_label">Vaulto：マイウィジェット · 中</string>
+  <string name="aiw_label_small">Vaulto：マイウィジェット · 小</string>
+  <string name="aiw_label_large">Vaulto：マイウィジェット · 大</string>
   <string name="aiw_description">言葉で説明して作ったウィジェット</string>
   <string name="aiw_setup">タップして表示する内容を選択</string>
   <string name="aiw_missing">このウィジェットは Vaulto で削除されました。タップして別のものを選択</string>
+  <string name="aiw_label_tiny">Vaulto：マイウィジェット · ミニ</string>
+  <string name="aiw_config_title">このウィジェットに表示する内容を選択</string>
+  <string name="aiw_config_hint">1つのウィジェットがすべてのサイズに合います。プレビューはこのサイズです。</string>
+  <string name="aiw_config_current">表示中</string>
+  <string name="aiw_config_create">新しいウィジェットを作成</string>
+  <string name="aiw_config_empty">まだウィジェットがありません。Vaulto で作成しましょう：言葉で説明するか、テンプレートを選びます。</string>
+  <string name="aiw_sample_days">日で休暇</string>
+  <string name="aiw_sample_water">杯の水</string>
+  <string name="aiw_sample_today">今日</string>
+  <string name="aiw_sample_row1">チーム通話</string>
+  <string name="aiw_sample_row2">チケットを買う</string>
+  <string name="aiw_sample_row3">下書きを読む</string>
+  <string name="aiw_sample_record">録音</string>
 </resources>

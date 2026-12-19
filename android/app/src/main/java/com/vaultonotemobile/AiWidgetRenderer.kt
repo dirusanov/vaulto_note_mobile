@@ -13,7 +13,9 @@ import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
+import android.util.SizeF
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -39,12 +41,14 @@ object AiWidgetRenderer {
     private const val DAY_MS = 86_400_000L
 
     val PROVIDERS: List<Class<out AiWidgetProvider>> = listOf(
+        AiWidgetTinyProvider::class.java,
         AiWidgetSmallProvider::class.java,
         AiWidgetMediumProvider::class.java,
         AiWidgetLargeProvider::class.java,
     )
 
     fun providerFor(size: String): Class<out AiWidgetProvider> = when (size) {
+        "tiny" -> AiWidgetTinyProvider::class.java
         "small" -> AiWidgetSmallProvider::class.java
         "large" -> AiWidgetLargeProvider::class.java
         else -> AiWidgetMediumProvider::class.java
@@ -94,6 +98,13 @@ object AiWidgetRenderer {
             return target - today
         }
         return maxOf(0L, epochDayOf(y, m, d) - today)
+    }
+
+    /** Same as countdownCaption in widgetRuntime.ts: no "days · days until …". */
+    fun countdownCaption(unit: String, label: String): String = when {
+        label.isEmpty() -> unit
+        label.lowercase().contains(unit.lowercase()) -> label
+        else -> "$unit · $label"
     }
 
     fun periodKey(reset: String, now: Calendar): String = when (reset) {
@@ -246,6 +257,35 @@ object AiWidgetRenderer {
         return root
     }
 
+    /** The size the launcher offered this widget as (its provider), before it reports a real size. */
+    fun providerSize(context: Context, appWidgetId: Int): String? {
+        val name = try {
+            AppWidgetManager.getInstance(context).getAppWidgetInfo(appWidgetId)?.provider?.className
+        } catch (e: RuntimeException) {
+            null
+        } ?: return null
+        return when (name) {
+            AiWidgetTinyProvider::class.java.name -> AiWidgetLayout.TINY
+            AiWidgetSmallProvider::class.java.name -> AiWidgetLayout.SMALL
+            AiWidgetLargeProvider::class.java.name -> AiWidgetLayout.LARGE
+            AiWidgetMediumProvider::class.java.name -> AiWidgetLayout.MEDIUM
+            else -> null
+        }
+    }
+
+    /** Size class from the room the launcher reports (portrait: min width, max height). */
+    fun measuredSize(context: Context, appWidgetId: Int): String? {
+        val options = try {
+            AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
+        } catch (e: RuntimeException) {
+            null
+        } ?: return null
+        val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        if (width <= 0 || height <= 0) return null
+        return AiWidgetLayout.sizeFor(width, height)
+    }
+
     fun render(context: Context, appWidgetId: Int): RemoteViews {
         val strings = Strings(AiWidgetStore.strings(context))
         val schemaId = AiWidgetStore.boundSchema(context, appWidgetId)
@@ -253,14 +293,44 @@ object AiWidgetRenderer {
         val schema = AiWidgetStore.payload(context, schemaId)?.optJSONObject("schema")
             ?: return message(context, strings.get("missing", context.getString(R.string.aiw_missing)), bindLink(context, appWidgetId))
         return try {
-            renderSchema(context, appWidgetId, schemaId, schema, strings)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Android 12+: one layout per size class; the launcher picks the one that fits, also while resizing.
+                RemoteViews(AiWidgetLayout.SIZES.associate { (size, width, height) ->
+                    SizeF(width, height) to renderSchema(context, appWidgetId, schemaId, schema, strings, size)
+                })
+            } else {
+                val size = measuredSize(context, appWidgetId) ?: providerSize(context, appWidgetId) ?: schema.optString("size", "medium")
+                renderSchema(context, appWidgetId, schemaId, schema, strings, size)
+            }
         } catch (e: RuntimeException) {
             // A schema this version cannot draw must not crash the launcher's widget host.
             message(context, strings.get("missing", context.getString(R.string.aiw_missing)), bindLink(context, appWidgetId))
         }
     }
 
-    private fun renderSchema(context: Context, appWidgetId: Int, schemaId: String, schema: JSONObject, strings: Strings): RemoteViews {
+    /** One size of a schema, for the picker's preview in AiWidgetConfigureActivity. Null if it is gone. */
+    fun renderFor(context: Context, appWidgetId: Int, schemaId: String, size: String): RemoteViews? {
+        val schema = AiWidgetStore.payload(context, schemaId)?.optJSONObject("schema") ?: return null
+        return try {
+            renderSchema(context, appWidgetId, schemaId, schema, Strings(AiWidgetStore.strings(context)), size)
+        } catch (e: RuntimeException) {
+            null
+        }
+    }
+
+    /** A 2x1 line: the value, what it is, and at most one round button. */
+    private fun tinyValue(context: Context, value: String, caption: String, theme: Theme, click: PendingIntent?): RemoteViews {
+        val v = RemoteViews(context.packageName, R.layout.ai_widget_tiny)
+        v.setTextViewText(R.id.aiw_value, value)
+        v.setTextViewText(R.id.aiw_caption, caption)
+        if (caption.isEmpty()) v.setViewVisibility(R.id.aiw_caption, View.GONE)
+        v.setTextColor(R.id.aiw_value, theme.accent)
+        v.textColor(R.id.aiw_caption, theme.secondary)
+        if (click != null) v.setOnClickPendingIntent(R.id.aiw_block, click)
+        return v
+    }
+
+    private fun renderSchema(context: Context, appWidgetId: Int, schemaId: String, schema: JSONObject, strings: Strings, size: String): RemoteViews {
         val pkg = context.packageName
         val theme = themeOf(context, schema)
         val root = RemoteViews(pkg, R.layout.ai_widget_root)
@@ -269,23 +339,24 @@ object AiWidgetRenderer {
             root.setInt(R.id.aiw_bg, "setColorFilter", theme.background)
         }
         val now = Calendar.getInstance()
-        // A 2x2 widget has no room for the counter's reset button next to - and +.
-        val minWidth = try {
-            AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        } catch (e: RuntimeException) {
-            0
+        val tiny = size == AiWidgetLayout.TINY
+        // 2x2 and tall: the counter stacks - and + under the number (no room for reset beside them).
+        val narrow = AiWidgetLayout.isNarrow(size) && !tiny
+        if (tiny) {
+            val density = context.resources.displayMetrics.density
+            root.setViewPadding(R.id.aiw_container, (14 * density).toInt(), (4 * density).toInt(), (10 * density).toInt(), (4 * density).toInt())
+            root.setInt(R.id.aiw_container, "setGravity", Gravity.CENTER_VERTICAL)
         }
-        val narrow = minWidth in 1 until 200 || (minWidth == 0 && schema.optString("size") == "small")
         val snapshot = AiWidgetStore.snapshot(context, schemaId)
         val snapshotBlocks = snapshot?.optJSONObject("blocks")
         val dataBlocks = AiWidgetStore.data(context, schemaId)?.optJSONObject("blocks")
         var usesNotes = false
         var calendarUsed = false
         val calendarEvents = mutableListOf<AiWidgetCalendar.Event>()
-        val blocks = schema.optJSONArray("blocks") ?: JSONArray()
-
-        for (i in 0 until minOf(blocks.length(), 6)) {
-            val block = blocks.optJSONObject(i) ?: continue
+        for (planned in AiWidgetLayout.plan(schema, size)) {
+            val block = planned.block
+            // Fewer rows than the block asks for, where the size has no room for all.
+            val cut = planned.limit
             val blockId = block.optString("id")
             when (block.optString("type")) {
                 "header" -> {
@@ -321,13 +392,22 @@ object AiWidgetRenderer {
                     val mode = block.optString("mode", "until")
                     val days = countdownDays(block.optString("date"), mode, block.optString("repeat", "none"), now)
                     val label = block.optString("label")
+                    if (tiny) {
+                        val today = mode == "until" && days == 0L
+                        val unit = strings.plural("days", days, "days")
+                        root.addView(R.id.aiw_container, tinyValue(
+                            context, if (today) strings.get("today", "Today") else days.toString(),
+                            if (today) label else countdownCaption(unit, label), theme, null,
+                        ))
+                        continue
+                    }
                     if (mode == "until" && days == 0L) {
                         v.setTextViewText(R.id.aiw_value, strings.get("today", "Today"))
                         v.setTextViewText(R.id.aiw_caption, label)
                     } else {
                         v.setTextViewText(R.id.aiw_value, days.toString())
                         val unit = strings.plural("days", days, "days")
-                        v.setTextViewText(R.id.aiw_caption, if (label.isEmpty()) unit else "$unit · $label")
+                        v.setTextViewText(R.id.aiw_caption, countdownCaption(unit, label))
                     }
                     v.setTextColor(R.id.aiw_value, theme.accent)
                     v.textColor(R.id.aiw_caption, theme.secondary)
@@ -359,13 +439,13 @@ object AiWidgetRenderer {
                     v.setContentDescription(R.id.aiw_reset, strings.get("reset", "Reset"))
                     v.setOnClickPendingIntent(R.id.aiw_minus, tap(context, appWidgetId, schemaId, blockId, "dec"))
                     v.setOnClickPendingIntent(R.id.aiw_plus, tap(context, appWidgetId, schemaId, blockId, "inc"))
-                    if (narrow) v.setViewVisibility(R.id.aiw_reset, View.GONE)
+                    if (narrow || tiny) v.setViewVisibility(R.id.aiw_reset, View.GONE)
                     else v.setOnClickPendingIntent(R.id.aiw_reset, tap(context, appWidgetId, schemaId, blockId, "reset"))
                     root.addView(R.id.aiw_container, v)
                 }
                 "checklist" -> {
                     val title = block.optString("title")
-                    if (title.isNotEmpty()) {
+                    if (title.isNotEmpty() && !tiny) {
                         val h = RemoteViews(pkg, R.layout.ai_widget_header)
                         h.setTextViewText(R.id.aiw_text, title)
                         h.textColor(R.id.aiw_text, theme.text)
@@ -373,7 +453,11 @@ object AiWidgetRenderer {
                     }
                     val mask = checklistMask(context, schemaId, block, now)
                     val items = block.optJSONArray("items") ?: JSONArray()
-                    for (n in 0 until minOf(items.length(), 8)) {
+                    val all = (0 until minOf(items.length(), 8)).toList()
+                    // Cut short: open items first, kept in their order.
+                    val shown = if (cut == null) all
+                    else (all.filter { (mask shr it) and 1 == 0 } + all.filter { (mask shr it) and 1 == 1 }).take(cut).sorted()
+                    for (n in shown) {
                         val done = (mask shr n) and 1 == 1
                         val row = RemoteViews(pkg, R.layout.ai_widget_row)
                         row.setTextViewText(R.id.aiw_text, items.optString(n))
@@ -401,7 +485,7 @@ object AiWidgetRenderer {
                     val row = RemoteViews(pkg, R.layout.ai_widget_buttons)
                     row.removeAllViews(R.id.aiw_buttons)
                     val buttons = block.optJSONArray("buttons") ?: JSONArray()
-                    for (n in 0 until minOf(buttons.length(), 4)) {
+                    for (n in 0 until minOf(buttons.length(), if (tiny) 2 else 4)) {
                         val button = buttons.optJSONObject(n) ?: continue
                         val b = RemoteViews(pkg, R.layout.ai_widget_button)
                         b.setInt(R.id.aiw_button_bg, "setColorFilter", theme.buttonFill)
@@ -430,7 +514,7 @@ object AiWidgetRenderer {
                         hint(context, root, strings.get(key, "Nothing here yet"), theme, null)
                     } else {
                         val done = AiWidgetStore.doneTasks(context, schemaId, blockId)
-                        for (n in 0 until minOf(rows.length(), 8)) {
+                        for (n in 0 until minOf(rows.length(), cut ?: 8)) {
                             val item = rows.optJSONObject(n) ?: continue
                             root.addView(R.id.aiw_container, taskOrNoteRow(context, appWidgetId, schemaId, blockId, n, item, done, theme, strings, now))
                         }
@@ -442,7 +526,7 @@ object AiWidgetRenderer {
                     // The calendar is read live; only the plan's tasks come from the app's snapshot.
                     if (type == "agenda") usesNotes = true
                     val range = block.optString("range", "today")
-                    val limit = block.optInt("limit", 5).coerceIn(1, 6)
+                    val limit = minOf(block.optInt("limit", 5).coerceIn(1, 6), cut ?: 6)
                     val data = snapshotBlocks?.optJSONObject(blockId)
                     val locked = data?.optBoolean("locked") == true
                     val showEvents = type == "events" || block.optBoolean("events", true)
@@ -458,7 +542,31 @@ object AiWidgetRenderer {
                     val record = type == "events" && block.optBoolean("record", true)
                     val meetingTag = strings.get("meetingTag", "meeting")
 
-                    if (range == "next") {
+                    if (range == "next" && tiny) {
+                        val next = events?.firstOrNull { !it.allDay } ?: events?.firstOrNull()
+                        val v = when {
+                            events == null -> tinyValue(context, "—", strings.get("calendarOff", "Allow calendar access in Vaulto"), theme, openLink(context, "vaultonote://widgets"))
+                            next == null -> tinyValue(context, "—", strings.get("noEvents", "No meetings ahead"), theme, null)
+                            else -> {
+                                val whenText = eventTime(context, strings, now, next, true)
+                                tinyValue(
+                                    context, untilText(context, strings, nowMs, next),
+                                    if (locked) whenText else listOf(whenText, next.title).filter { it.isNotEmpty() }.joinToString(" · "),
+                                    theme, AiWidgetCalendar.openEvent(context, next),
+                                ).also { row ->
+                                    // The main button stays: record this meeting.
+                                    if (record) {
+                                        row.setViewVisibility(R.id.aiw_action, View.VISIBLE)
+                                        row.setImageViewResource(R.id.aiw_action, R.drawable.ic_widget_mic)
+                                        row.setInt(R.id.aiw_action, "setColorFilter", theme.accent)
+                                        row.setContentDescription(R.id.aiw_action, strings.get("recordMeeting", "Record meeting"))
+                                        row.setOnClickPendingIntent(R.id.aiw_action, recordLink(context, meetingTag, if (locked) "" else next.title))
+                                    }
+                                }
+                            }
+                        }
+                        root.addView(R.id.aiw_container, v)
+                    } else if (range == "next") {
                         val next = events?.firstOrNull { !it.allDay } ?: events?.firstOrNull()
                         val v = RemoteViews(pkg, R.layout.ai_widget_big)
                         v.setTextColor(R.id.aiw_value, theme.accent)
@@ -552,8 +660,13 @@ object AiWidgetRenderer {
                 }
                 "stat" -> {
                     usesNotes = true
-                    val v = RemoteViews(pkg, R.layout.ai_widget_big)
                     val data = snapshotBlocks?.optJSONObject(blockId)
+                    if (tiny) {
+                        val value = if (data != null && data.has("value")) data.optString("value") else "—"
+                        root.addView(R.id.aiw_container, tinyValue(context, value, block.optString("label"), theme, openLink(context, "vaultonote://home")))
+                        continue
+                    }
+                    val v = RemoteViews(pkg, R.layout.ai_widget_big)
                     v.setTextViewText(R.id.aiw_value, if (data != null && data.has("value")) data.optString("value") else "—")
                     v.setTextViewText(R.id.aiw_caption, block.optString("label"))
                     v.setTextColor(R.id.aiw_value, theme.accent)
@@ -581,6 +694,8 @@ object AiWidgetRenderer {
                         v.textColor(R.id.aiw_caption, theme.secondary)
                         v.setOnClickPendingIntent(R.id.aiw_block, open)
                         root.addView(R.id.aiw_container, v)
+                    } else if (tiny && view.has("value")) {
+                        root.addView(R.id.aiw_container, tinyValue(context, view.optString("value"), view.optString("caption").ifEmpty { label }, theme, open))
                     } else {
                         if (view.has("value")) {
                             val v = RemoteViews(pkg, R.layout.ai_widget_big)
@@ -597,7 +712,7 @@ object AiWidgetRenderer {
                             root.addView(R.id.aiw_container, h)
                         }
                         if (rows != null) {
-                            for (n in 0 until minOf(rows.length(), 5)) {
+                            for (n in 0 until minOf(rows.length(), cut ?: 5)) {
                                 val item = rows.optJSONObject(n) ?: continue
                                 val row = RemoteViews(pkg, R.layout.ai_widget_row)
                                 row.setTextViewText(R.id.aiw_text, item.optString("text"))
@@ -611,7 +726,7 @@ object AiWidgetRenderer {
                         }
                         // Always the time of the values shown: without network they get older, not wrong.
                         val fetchedAt = view.optLong("fetchedAt", 0L)
-                        if (fetchedAt > 0L) {
+                        if (fetchedAt > 0L && !tiny) {
                             val footer = RemoteViews(pkg, R.layout.ai_widget_footer)
                             val text = listOf(view.optString("attribution"), timeText(context, now, fetchedAt)).filter { it.isNotEmpty() }.joinToString(" · ")
                             footer.setTextViewText(R.id.aiw_text, text)
@@ -627,7 +742,7 @@ object AiWidgetRenderer {
 
         // Note data is only as fresh as the last time the app was open: say when that was.
         val updatedAt = snapshot?.optLong("updatedAt", 0L) ?: 0L
-        if (usesNotes && updatedAt > 0L) {
+        if (usesNotes && updatedAt > 0L && !tiny) {
             val footer = RemoteViews(pkg, R.layout.ai_widget_footer)
             footer.setTextViewText(R.id.aiw_text, strings.get("updated", "Updated {time}").replace("{time}", timeText(context, now, updatedAt)))
             footer.textColor(R.id.aiw_text, theme.secondary)

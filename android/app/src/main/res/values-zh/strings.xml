@@ -12,10 +12,23 @@
   <string name="transcription_notification_title">正在转写笔记…</string>
   <string name="shortcut_ink_short">手写</string>
   <string name="shortcut_ink_long">手写笔记</string>
-  <string name="aiw_label">Vaulto：我的小组件</string>
-  <string name="aiw_label_small">Vaulto：我的小组件（小）</string>
-  <string name="aiw_label_large">Vaulto：我的小组件（大）</string>
+  <string name="aiw_label">Vaulto：我的小组件 · 中</string>
+  <string name="aiw_label_small">Vaulto：我的小组件 · 小</string>
+  <string name="aiw_label_large">Vaulto：我的小组件 · 大</string>
   <string name="aiw_description">用文字描述生成的小组件</string>
   <string name="aiw_setup">点按以选择此小组件显示的内容</string>
   <string name="aiw_missing">此小组件已在 Vaulto 中删除。点按选择其他小组件</string>
+  <string name="aiw_label_tiny">Vaulto：我的小组件 · 迷你</string>
+  <string name="aiw_config_title">选择此小组件显示的内容</string>
+  <string name="aiw_config_hint">同一个小组件适配所有尺寸。预览按此尺寸显示。</string>
+  <string name="aiw_config_current">当前显示</string>
+  <string name="aiw_config_create">创建新的小组件</string>
+  <string name="aiw_config_empty">还没有小组件。在 Vaulto 中创建：用文字描述或选择模板。</string>
+  <string name="aiw_sample_days">天后休假</string>
+  <string name="aiw_sample_water">杯水</string>
+  <string name="aiw_sample_today">今天</string>
+  <string name="aiw_sample_row1">团队电话会</string>
+  <string name="aiw_sample_row2">买票</string>
+  <string name="aiw_sample_row3">阅读草稿</string>
+  <string name="aiw_sample_record">录音</string>
 </resources>

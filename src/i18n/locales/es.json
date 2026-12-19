@@ -1700,7 +1700,7 @@
     "empty": "Aún no hay widgets. Describe uno con palabras: una cuenta atrás, un registro de hábitos, una lista, botones para grabar en una etiqueta, tus tareas, el tiempo…",
     "androidOnly": "Por ahora los widgets funcionan solo en Android.",
     "describeTitle": "Describe tu widget",
-    "describePlaceholder": "Por ejemplo: días hasta mis vacaciones el 1 de julio y un botón para grabar en #viajes",
+    "describePlaceholder": "Por ejemplo: días hasta mis vacaciones el 1 de julio",
     "create": "Crear con IA",
     "aiHint": "La IA solo se usa para crearlo. Solo se envía tu descripción, nunca tus notas.",
     "dictate": "Dictar",
@@ -1733,7 +1733,7 @@
     "onePerLine": "Uno por línea",
     "templateIncomplete": "Rellena los campos de arriba (fechas como AAAA-MM-DD).",
     "manualTitle": "Añádelo desde la pantalla de inicio",
-    "manualText": "Mantén pulsado un espacio vacío de la pantalla de inicio, elige Widgets, busca Vaulto y arrastra «Vaulto: mi widget» a la pantalla. Luego tócalo y elige este widget.",
+    "manualText": "Mantén pulsado un espacio vacío de la pantalla de inicio, elige Widgets, busca Vaulto y arrastra un widget del tamaño que quieras. Después elige este widget en la lista que se abre.",
     "deleteTitle": "¿Eliminar este widget?",
     "deletePlaced": "Está en tu pantalla de inicio. Allí pedirá elegir otro widget.",
     "deleteText": "Siempre puedes volver a crearlo.",
@@ -1856,7 +1856,16 @@
     },
     "dataHint": "Las cotizaciones, el tiempo y las noticias llegan a través del servidor de Vaulto y se actualizan mientras la app está abierta. Sin conexión, el widget conserva los últimos valores y su hora.",
     "previewNextEvent": "Próxima reunión de tu calendario: «en 25 min»",
-    "previewEvents": "Aquí aparecerán los eventos del calendario del teléfono",
-    "calendarDenied": "Sin acceso al calendario, el widget solo muestra tareas de las notas"
+    "previewEvents": "Y las reuniones del calendario del teléfono: aparecen en la pantalla de inicio",
+    "calendarDenied": "Sin acceso al calendario, el widget solo muestra tareas de las notas",
+    "addAnother": "Puedes añadirlo otra vez en otro tamaño o varias copias.",
+    "sizesTitle": "Tamaño en la pantalla de inicio",
+    "sizesHint": "Un widget sirve para cualquier tamaño: cuanto más pequeño, menos muestra. Puedes cambiar su tamaño en la pantalla de inicio y añadirlo varias veces.",
+    "size": {
+      "tiny": "Mini",
+      "small": "Pequeño",
+      "medium": "Mediano",
+      "large": "Grande"
+    }
   }
 }

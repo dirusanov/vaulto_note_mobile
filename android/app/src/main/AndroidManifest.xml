@@ -106,7 +106,29 @@
           android:name="android.appwidget.provider"
           android:resource="@xml/vaulto_widget_info"/>
     </receiver>
-    <!-- Widgets people describe in words (src/widgets): one per default size, drawn alike. -->
+    <!-- Widgets people describe in words (src/widgets): four entries in the launcher's list (2x1, 2x2,
+         4x2, 4x4), drawn alike and adapting to any size; adding one asks which widget it shows. -->
+    <activity
+        android:name=".AiWidgetConfigureActivity"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:label="@string/aiw_config_title"
+        android:theme="@style/AppTheme">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+      </intent-filter>
+    </activity>
+    <receiver
+        android:name=".AiWidgetTinyProvider"
+        android:exported="false"
+        android:label="@string/aiw_label_tiny">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/ai_widget_tiny_info"/>
+    </receiver>
     <receiver
         android:name=".AiWidgetSmallProvider"
         android:exported="false"
