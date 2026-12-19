@@ -12,4 +12,10 @@
   <string name="transcription_notification_title">Расшифровка заметки…</string>
   <string name="shortcut_ink_short">Рукопись</string>
   <string name="shortcut_ink_long">Рукописная заметка</string>
+  <string name="aiw_label">Vaulto: мой виджет</string>
+  <string name="aiw_label_small">Vaulto: мой виджет (маленький)</string>
+  <string name="aiw_label_large">Vaulto: мой виджет (большой)</string>
+  <string name="aiw_description">Виджет, который вы описали словами</string>
+  <string name="aiw_setup">Нажмите, чтобы выбрать, что показывать</string>
+  <string name="aiw_missing">Этот виджет удалён в Vaulto. Нажмите, чтобы выбрать другой</string>
 </resources>

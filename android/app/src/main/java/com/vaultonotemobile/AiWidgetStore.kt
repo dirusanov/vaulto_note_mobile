@@ -1,0 +1,181 @@
+package com.vaultonotemobile
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Widgets people built in Vaulto, kept where the home screen can draw them
+ * without the app running: the schema (validated in JS, see
+ * src/widgets/widgetSchema.ts), which placed widget shows which schema, the
+ * state of counters/checklists changed by taps, and the snapshot of note data
+ * the app wrote while unlocked. Nothing here needs the network, an account or
+ * AI: a widget keeps working once it is saved.
+ */
+object AiWidgetStore {
+    private const val PREFS = "vaulto_ai_widgets"
+    private const val WIDGET = "w:"
+    private const val BINDING = "b:"
+    private const val STATE = "s:"
+    private const val SNAPSHOT = "n:"
+    private const val STRINGS = "strings"
+    private const val PENDING_PIN = "pending_pin"
+    private const val PENDING_PIN_AT = "pending_pin_at"
+    private const val PENDING_PIN_MS = 120_000L
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun parse(raw: String?): JSONObject? {
+        if (raw == null) return null
+        return try {
+            JSONObject(raw)
+        } catch (e: JSONException) {
+            null
+        }
+    }
+
+    // ─── schemas ──────────────────────────────────────────────────────────
+
+    fun payload(context: Context, schemaId: String): JSONObject? =
+        parse(prefs(context).getString(WIDGET + schemaId, null))
+
+    fun rawPayload(context: Context, schemaId: String): String? =
+        prefs(context).getString(WIDGET + schemaId, null)
+
+    fun savePayload(context: Context, schemaId: String, payload: String) {
+        prefs(context).edit().putString(WIDGET + schemaId, payload).apply()
+    }
+
+    fun schemaIds(context: Context): List<String> =
+        prefs(context).all.keys.filter { it.startsWith(WIDGET) }.map { it.substring(WIDGET.length) }
+
+    /** Forgets the schema, its state and snapshot. Placed widgets then ask to pick another. */
+    fun deleteWidget(context: Context, schemaId: String) {
+        val p = prefs(context)
+        val editor = p.edit()
+        editor.remove(WIDGET + schemaId)
+        editor.remove(SNAPSHOT + schemaId)
+        val statePrefix = "$STATE$schemaId:"
+        p.all.keys.filter { it.startsWith(statePrefix) }.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    // ─── placed widgets ───────────────────────────────────────────────────
+
+    fun bind(context: Context, appWidgetId: Int, schemaId: String) {
+        prefs(context).edit().putString(BINDING + appWidgetId, schemaId).apply()
+    }
+
+    fun boundSchema(context: Context, appWidgetId: Int): String? =
+        prefs(context).getString(BINDING + appWidgetId, null)
+
+    fun unbind(context: Context, appWidgetId: Int) {
+        prefs(context).edit().remove(BINDING + appWidgetId).apply()
+    }
+
+    fun bindings(context: Context): Map<Int, String> {
+        val result = HashMap<Int, String>()
+        prefs(context).all.forEach { (key, value) ->
+            if (key.startsWith(BINDING) && value is String) {
+                key.substring(BINDING.length).toIntOrNull()?.let { result[it] = value }
+            }
+        }
+        return result
+    }
+
+    /** The schema the next placed widget should show, while the pin dialog is open. */
+    fun setPendingPin(context: Context, schemaId: String) {
+        prefs(context).edit()
+            .putString(PENDING_PIN, schemaId)
+            .putLong(PENDING_PIN_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun takePendingPin(context: Context): String? {
+        val p = prefs(context)
+        val schemaId = p.getString(PENDING_PIN, null) ?: return null
+        val at = p.getLong(PENDING_PIN_AT, 0L)
+        p.edit().remove(PENDING_PIN).remove(PENDING_PIN_AT).apply()
+        return if (System.currentTimeMillis() - at in 0..PENDING_PIN_MS) schemaId else null
+    }
+
+    fun clearPendingPin(context: Context) {
+        prefs(context).edit().remove(PENDING_PIN).remove(PENDING_PIN_AT).apply()
+    }
+
+    // ─── tap state (counters, checklists, phrases, web values) ────────────
+
+    private fun stateKey(schemaId: String, blockId: String, key: String) = "$STATE$schemaId:$blockId:$key"
+
+    fun stateInt(context: Context, schemaId: String, blockId: String, key: String, fallback: Int): Int =
+        try {
+            prefs(context).getInt(stateKey(schemaId, blockId, key), fallback)
+        } catch (e: ClassCastException) {
+            fallback
+        }
+
+    fun stateString(context: Context, schemaId: String, blockId: String, key: String): String? =
+        try {
+            prefs(context).getString(stateKey(schemaId, blockId, key), null)
+        } catch (e: ClassCastException) {
+            null
+        }
+
+    fun stateLong(context: Context, schemaId: String, blockId: String, key: String): Long =
+        try {
+            prefs(context).getLong(stateKey(schemaId, blockId, key), 0L)
+        } catch (e: ClassCastException) {
+            0L
+        }
+
+    fun putState(context: Context, schemaId: String, blockId: String, ints: Map<String, Int>, strings: Map<String, String?> = emptyMap()) {
+        val editor = prefs(context).edit()
+        ints.forEach { (key, value) -> editor.putInt(stateKey(schemaId, blockId, key), value) }
+        strings.forEach { (key, value) ->
+            if (value == null) editor.remove(stateKey(schemaId, blockId, key))
+            else editor.putString(stateKey(schemaId, blockId, key), value)
+        }
+        editor.apply()
+    }
+
+    fun putStateLong(context: Context, schemaId: String, blockId: String, key: String, value: Long) {
+        prefs(context).edit().putLong(stateKey(schemaId, blockId, key), value).apply()
+    }
+
+    /** State of all blocks of one schema, for the in-app preview. */
+    fun stateOf(context: Context, schemaId: String): JSONObject {
+        val result = JSONObject()
+        val prefix = "$STATE$schemaId:"
+        prefs(context).all.forEach { (key, value) ->
+            if (key.startsWith(prefix)) result.put(key.substring(prefix.length), value)
+        }
+        return result
+    }
+
+    // ─── note snapshot and strings ────────────────────────────────────────
+
+    fun snapshot(context: Context, schemaId: String): JSONObject? =
+        parse(prefs(context).getString(SNAPSHOT + schemaId, null))
+
+    fun saveSnapshot(context: Context, schemaId: String, snapshot: String?) {
+        val editor = prefs(context).edit()
+        if (snapshot == null) editor.remove(SNAPSHOT + schemaId) else editor.putString(SNAPSHOT + schemaId, snapshot)
+        editor.apply()
+    }
+
+    /** Sign-out, encryption reset: no note text may stay on the home screen. */
+    fun clearSnapshots(context: Context) {
+        val p = prefs(context)
+        val editor = p.edit()
+        p.all.keys.filter { it.startsWith(SNAPSHOT) }.forEach { editor.remove(it) }
+        editor.commit()
+    }
+
+    fun strings(context: Context): JSONObject = parse(prefs(context).getString(STRINGS, null)) ?: JSONObject()
+
+    fun saveStrings(context: Context, strings: String) {
+        prefs(context).edit().putString(STRINGS, strings).apply()
+    }
+}

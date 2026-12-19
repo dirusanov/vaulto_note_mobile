@@ -9,4 +9,5 @@
   <color name="widget_primary">#0066FF</color>
   <color name="widget_secondary">#EEF4FF</color>
   <color name="widget_icon">#0066FF</color>
+  <color name="widget_text_secondary">#66707A</color>
 </resources>

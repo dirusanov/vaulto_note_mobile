@@ -20,6 +20,7 @@ class AudioTranscodePackage : ReactPackage {
             KdfModule(reactContext),
             ThemePreferenceModule(reactContext),
             TranscriptionForegroundModule(reactContext),
+            AiWidgetsModule(reactContext),
         )
     }
 

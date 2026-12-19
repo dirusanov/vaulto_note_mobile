@@ -12,4 +12,10 @@
   <string name="transcription_notification_title">メモを文字起こし中…</string>
   <string name="shortcut_ink_short">手書き</string>
   <string name="shortcut_ink_long">手書きメモ</string>
+  <string name="aiw_label">Vaulto：マイウィジェット</string>
+  <string name="aiw_label_small">Vaulto：マイウィジェット（小）</string>
+  <string name="aiw_label_large">Vaulto：マイウィジェット（大）</string>
+  <string name="aiw_description">言葉で説明して作ったウィジェット</string>
+  <string name="aiw_setup">タップして表示する内容を選択</string>
+  <string name="aiw_missing">このウィジェットは Vaulto で削除されました。タップして別のものを選択</string>
 </resources>

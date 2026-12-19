@@ -1,0 +1,492 @@
+package com.vaultonotemobile
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.icu.text.PluralRules
+import android.icu.util.ULocale
+import android.net.Uri
+import android.os.Build
+import android.text.format.DateFormat
+import android.util.TypedValue
+import android.view.View
+import android.widget.RemoteViews
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Draws a widget schema (src/widgets/widgetSchema.ts) with RemoteViews: each
+ * block is a small layout added to a vertical container. Only a fixed set of
+ * views and actions exists here, so whatever the AI wrote, the result is
+ * one of these blocks or nothing. Day counts, periods and phrase rotation
+ * mirror src/widgets/widgetRuntime.ts (pinned by tests/widgetSchema.test.cjs).
+ */
+object AiWidgetRenderer {
+    const val ACTION_TAP = "com.vaultonotemobile.AI_WIDGET_TAP"
+    const val ACTION_PINNED = "com.vaultonotemobile.AI_WIDGET_PINNED"
+    const val EXTRA_SCHEMA = "schemaId"
+    const val EXTRA_BLOCK = "blockId"
+    const val EXTRA_OP = "op"
+
+    private const val DAY_MS = 86_400_000L
+
+    val PROVIDERS: List<Class<out AiWidgetProvider>> = listOf(
+        AiWidgetSmallProvider::class.java,
+        AiWidgetMediumProvider::class.java,
+        AiWidgetLargeProvider::class.java,
+    )
+
+    fun providerFor(size: String): Class<out AiWidgetProvider> = when (size) {
+        "small" -> AiWidgetSmallProvider::class.java
+        "large" -> AiWidgetLargeProvider::class.java
+        else -> AiWidgetMediumProvider::class.java
+    }
+
+    fun allWidgetIds(context: Context): IntArray {
+        val manager = AppWidgetManager.getInstance(context)
+        return PROVIDERS.flatMap { manager.getAppWidgetIds(ComponentName(context, it)).toList() }.toIntArray()
+    }
+
+    /** Redraws the placed widgets showing `schemaId`, or all of them. */
+    fun refresh(context: Context, schemaId: String? = null) {
+        val manager = AppWidgetManager.getInstance(context)
+        allWidgetIds(context).forEach { id ->
+            if (schemaId == null || AiWidgetStore.boundSchema(context, id) == schemaId) {
+                manager.updateAppWidget(id, render(context, id))
+            }
+        }
+    }
+
+    // ─── time helpers (same results as widgetRuntime.ts) ──────────────────
+
+    fun epochDayOf(year: Int, month: Int, day: Int): Long {
+        val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        utc.clear()
+        utc.set(year, month - 1, day)
+        return Math.floorDiv(utc.timeInMillis, DAY_MS)
+    }
+
+    fun localEpochDay(now: Calendar): Long =
+        epochDayOf(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH))
+
+    private fun isLeap(year: Int) = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+
+    /** Days left until the date (or passed since it); never negative. */
+    fun countdownDays(date: String, mode: String, repeat: String, now: Calendar): Long {
+        val parts = date.split("-").mapNotNull { it.toIntOrNull() }
+        if (parts.size != 3) return 0
+        val (y, m, d) = parts
+        val today = localEpochDay(now)
+        if (mode == "since") return maxOf(0L, today - epochDayOf(y, m, d))
+        if (repeat == "yearly") {
+            val year = now.get(Calendar.YEAR)
+            fun dayIn(yy: Int) = if (m == 2 && d == 29 && !isLeap(yy)) 28 else d
+            var target = epochDayOf(year, m, dayIn(year))
+            if (target < today) target = epochDayOf(year + 1, m, dayIn(year + 1))
+            return target - today
+        }
+        return maxOf(0L, epochDayOf(y, m, d) - today)
+    }
+
+    fun periodKey(reset: String, now: Calendar): String = when (reset) {
+        "daily" -> String.format(Locale.US, "d%04d-%02d-%02d", now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH))
+        "weekly" -> "w" + Math.floorDiv(localEpochDay(now) + 3, 7L)
+        "monthly" -> String.format(Locale.US, "m%04d-%02d", now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1)
+        else -> ""
+    }
+
+    /** Counter value in the current period: a new day/week/month starts from 0. */
+    fun counterValue(context: Context, schemaId: String, block: JSONObject, now: Calendar): Int {
+        val id = block.optString("id")
+        val period = periodKey(block.optString("reset", "never"), now)
+        val stored = AiWidgetStore.stateString(context, schemaId, id, "p") ?: ""
+        return if (stored == period) AiWidgetStore.stateInt(context, schemaId, id, "v", 0) else 0
+    }
+
+    fun checklistMask(context: Context, schemaId: String, block: JSONObject, now: Calendar): Int {
+        val id = block.optString("id")
+        val period = periodKey(block.optString("reset", "never"), now)
+        val stored = AiWidgetStore.stateString(context, schemaId, id, "p") ?: ""
+        return if (stored == period) AiWidgetStore.stateInt(context, schemaId, id, "m", 0) else 0
+    }
+
+    // ─── theme ────────────────────────────────────────────────────────────
+
+    private class Theme(
+        /** null: the drawable's own colour, which follows the system light/dark theme. */
+        val background: Int?,
+        val text: Int?,
+        val secondary: Int?,
+        val accent: Int,
+        val buttonFill: Int,
+        val buttonAlpha: Int,
+        val buttonContent: Int,
+    )
+
+    private fun parseColor(value: String?, fallback: Int): Int = try {
+        if (value != null && value.matches(Regex("^#[0-9A-Fa-f]{6}$"))) Color.parseColor(value) else fallback
+    } catch (e: IllegalArgumentException) {
+        fallback
+    }
+
+    private fun isDarkColor(color: Int): Boolean {
+        val luminance = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255
+        return luminance < 0.6
+    }
+
+    private fun withAlpha(color: Int, alpha: Int) = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun themeOf(context: Context, schema: JSONObject): Theme {
+        val accent = parseColor(schema.optString("accent"), Color.parseColor("#3D8BFF"))
+        return when (schema.optString("background", "auto")) {
+            "light" -> Theme(Color.WHITE, Color.parseColor("#1A1A1A"), Color.parseColor("#66707A"), accent, accent, 0x2E, accent)
+            "dark" -> Theme(Color.parseColor("#181B1F"), Color.parseColor("#ECEEF1"), Color.parseColor("#9AA3AD"), accent, accent, 0x40, accent)
+            "accent" -> {
+                val on = if (isDarkColor(accent)) Color.WHITE else Color.parseColor("#1A1A1A")
+                Theme(accent, on, withAlpha(on, 0xCC), on, on, 0x33, on)
+            }
+            else -> {
+                val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                Theme(null, null, null, accent, accent, if (night) 0x40 else 0x2E, accent)
+            }
+        }
+    }
+
+    private fun RemoteViews.textColor(id: Int, color: Int?) {
+        if (color != null) setTextColor(id, color)
+    }
+
+    // ─── strings handed over by the app (in its language) ─────────────────
+
+    private class Strings(val json: JSONObject) {
+        fun get(key: String, fallback: String): String = json.optString(key, "").ifEmpty { fallback }
+
+        fun plural(key: String, n: Long, fallback: String): String {
+            val forms = json.optJSONObject(key) ?: return fallback
+            val keyword = try {
+                PluralRules.forLocale(ULocale.forLanguageTag(json.optString("lang", "en"))).select(n.toDouble())
+            } catch (e: RuntimeException) {
+                "other"
+            }
+            return forms.optString(keyword, "").ifEmpty { forms.optString("other", fallback) }
+        }
+    }
+
+    // ─── intents ──────────────────────────────────────────────────────────
+
+    private fun immutable() = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+
+    fun openLink(context: Context, href: String): PendingIntent {
+        val uri = Uri.parse(href)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            if (uri.scheme == "vaultonote") {
+                setPackage(context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            } else {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return PendingIntent.getActivity(context, 0, intent, immutable())
+    }
+
+    /** Another app by package: its launcher screen, or its Play page when it is not installed. */
+    private fun openApp(context: Context, packageName: String): PendingIntent {
+        val launch = try {
+            context.packageManager.getLaunchIntentForPackage(packageName)
+        } catch (e: RuntimeException) {
+            null
+        }
+        if (launch == null) return openLink(context, "https://play.google.com/store/apps/details?id=$packageName")
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // A distinct data URI keeps one PendingIntent per app (extras do not count).
+        launch.data = Uri.parse("vaultowidget://app/$packageName")
+        return PendingIntent.getActivity(context, 0, launch, immutable())
+    }
+
+    private fun actionIntent(context: Context, action: JSONObject?): PendingIntent? {
+        if (action == null) return null
+        return when (action.optString("kind")) {
+            "app" -> action.optString("package").takeIf { it.isNotEmpty() }?.let { openApp(context, it) }
+            else -> action.optString("href").takeIf { it.startsWith("vaultonote://") || it.startsWith("https://") || it.startsWith("http://") }
+                ?.let { openLink(context, it) }
+        }
+    }
+
+    private fun tap(context: Context, appWidgetId: Int, schemaId: String, blockId: String, op: String): PendingIntent {
+        val intent = Intent(context, AiWidgetActionReceiver::class.java).apply {
+            action = ACTION_TAP
+            data = Uri.parse("vaultowidget://tap/$appWidgetId/${Uri.encode(blockId)}/${Uri.encode(op)}")
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(EXTRA_SCHEMA, schemaId)
+            putExtra(EXTRA_BLOCK, blockId)
+            putExtra(EXTRA_OP, op)
+        }
+        return PendingIntent.getBroadcast(context, 0, intent, immutable())
+    }
+
+    private fun bindLink(context: Context, appWidgetId: Int) = openLink(context, "vaultonote://widgets/bind/$appWidgetId")
+
+    // ─── rendering ────────────────────────────────────────────────────────
+
+    private fun message(context: Context, text: String, click: PendingIntent?): RemoteViews {
+        val root = RemoteViews(context.packageName, R.layout.ai_widget_root)
+        root.removeAllViews(R.id.aiw_container)
+        val view = RemoteViews(context.packageName, R.layout.ai_widget_message)
+        view.setTextViewText(R.id.aiw_text, text)
+        root.addView(R.id.aiw_container, view)
+        if (click != null) root.setOnClickPendingIntent(R.id.aiw_root, click)
+        return root
+    }
+
+    fun render(context: Context, appWidgetId: Int): RemoteViews {
+        val strings = Strings(AiWidgetStore.strings(context))
+        val schemaId = AiWidgetStore.boundSchema(context, appWidgetId)
+            ?: return message(context, strings.get("setup", context.getString(R.string.aiw_setup)), bindLink(context, appWidgetId))
+        val schema = AiWidgetStore.payload(context, schemaId)?.optJSONObject("schema")
+            ?: return message(context, strings.get("missing", context.getString(R.string.aiw_missing)), bindLink(context, appWidgetId))
+        return try {
+            renderSchema(context, appWidgetId, schemaId, schema, strings)
+        } catch (e: RuntimeException) {
+            // A schema this version cannot draw must not crash the launcher's widget host.
+            message(context, strings.get("missing", context.getString(R.string.aiw_missing)), bindLink(context, appWidgetId))
+        }
+    }
+
+    private fun renderSchema(context: Context, appWidgetId: Int, schemaId: String, schema: JSONObject, strings: Strings): RemoteViews {
+        val pkg = context.packageName
+        val theme = themeOf(context, schema)
+        val root = RemoteViews(pkg, R.layout.ai_widget_root)
+        root.removeAllViews(R.id.aiw_container)
+        if (theme.background != null) {
+            root.setInt(R.id.aiw_bg, "setColorFilter", theme.background)
+        }
+        val now = Calendar.getInstance()
+        val snapshot = AiWidgetStore.snapshot(context, schemaId)
+        val snapshotBlocks = snapshot?.optJSONObject("blocks")
+        var usesNotes = false
+        val blocks = schema.optJSONArray("blocks") ?: JSONArray()
+
+        for (i in 0 until minOf(blocks.length(), 6)) {
+            val block = blocks.optJSONObject(i) ?: continue
+            val blockId = block.optString("id")
+            when (block.optString("type")) {
+                "header" -> {
+                    val v = RemoteViews(pkg, R.layout.ai_widget_header)
+                    v.setTextViewText(R.id.aiw_text, block.optString("text"))
+                    v.textColor(R.id.aiw_text, theme.text)
+                    root.addView(R.id.aiw_container, v)
+                }
+                "text" -> {
+                    val v = RemoteViews(pkg, R.layout.ai_widget_text)
+                    v.setTextViewText(R.id.aiw_text, block.optString("text"))
+                    val size = when (block.optString("size")) { "s" -> 12f; "l" -> 20f; else -> 14f }
+                    v.setTextViewTextSize(R.id.aiw_text, TypedValue.COMPLEX_UNIT_SP, size)
+                    if (block.optString("align") == "center") v.setInt(R.id.aiw_text, "setGravity", android.view.Gravity.CENTER_HORIZONTAL)
+                    v.textColor(R.id.aiw_text, theme.text)
+                    root.addView(R.id.aiw_container, v)
+                }
+                "clock" -> {
+                    val v = RemoteViews(pkg, R.layout.ai_widget_clock)
+                    val show = block.optString("show", "time_date")
+                    if (show == "date") v.setViewVisibility(R.id.aiw_clock_time, View.GONE)
+                    if (show == "time") v.setViewVisibility(R.id.aiw_clock_date, View.GONE)
+                    val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEEdMMMM")
+                    v.setCharSequence(R.id.aiw_clock_date, "setFormat12Hour", pattern)
+                    v.setCharSequence(R.id.aiw_clock_date, "setFormat24Hour", pattern)
+                    if (show == "date") v.setTextViewTextSize(R.id.aiw_clock_date, TypedValue.COMPLEX_UNIT_SP, 22f)
+                    v.textColor(R.id.aiw_clock_time, theme.text)
+                    v.textColor(R.id.aiw_clock_date, theme.secondary)
+                    root.addView(R.id.aiw_container, v)
+                }
+                "countdown" -> {
+                    val v = RemoteViews(pkg, R.layout.ai_widget_big)
+                    val mode = block.optString("mode", "until")
+                    val days = countdownDays(block.optString("date"), mode, block.optString("repeat", "none"), now)
+                    val label = block.optString("label")
+                    if (mode == "until" && days == 0L) {
+                        v.setTextViewText(R.id.aiw_value, strings.get("today", "Today"))
+                        v.setTextViewText(R.id.aiw_caption, label)
+                    } else {
+                        v.setTextViewText(R.id.aiw_value, days.toString())
+                        val unit = strings.plural("days", days, "days")
+                        v.setTextViewText(R.id.aiw_caption, if (label.isEmpty()) unit else "$unit · $label")
+                    }
+                    v.setTextColor(R.id.aiw_value, theme.accent)
+                    v.textColor(R.id.aiw_caption, theme.secondary)
+                    root.addView(R.id.aiw_container, v)
+                }
+                "counter" -> {
+                    val v = RemoteViews(pkg, R.layout.ai_widget_counter)
+                    val value = counterValue(context, schemaId, block, now)
+                    val goal = block.optInt("goal", 0)
+                    v.setTextViewText(R.id.aiw_value, if (goal > 0) "$value / $goal" else value.toString())
+                    val unit = block.optString("unit")
+                    val label = block.optString("label")
+                    v.setTextViewText(R.id.aiw_caption, listOf(unit, label).filter { it.isNotEmpty() }.joinToString(" · "))
+                    if (goal > 0) {
+                        v.setViewVisibility(R.id.aiw_progress, View.VISIBLE)
+                        v.setProgressBar(R.id.aiw_progress, goal, minOf(maxOf(value, 0), goal), false)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            v.setColorStateList(R.id.aiw_progress, "setProgressTintList", ColorStateList.valueOf(theme.accent))
+                        }
+                    }
+                    v.setTextColor(R.id.aiw_value, theme.accent)
+                    v.textColor(R.id.aiw_caption, theme.secondary)
+                    v.setInt(R.id.aiw_minus, "setColorFilter", theme.accent)
+                    v.setInt(R.id.aiw_plus, "setColorFilter", theme.accent)
+                    v.setInt(R.id.aiw_reset, "setColorFilter", theme.secondary ?: withAlpha(theme.accent, 0xAA))
+                    v.setContentDescription(R.id.aiw_minus, "−")
+                    v.setContentDescription(R.id.aiw_plus, "+")
+                    v.setContentDescription(R.id.aiw_reset, strings.get("reset", "Reset"))
+                    v.setOnClickPendingIntent(R.id.aiw_minus, tap(context, appWidgetId, schemaId, blockId, "dec"))
+                    v.setOnClickPendingIntent(R.id.aiw_plus, tap(context, appWidgetId, schemaId, blockId, "inc"))
+                    v.setOnClickPendingIntent(R.id.aiw_reset, tap(context, appWidgetId, schemaId, blockId, "reset"))
+                    root.addView(R.id.aiw_container, v)
+                }
+                "checklist" -> {
+                    val title = block.optString("title")
+                    if (title.isNotEmpty()) {
+                        val h = RemoteViews(pkg, R.layout.ai_widget_header)
+                        h.setTextViewText(R.id.aiw_text, title)
+                        h.textColor(R.id.aiw_text, theme.text)
+                        root.addView(R.id.aiw_container, h)
+                    }
+                    val mask = checklistMask(context, schemaId, block, now)
+                    val items = block.optJSONArray("items") ?: JSONArray()
+                    for (n in 0 until minOf(items.length(), 8)) {
+                        val done = (mask shr n) and 1 == 1
+                        val row = RemoteViews(pkg, R.layout.ai_widget_row)
+                        row.setTextViewText(R.id.aiw_text, items.optString(n))
+                        row.setImageViewResource(R.id.aiw_check, if (done) R.drawable.ic_aiw_checked else R.drawable.ic_aiw_unchecked)
+                        row.setInt(R.id.aiw_check, "setColorFilter", theme.accent)
+                        if (done) row.setTextColor(R.id.aiw_text, theme.secondary ?: withAlpha(theme.accent, 0x99))
+                        else row.textColor(R.id.aiw_text, theme.text)
+                        row.setOnClickPendingIntent(R.id.aiw_row, tap(context, appWidgetId, schemaId, blockId, "toggle:$n"))
+                        root.addView(R.id.aiw_container, row)
+                    }
+                }
+                "quote" -> {
+                    val items = block.optJSONArray("items") ?: JSONArray()
+                    if (items.length() == 0) continue
+                    val rotate = block.optString("rotate", "daily")
+                    val base = if (rotate == "daily") localEpochDay(now) else AiWidgetStore.stateInt(context, schemaId, blockId, "q", 0).toLong()
+                    val index = Math.floorMod(base, items.length().toLong()).toInt()
+                    val v = RemoteViews(pkg, R.layout.ai_widget_quote)
+                    v.setTextViewText(R.id.aiw_text, items.optString(index))
+                    v.textColor(R.id.aiw_text, theme.text)
+                    if (rotate == "tap") v.setOnClickPendingIntent(R.id.aiw_text, tap(context, appWidgetId, schemaId, blockId, "next"))
+                    root.addView(R.id.aiw_container, v)
+                }
+                "buttons" -> {
+                    val row = RemoteViews(pkg, R.layout.ai_widget_buttons)
+                    row.removeAllViews(R.id.aiw_buttons)
+                    val buttons = block.optJSONArray("buttons") ?: JSONArray()
+                    for (n in 0 until minOf(buttons.length(), 4)) {
+                        val button = buttons.optJSONObject(n) ?: continue
+                        val b = RemoteViews(pkg, R.layout.ai_widget_button)
+                        b.setInt(R.id.aiw_button_bg, "setColorFilter", theme.buttonFill)
+                        b.setInt(R.id.aiw_button_bg, "setImageAlpha", theme.buttonAlpha)
+                        b.setImageViewResource(R.id.aiw_icon, iconRes(button.optString("icon")))
+                        b.setInt(R.id.aiw_icon, "setColorFilter", theme.buttonContent)
+                        val label = button.optString("label")
+                        if (label.isEmpty()) b.setViewVisibility(R.id.aiw_label, View.GONE)
+                        else b.setTextViewText(R.id.aiw_label, label)
+                        b.setTextColor(R.id.aiw_label, theme.buttonContent)
+                        b.setContentDescription(R.id.aiw_button, label.ifEmpty { button.optJSONObject("action")?.optString("kind") ?: "" })
+                        actionIntent(context, button.optJSONObject("action"))?.let { b.setOnClickPendingIntent(R.id.aiw_button, it) }
+                        row.addView(R.id.aiw_buttons, b)
+                    }
+                    root.addView(R.id.aiw_container, row)
+                }
+                "notes", "tasks" -> {
+                    usesNotes = true
+                    val data = snapshotBlocks?.optJSONObject(blockId)
+                    val rows = data?.optJSONArray("rows")
+                    if (data == null || rows == null) {
+                        val v = RemoteViews(pkg, R.layout.ai_widget_text)
+                        v.setTextViewText(R.id.aiw_text, strings.get(if (data?.optBoolean("locked") == true) "countsOnly" else "openApp", "Open Vaulto to show your notes"))
+                        v.textColor(R.id.aiw_text, theme.secondary)
+                        v.setTextViewTextSize(R.id.aiw_text, TypedValue.COMPLEX_UNIT_SP, 12f)
+                        v.setOnClickPendingIntent(R.id.aiw_text, openLink(context, "vaultonote://home"))
+                        root.addView(R.id.aiw_container, v)
+                    } else if (rows.length() == 0) {
+                        val v = RemoteViews(pkg, R.layout.ai_widget_text)
+                        v.setTextViewText(R.id.aiw_text, strings.get(if (block.optString("type") == "tasks") "noTasks" else "noNotes", "Nothing here yet"))
+                        v.textColor(R.id.aiw_text, theme.secondary)
+                        root.addView(R.id.aiw_container, v)
+                    } else {
+                        val isTasks = block.optString("type") == "tasks"
+                        for (n in 0 until minOf(rows.length(), 6)) {
+                            val item = rows.optJSONObject(n) ?: continue
+                            val row = RemoteViews(pkg, R.layout.ai_widget_row)
+                            row.setTextViewText(R.id.aiw_text, item.optString("text"))
+                            row.setImageViewResource(R.id.aiw_check, if (isTasks) R.drawable.ic_aiw_unchecked else R.drawable.ic_aiw_dot)
+                            row.setInt(R.id.aiw_check, "setColorFilter", theme.accent)
+                            row.textColor(R.id.aiw_text, theme.text)
+                            val href = item.optString("href")
+                            if (href.startsWith("vaultonote://")) row.setOnClickPendingIntent(R.id.aiw_row, openLink(context, href))
+                            root.addView(R.id.aiw_container, row)
+                        }
+                    }
+                }
+                "stat" -> {
+                    usesNotes = true
+                    val v = RemoteViews(pkg, R.layout.ai_widget_big)
+                    val data = snapshotBlocks?.optJSONObject(blockId)
+                    v.setTextViewText(R.id.aiw_value, if (data != null && data.has("value")) data.optString("value") else "—")
+                    v.setTextViewText(R.id.aiw_caption, block.optString("label"))
+                    v.setTextColor(R.id.aiw_value, theme.accent)
+                    v.textColor(R.id.aiw_caption, theme.secondary)
+                    v.setOnClickPendingIntent(R.id.aiw_block, openLink(context, "vaultonote://home"))
+                    root.addView(R.id.aiw_container, v)
+                }
+                "web" -> {
+                    val v = RemoteViews(pkg, R.layout.ai_widget_big)
+                    val value = AiWidgetStore.stateString(context, schemaId, blockId, "web")
+                    val shown = if (value == null) "—" else block.optString("prefix") + value + block.optString("suffix")
+                    v.setTextViewText(R.id.aiw_value, shown)
+                    v.setTextViewText(R.id.aiw_caption, block.optString("label"))
+                    v.setTextColor(R.id.aiw_value, theme.accent)
+                    v.textColor(R.id.aiw_caption, theme.secondary)
+                    v.setOnClickPendingIntent(R.id.aiw_block, tap(context, appWidgetId, schemaId, blockId, "fetch"))
+                    root.addView(R.id.aiw_container, v)
+                }
+            }
+        }
+
+        // Note data is only as fresh as the last time the app was open: say when that was.
+        val updatedAt = snapshot?.optLong("updatedAt", 0L) ?: 0L
+        if (usesNotes && updatedAt > 0L) {
+            val footer = RemoteViews(pkg, R.layout.ai_widget_footer)
+            val sameDay = localEpochDay(now) == localEpochDay(Calendar.getInstance().apply { timeInMillis = updatedAt })
+            val time = if (sameDay) DateFormat.getTimeFormat(context).format(updatedAt) else DateFormat.getDateFormat(context).format(updatedAt)
+            footer.setTextViewText(R.id.aiw_text, strings.get("updated", "Updated {time}").replace("{time}", time))
+            footer.textColor(R.id.aiw_text, theme.secondary)
+            root.addView(R.id.aiw_container, footer)
+        }
+        return root
+    }
+
+    private fun iconRes(name: String): Int = when (name) {
+        "mic" -> R.drawable.ic_widget_mic
+        "edit" -> R.drawable.ic_widget_edit
+        "ask" -> R.drawable.ic_widget_ask
+        "note" -> R.drawable.ic_aiw_note
+        "tag" -> R.drawable.ic_aiw_tag
+        "link" -> R.drawable.ic_aiw_link
+        "app" -> R.drawable.ic_aiw_app
+        "check" -> R.drawable.ic_aiw_check
+        "star" -> R.drawable.ic_aiw_star
+        "heart" -> R.drawable.ic_aiw_heart
+        "clock" -> R.drawable.ic_aiw_clock
+        else -> R.drawable.ic_aiw_note
+    }
+}

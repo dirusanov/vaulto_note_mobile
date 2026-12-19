@@ -6,4 +6,5 @@
   <color name="widget_primary">#3D8BFF</color>
   <color name="widget_secondary">#252A30</color>
   <color name="widget_icon">#66A3FF</color>
+  <color name="widget_text_secondary">#9AA3AD</color>
 </resources>

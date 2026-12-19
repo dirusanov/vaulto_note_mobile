@@ -12,4 +12,10 @@
   <string name="transcription_notification_title">Transcrevendo a nota…</string>
   <string name="shortcut_ink_short">À mão</string>
   <string name="shortcut_ink_long">Nota à mão</string>
+  <string name="aiw_label">Vaulto: meu widget</string>
+  <string name="aiw_label_small">Vaulto: meu widget (pequeno)</string>
+  <string name="aiw_label_large">Vaulto: meu widget (grande)</string>
+  <string name="aiw_description">Um widget que você descreveu em palavras</string>
+  <string name="aiw_setup">Toque para escolher o que este widget mostra</string>
+  <string name="aiw_missing">Este widget foi excluído no Vaulto. Toque para escolher outro</string>
 </resources>

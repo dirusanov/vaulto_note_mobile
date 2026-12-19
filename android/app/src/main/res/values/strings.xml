@@ -14,4 +14,10 @@
   <string name="transcription_notification_title">Transcribing note…</string>
   <string name="shortcut_ink_short">Handwriting</string>
   <string name="shortcut_ink_long">Handwritten note</string>
+  <string name="aiw_label">Vaulto: my widget</string>
+  <string name="aiw_label_small">Vaulto: my widget (small)</string>
+  <string name="aiw_label_large">Vaulto: my widget (large)</string>
+  <string name="aiw_description">A widget you described in words</string>
+  <string name="aiw_setup">Tap to choose what this widget shows</string>
+  <string name="aiw_missing">This widget was deleted in Vaulto. Tap to choose another</string>
 </resources>

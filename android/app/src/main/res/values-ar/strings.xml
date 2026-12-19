@@ -12,4 +12,10 @@
   <string name="transcription_notification_title">جارٍ تفريغ الملاحظة…</string>
   <string name="shortcut_ink_short">بخط اليد</string>
   <string name="shortcut_ink_long">ملاحظة بخط اليد</string>
+  <string name="aiw_label">Vaulto: أداتي</string>
+  <string name="aiw_label_small">Vaulto: أداتي (صغيرة)</string>
+  <string name="aiw_label_large">Vaulto: أداتي (كبيرة)</string>
+  <string name="aiw_description">أداة وصفتها بكلماتك</string>
+  <string name="aiw_setup">اضغط لاختيار ما تعرضه هذه الأداة</string>
+  <string name="aiw_missing">حُذفت هذه الأداة في Vaulto. اضغط لاختيار أداة أخرى</string>
 </resources>

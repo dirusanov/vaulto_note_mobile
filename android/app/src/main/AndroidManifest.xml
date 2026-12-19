@@ -30,6 +30,11 @@
     <intent>
       <action android:name="android.speech.RecognitionService"/>
     </intent>
+    <!-- Widget buttons built in Vaulto can open another installed app by its package. -->
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+    </intent>
   </queries>
   <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false" android:fullBackupContent="@xml/secure_store_backup_rules" android:dataExtractionRules="@xml/secure_store_data_extraction_rules">
     <meta-data android:name="expo.modules.notifications.default_notification_icon" android:resource="@drawable/ic_tile_mic"/>
@@ -99,5 +104,40 @@
           android:name="android.appwidget.provider"
           android:resource="@xml/vaulto_widget_info"/>
     </receiver>
+    <!-- Widgets people describe in words (src/widgets): one per default size, drawn alike. -->
+    <receiver
+        android:name=".AiWidgetSmallProvider"
+        android:exported="false"
+        android:label="@string/aiw_label_small">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/ai_widget_small_info"/>
+    </receiver>
+    <receiver
+        android:name=".AiWidgetMediumProvider"
+        android:exported="false"
+        android:label="@string/aiw_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/ai_widget_medium_info"/>
+    </receiver>
+    <receiver
+        android:name=".AiWidgetLargeProvider"
+        android:exported="false"
+        android:label="@string/aiw_label_large">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/ai_widget_large_info"/>
+    </receiver>
+    <receiver android:name=".AiWidgetActionReceiver" android:exported="false"/>
   </application>
 </manifest>
