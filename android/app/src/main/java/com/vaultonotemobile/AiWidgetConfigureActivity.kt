@@ -51,6 +51,12 @@ class AiWidgetConfigureActivity : Activity() {
         // Backing out of a new widget removes it; a widget being reconfigured keeps what it showed.
         setResult(if (bound != null) RESULT_OK else RESULT_CANCELED, resultIntent())
         setContentView(buildContent(bound))
+        // The app theme's status bar is white: here it follows the screen, dark at night.
+        window.statusBarColor = background
+        window.navigationBarColor = background
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (night) 0 else
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or (if (android.os.Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
     }
 
     private fun resultIntent() = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
@@ -66,7 +72,8 @@ class AiWidgetConfigureActivity : Activity() {
     private val night get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private val textColor get() = if (night) Color.parseColor("#ECEEF1") else Color.parseColor("#1A1A1A")
     private val secondaryColor get() = if (night) Color.parseColor("#9AA3AD") else Color.parseColor("#66707A")
-    private val accentColor = Color.parseColor("#0066FF")
+    private val background get() = if (night) Color.parseColor("#101214") else Color.parseColor("#F4F5F7")
+    private val accentColor get() = if (night) Color.parseColor("#6EA4FF") else Color.parseColor("#0066FF")
 
     /** The size this widget is drawn in: its real room once placed, else the size picked in the list. */
     private fun size(): String =
@@ -105,19 +112,24 @@ class AiWidgetConfigureActivity : Activity() {
             Triple(id, schema, payload.optLong("updatedAt", 0L))
         }.sortedByDescending { it.third }
 
+        // "Create a new one" first: with many widgets it was below all of them.
+        column.addView(Button(this).apply {
+            text = getString(R.string.aiw_config_create)
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            minHeight = dp(48)
+            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(accentColor) }
+            setOnClickListener { createNew() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+
         if (widgets.isEmpty()) {
             column.addView(text(getString(R.string.aiw_config_empty), 15f, textColor).apply { setPadding(0, dp(8), 0, dp(16)) })
         }
         widgets.forEach { (id, schema, _) -> column.addView(option(id, schema, size, id == bound)) }
 
-        column.addView(Button(this).apply {
-            text = getString(R.string.aiw_config_create)
-            isAllCaps = false
-            setOnClickListener { createNew() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-
         return ScrollView(this).apply {
-            setBackgroundColor(if (night) Color.parseColor("#101214") else Color.parseColor("#F4F5F7"))
+            setBackgroundColor(background)
             fitsSystemWindows = true
             addView(column)
         }
@@ -136,15 +148,16 @@ class AiWidgetConfigureActivity : Activity() {
             isClickable = true
             isFocusable = true
             setOnClickListener { choose(schemaId) }
-            contentDescription = schema.optString("title")
+            contentDescription = AiWidgetLayout.displayName(schema)
         }
-        val title = schema.optString("title").ifEmpty { getString(R.string.aiw_untitled) }
+        val title = AiWidgetLayout.displayName(schema).ifEmpty { getString(R.string.aiw_untitled) }
         card.addView(text(title, 16f, textColor, bold = true))
         if (current) card.addView(text(getString(R.string.aiw_config_current), 13f, accentColor))
 
         val (w, h) = frameOf(size)
         val maxWidth = resources.displayMetrics.widthPixels - dp(64)
-        val scale = minOf(1f, maxWidth / dp(w).toFloat())
+        // As wide as the card (a bit larger than on the home screen at most).
+        val scale = minOf(1.25f, maxWidth / dp(w).toFloat())
         val frame = FrameLayout(this)
         val preview = try {
             AiWidgetRenderer.renderFor(this, appWidgetId, schemaId, size)?.apply(this, frame)

@@ -26,7 +26,6 @@
   <string name="aiw_config_create">Создать новый виджет</string>
   <string name="aiw_config_empty">Виджетов пока нет. Создайте его в Vaulto: опишите словами или выберите шаблон.</string>
   <string name="aiw_sample_days">дней до отпуска</string>
-  <string name="aiw_sample_water">стаканов воды</string>
   <string name="aiw_sample_today">Сегодня</string>
   <string name="aiw_sample_row1">Созвон с командой</string>
   <string name="aiw_sample_row2">Купить билеты</string>

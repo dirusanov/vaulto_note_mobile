@@ -26,7 +26,6 @@
   <string name="aiw_config_create">新しいウィジェットを作成</string>
   <string name="aiw_config_empty">まだウィジェットがありません。Vaulto で作成しましょう：言葉で説明するか、テンプレートを選びます。</string>
   <string name="aiw_sample_days">日で休暇</string>
-  <string name="aiw_sample_water">杯の水</string>
   <string name="aiw_sample_today">今日</string>
   <string name="aiw_sample_row1">チーム通話</string>
   <string name="aiw_sample_row2">チケットを買う</string>

@@ -26,7 +26,6 @@
   <string name="aiw_config_create">إنشاء أداة جديدة</string>
   <string name="aiw_config_empty">لا توجد أدوات بعد. أنشئ واحدة في Vaulto: صِفها بالكلمات أو اختر قالبًا.</string>
   <string name="aiw_sample_days">يومًا حتى الإجازة</string>
-  <string name="aiw_sample_water">أكواب ماء</string>
   <string name="aiw_sample_today">اليوم</string>
   <string name="aiw_sample_row1">مكالمة الفريق</string>
   <string name="aiw_sample_row2">شراء التذاكر</string>

@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -139,7 +140,14 @@ class AiWidgetsModule(private val reactContext: ReactApplicationContext) :
                 context, schemaId.hashCode(), callback, PendingIntent.FLAG_UPDATE_CURRENT or mutable
             )
             val provider = ComponentName(context, AiWidgetRenderer.providerFor(size))
-            promise.resolve(manager.requestPinAppWidget(provider, null, pending))
+            // The dialog shows this widget, not the list's sample (launchers that support it).
+            val extras = try {
+                AiWidgetRenderer.renderFor(context, AppWidgetManager.INVALID_APPWIDGET_ID, schemaId, size)
+                    ?.let { preview -> Bundle().apply { putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, preview) } }
+            } catch (e: RuntimeException) {
+                null
+            }
+            promise.resolve(manager.requestPinAppWidget(provider, extras, pending))
         } catch (e: RuntimeException) {
             promise.reject("AI_WIDGET_PIN_FAILED", e)
         }
@@ -170,6 +178,23 @@ class AiWidgetsModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(true)
         } catch (e: RuntimeException) {
             promise.reject("AI_WIDGET_SNAPSHOT_FAILED", e)
+        }
+    }
+
+    /** Calendar events for the in-app preview (as the widget reads them); null without calendar access. */
+    @ReactMethod
+    fun getCalendarEvents(from: Double, to: Double, promise: Promise) {
+        try {
+            val events = AiWidgetCalendar.events(context, from.toLong(), to.toLong(), System.currentTimeMillis(), 12)
+            if (events == null) {
+                promise.resolve(null)
+                return
+            }
+            val list = org.json.JSONArray()
+            events.forEach { list.put(JSONObject().put("title", it.title).put("begin", it.begin).put("allDay", it.allDay)) }
+            promise.resolve(list.toString())
+        } catch (e: RuntimeException) {
+            promise.resolve(null)
         }
     }
 

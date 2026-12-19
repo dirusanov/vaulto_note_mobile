@@ -30,10 +30,10 @@
 
     <ImageView
         android:id="@+id/aiw_action"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_marginStart="6dp"
         android:background="@drawable/ai_widget_circle"
-        android:padding="9dp"
+        android:padding="12dp"
         android:visibility="gone" />
 </LinearLayout>

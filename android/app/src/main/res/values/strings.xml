@@ -28,7 +28,6 @@
   <string name="aiw_config_create">Create a new widget</string>
   <string name="aiw_config_empty">No widgets yet. Create one in Vaulto: describe it in words or pick a template.</string>
   <string name="aiw_sample_days">days until vacation</string>
-  <string name="aiw_sample_water">glasses of water</string>
   <string name="aiw_sample_today">Today</string>
   <string name="aiw_sample_row1">Team call</string>
   <string name="aiw_sample_row2">Buy tickets</string>

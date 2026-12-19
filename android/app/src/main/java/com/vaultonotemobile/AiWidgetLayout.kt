@@ -150,4 +150,17 @@ object AiWidgetLayout {
         }
         return used * 3 <= (CAPACITY[size] ?: 5)
     }
+
+    /** Mirrors widgetDisplayName in widgetSchema.ts: the title, else the first words the widget shows. */
+    fun displayName(schema: JSONObject): String {
+        schema.optString("title").trim().takeIf { it.isNotEmpty() }?.let { return it }
+        for (block in blocksOf(schema)) {
+            val type = block.optString("type")
+            val candidates = listOf(block.optString("title"), block.optString("label"), block.optString("place"),
+                if (type == "header" || type == "text") block.optString("text") else "")
+            val value = candidates.firstOrNull { it.isNotBlank() }?.trim()?.lineSequence()?.first() ?: continue
+            return if (value.codePointCount(0, value.length) > 40) value.take(39) + "…" else value
+        }
+        return ""
+    }
 }

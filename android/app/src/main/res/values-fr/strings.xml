@@ -26,7 +26,6 @@
   <string name="aiw_config_create">Créer un nouveau widget</string>
   <string name="aiw_config_empty">Aucun widget pour l’instant. Créez-en un dans Vaulto : décrivez-le ou choisissez un modèle.</string>
   <string name="aiw_sample_days">jours avant les vacances</string>
-  <string name="aiw_sample_water">verres d’eau</string>
   <string name="aiw_sample_today">Aujourd’hui</string>
   <string name="aiw_sample_row1">Appel d’équipe</string>
   <string name="aiw_sample_row2">Acheter les billets</string>

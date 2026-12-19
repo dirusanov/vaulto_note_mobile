@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Shown in the launcher's widget list (Android 12+): a sample of what this size holds. -->
+<!-- Shown in the launcher's widget list (Android 12+): a neutral sample of what this size holds
+     (the pin dialog shows the widget itself, EXTRA_APPWIDGET_PREVIEW). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -25,7 +26,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:text="3 / 8"
+            android:text="12"
             android:textColor="@color/widget_primary"
             android:textSize="30sp"
             android:textStyle="bold" />
@@ -35,36 +36,33 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
             android:maxLines="2"
-            android:text="@string/aiw_sample_water"
+            android:text="@string/aiw_sample_days"
             android:textColor="@color/widget_text_secondary"
             android:textSize="13sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/ai_widget_button_bg"
+            android:backgroundTint="#2E3D8BFF"
+            android:gravity="center"
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@drawable/ai_widget_circle"
-                android:padding="9dp"
-                android:src="@drawable/ic_aiw_minus"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_widget_mic"
                 android:tint="@color/widget_primary" />
 
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <ImageView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@drawable/ai_widget_circle"
-                android:padding="9dp"
-                android:src="@drawable/ic_aiw_plus"
-                android:tint="@color/widget_primary" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="@string/aiw_sample_record"
+                android:textColor="@color/widget_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>
