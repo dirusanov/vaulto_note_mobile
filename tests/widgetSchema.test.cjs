@@ -306,3 +306,8 @@ test('the prompt carries the description and the current widget, never notes', (
     // The schema for the on-device model is itself valid JSON Schema-ish and lists every block type.
     assert.deepEqual(prompt.WIDGET_JSON_SCHEMA.properties.blocks.items.properties.type.enum, schema.WIDGET_BLOCK_TYPES);
 });
+
+test('a block list under a misnamed key (small models) is still found', () => {
+    const { schema: s } = ok({ title: 'x', blocks: 2, blocks_list: [{ type: 'text', text: 'a' }, { type: 'clock' }] });
+    assert.equal(s.blocks.length, 2);
+});

@@ -457,7 +457,10 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
         return { ok: false, errors: [{ path: 'v', code: 'unsupported_version' }] };
     }
 
-    const rawBlocks = Array.isArray(root.blocks) ? root.blocks : Array.isArray(root.layout) ? root.layout : [];
+    // Small models misplace the list ("blocks": 3, "blocks_list": [...]): any array under a blocks/layout key.
+    const blockKey = ['blocks', 'layout'].find(key => Array.isArray(root[key]))
+        ?? Object.keys(root).find(key => /^(blocks|layout)/i.test(key) && Array.isArray(root[key]));
+    const rawBlocks = blockKey ? root[blockKey] as unknown[] : [];
     const blocks: WidgetBlock[] = [];
     const usedIds = new Set<string>();
     rawBlocks.forEach((raw, index) => {
