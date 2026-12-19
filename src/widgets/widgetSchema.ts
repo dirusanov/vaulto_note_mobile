@@ -28,6 +28,8 @@ export type WidgetAction =
     | { kind: 'tag'; tag: string }
     | { kind: 'note'; id: string }
     | { kind: 'home' }
+    /** The AI summary of today's notes and open tasks. */
+    | { kind: 'digest' }
     | { kind: 'url'; url: string }
     | { kind: 'app'; package: string };
 
@@ -56,8 +58,17 @@ export type ChecklistBlock = { type: 'checklist'; id: string; title?: string; it
 export type QuoteBlock = { type: 'quote'; id: string; items: string[]; rotate: 'daily' | 'tap' };
 export type ButtonsBlock = { type: 'buttons'; id: string; buttons: WidgetButton[] };
 /** Notes from Vaulto: filled by the app into a snapshot while it is unlocked. */
-export type NotesBlock = { type: 'notes'; id: string; tag?: string; pinned: boolean; limit: number };
+export type NotesBlock = { type: 'notes'; id: string; tag?: string; pinned: boolean; limit: number; voice?: boolean };
 export type TasksBlock = { type: 'tasks'; id: string; tag?: string; due: 'any' | 'today' | 'overdue' | 'week'; limit: number };
+/**
+ * The plan of a day or week: tasks with dates from notes and, when allowed,
+ * events of the phone's calendar, in one list by time.
+ */
+export type AgendaBlock = { type: 'agenda'; id: string; range: 'today' | 'tomorrow' | 'week'; tasks: boolean; events: boolean; limit: number };
+/** Events of the phone's calendar, read on the phone (no server). next: "in 25 min". */
+export type EventsBlock = { type: 'events'; id: string; range: 'next' | 'today' | 'tomorrow' | 'week'; limit: number; record: boolean };
+/** Recent meeting notes (meeting preset or #meeting tag) and their open action items. */
+export type MeetingsBlock = { type: 'meetings'; id: string; limit: number; actions: boolean };
 export const STAT_METRICS = ['notes_today', 'notes_week', 'voice_minutes_week', 'open_tasks', 'tasks_due_today', 'streak_days'] as const;
 export type StatMetric = typeof STAT_METRICS[number];
 export type StatBlock = { type: 'stat'; id: string; metric: StatMetric; label: string };
@@ -83,15 +94,15 @@ export type DataBlock = {
 
 export type WidgetBlock =
     | HeaderBlock | TextBlock | ClockBlock | CountdownBlock | CounterBlock | ChecklistBlock
-    | QuoteBlock | ButtonsBlock | NotesBlock | TasksBlock | StatBlock | DataBlock;
+    | QuoteBlock | ButtonsBlock | NotesBlock | TasksBlock | AgendaBlock | EventsBlock | MeetingsBlock | StatBlock | DataBlock;
 export type WidgetBlockType = WidgetBlock['type'];
 
 export const WIDGET_BLOCK_TYPES: WidgetBlockType[] = [
-    'header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'stat', 'data',
+    'header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'agenda', 'events', 'meetings', 'stat', 'data',
 ];
 
 /** Blocks that show note text or numbers from notes, filled by the app. */
-export const NOTE_DATA_BLOCKS: WidgetBlockType[] = ['notes', 'tasks', 'stat'];
+export const NOTE_DATA_BLOCKS: WidgetBlockType[] = ['notes', 'tasks', 'agenda', 'events', 'meetings', 'stat'];
 
 export type WidgetSchema = {
     v: 1;
@@ -225,6 +236,7 @@ const ACTION_ALIASES: Record<string, WidgetAction['kind']> = {
     tag: 'tag', opentag: 'tag', open_tag: 'tag', list: 'tag', openlist: 'tag',
     note: 'note', opennote: 'note', open_note: 'note',
     home: 'home', open: 'home', app_home: 'home',
+    digest: 'digest', summary: 'digest', day_summary: 'digest', daily_digest: 'digest',
     url: 'url', link: 'url', web: 'url', open_url: 'url',
     app: 'app', open_app: 'app', launch: 'app',
 };
@@ -251,6 +263,7 @@ export const normalizeAction = (value: unknown): WidgetAction | null => {
             return id ? { kind, id } : null;
         }
         case 'home':
+        case 'digest':
             return { kind };
         case 'url': {
             const url = normalizeUrl(value.url ?? value.href);
@@ -274,6 +287,7 @@ const defaultIcon = (action: WidgetAction): WidgetIcon => {
         case 'note': return 'note';
         case 'url': return 'link';
         case 'app': return 'app';
+        case 'digest': return 'star';
         default: return 'note';
     }
 };
@@ -291,6 +305,9 @@ const BLOCK_ALIASES: Record<string, WidgetBlockType> = {
     buttons: 'buttons', actions: 'buttons', button: 'buttons',
     notes: 'notes', note_list: 'notes', recent_notes: 'notes',
     tasks: 'tasks', task_list: 'tasks',
+    agenda: 'agenda', plan: 'agenda', day_plan: 'agenda', schedule: 'agenda', planner: 'agenda',
+    events: 'events', calendar: 'events', next_meeting: 'events', next_event: 'events',
+    meetings: 'meetings', meeting: 'meetings', meeting_notes: 'meetings',
     stat: 'stat', stats: 'stat', metric: 'stat',
     data: 'data', web: 'data', weather: 'data', fx: 'data', currency: 'data', rates: 'data', crypto: 'data', news: 'data', rss: 'data',
 };
@@ -436,8 +453,26 @@ const blockFrom = (raw: BlockDraft, type: WidgetBlockType, issues: ValidationIss
                 type, ...(tag ? { tag } : {}),
                 pinned: raw.pinned === true,
                 limit: clampInt(raw.limit, 1, LIMITS.listRows, 4),
+                ...(raw.voice === true || raw.audio === true ? { voice: true } : {}),
             };
         }
+        case 'agenda': {
+            const tasks = raw.tasks !== false;
+            const events = raw.events !== false;
+            return {
+                type, range: oneOf(raw.range ?? raw.when, ['today', 'tomorrow', 'week'] as const, 'today'),
+                tasks: tasks || !events, events,
+                limit: clampInt(raw.limit, 1, LIMITS.listRows, 5),
+            };
+        }
+        case 'events':
+            return {
+                type, range: oneOf(raw.range ?? raw.when, ['next', 'today', 'tomorrow', 'week'] as const, 'today'),
+                limit: clampInt(raw.limit, 1, LIMITS.listRows, 4),
+                record: raw.record !== false,
+            };
+        case 'meetings':
+            return { type, limit: clampInt(raw.limit, 1, LIMITS.listRows, 3), actions: raw.actions !== false };
         case 'tasks': {
             const tag = normalizeTag(raw.tag);
             return {
@@ -477,6 +512,12 @@ export const blockWeight = (block: WidgetBlock): number => {
         case 'notes':
         case 'tasks':
             return block.limit;
+        case 'agenda':
+            return block.limit + 1;
+        case 'events':
+            return block.range === 'next' ? (block.record ? 3 : 2) : block.limit + 1;
+        case 'meetings':
+            return block.limit + (block.actions ? 3 : 0);
         case 'data':
             if (block.source === 'news') return (block.limit ?? 3) + 1;
             if ((block.symbols?.length ?? block.ids?.length ?? 1) > 1) return (block.symbols?.length ?? block.ids?.length ?? 1) + 1;
@@ -631,8 +672,13 @@ export const actionHref = (action: WidgetAction): string => {
         case 'ask': return `vaultonote://ask${q('q', action.question)}`;
         case 'tag': return `vaultonote://tag/${encodeURIComponent(action.tag)}`;
         case 'note': return `vaultonote://note/${encodeURIComponent(action.id)}`;
+        case 'digest': return 'vaultonote://digest?period=day';
         case 'url': return action.url;
         case 'app': return `package:${action.package}`;
         default: return 'vaultonote://home';
     }
 };
+
+/** Blocks that read the phone's calendar (READ_CALENDAR asked when such a widget is saved). */
+export const usesCalendar = (schema: WidgetSchema) =>
+    schema.blocks.some(block => block.type === 'events' || (block.type === 'agenda' && block.events));

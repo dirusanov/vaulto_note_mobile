@@ -1415,7 +1415,8 @@
     "question": "Was stand diese Woche in meinen Notizen? Fasse das Wichtigste und die offenen Aufgaben zusammen.",
     "settingTitle": "Wochenrückblick",
     "settingDesc": "Sonntagabends",
-    "permissionDenied": "Erlaube Benachrichtigungen in den Einstellungen"
+    "permissionDenied": "Erlaube Benachrichtigungen in den Einstellungen",
+    "dayQuestion": "Was ist heute in meinen Notizen passiert? Fasse das Wichtigste und die offenen Aufgaben zusammen."
   },
   "meeting": {
     "transcribing": "Meeting wird transkribiert: Teil {{part}} von {{total}}",
@@ -1747,7 +1748,20 @@
       "noNotes": "Noch keine Notizen",
       "updated": "Aktualisiert {time}",
       "days_one": "Tag",
-      "days_other": "Tage"
+      "days_other": "Tage",
+      "loadData": "Öffne Vaulto zum Laden",
+      "noMeetings": "Noch keine Besprechungsnotizen",
+      "noPlans": "Nichts geplant",
+      "noEvents": "Keine anstehenden Termine",
+      "calendarOff": "Erlaube Vaulto den Zugriff auf den Kalender",
+      "now": "Jetzt",
+      "inMinutes": "in {n} Min.",
+      "allDay": "Ganztägig",
+      "recordMeeting": "Besprechung aufnehmen",
+      "meetingTag": "besprechung",
+      "planCount": "Pläne und Termine",
+      "eventCount": "Termine",
+      "markDone": "Als erledigt markieren"
     },
     "templates": {
       "countdown": {
@@ -1794,6 +1808,27 @@
       "clock": {
         "name": "Uhr",
         "text": "Text darunter (optional)"
+      },
+      "dayplan": {
+        "name": "Mein Tag",
+        "range": "Zeitraum"
+      },
+      "nextmeeting": {
+        "name": "Nächster Termin"
+      },
+      "meetings": {
+        "name": "Besprechungen"
+      },
+      "voice": {
+        "name": "Sprachnotizen"
+      },
+      "pinned": {
+        "name": "Angeheftete Notizen"
+      },
+      "digest": {
+        "name": "Tagesrückblick",
+        "notesLabel": "Notizen heute",
+        "tasksLabel": "Aufgaben für heute"
       }
     },
     "options": {
@@ -1807,7 +1842,12 @@
       "any": "Alle",
       "today": "Heute",
       "overdue": "Überfällig",
-      "week": "Diese Woche"
-    }
+      "week": "Diese Woche",
+      "tomorrow": "Morgen"
+    },
+    "dataHint": "Kurse, Wetter und Nachrichten kommen über den Vaulto-Server und werden aktualisiert, solange die App geöffnet ist. Ohne Verbindung zeigt das Widget die letzten Werte mit ihrer Uhrzeit.",
+    "previewNextEvent": "Nächster Termin aus deinem Kalender: „in 25 Min.“",
+    "previewEvents": "Hier erscheinen Termine aus dem Kalender des Telefons",
+    "calendarDenied": "Ohne Kalenderzugriff zeigt das Widget nur Aufgaben aus Notizen"
   }
 }

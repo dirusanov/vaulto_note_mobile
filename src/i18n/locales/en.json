@@ -1420,7 +1420,8 @@
     "question": "What happened in my notes this week? Summarise the main points and the open tasks.",
     "settingTitle": "Weekly summary",
     "settingDesc": "Sunday evenings",
-    "permissionDenied": "Allow notifications in Settings"
+    "permissionDenied": "Allow notifications in Settings",
+    "dayQuestion": "What happened in my notes today? Summarise the main points and the open tasks."
   },
   "meeting": {
     "transcribing": "Transcribing the meeting: part {{part}} of {{total}}",
@@ -1752,7 +1753,20 @@
       "noNotes": "No notes yet",
       "updated": "Updated {time}",
       "days_one": "day",
-      "days_other": "days"
+      "days_other": "days",
+      "loadData": "Open Vaulto to load",
+      "noMeetings": "No meeting notes yet",
+      "noPlans": "Nothing planned",
+      "noEvents": "No meetings ahead",
+      "calendarOff": "Allow calendar access in Vaulto",
+      "now": "Now",
+      "inMinutes": "in {n} min",
+      "allDay": "All day",
+      "recordMeeting": "Record meeting",
+      "meetingTag": "meeting",
+      "planCount": "Plans and meetings",
+      "eventCount": "Meetings",
+      "markDone": "Mark done"
     },
     "templates": {
       "countdown": {
@@ -1799,6 +1813,27 @@
       "clock": {
         "name": "Clock",
         "text": "Text below (optional)"
+      },
+      "dayplan": {
+        "name": "My day",
+        "range": "Period"
+      },
+      "nextmeeting": {
+        "name": "Next meeting"
+      },
+      "meetings": {
+        "name": "Meetings"
+      },
+      "voice": {
+        "name": "Voice notes"
+      },
+      "pinned": {
+        "name": "Pinned notes"
+      },
+      "digest": {
+        "name": "Day summary",
+        "notesLabel": "Notes today",
+        "tasksLabel": "Tasks for today"
       }
     },
     "options": {
@@ -1812,7 +1847,12 @@
       "any": "All",
       "today": "Today",
       "overdue": "Overdue",
-      "week": "This week"
-    }
+      "week": "This week",
+      "tomorrow": "Tomorrow"
+    },
+    "dataHint": "Rates, weather and news come through the Vaulto server and update while the app is open. Without a connection the widget keeps the last values and their time.",
+    "previewNextEvent": "Next meeting from your calendar: \"in 25 min\"",
+    "previewEvents": "Events from your phone calendar appear here",
+    "calendarDenied": "Without calendar access the widget shows only tasks from notes"
   }
 }

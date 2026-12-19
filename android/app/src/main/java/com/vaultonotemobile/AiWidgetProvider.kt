@@ -49,6 +49,11 @@ class AiWidgetLargeProvider : AiWidgetProvider()
 class AiWidgetActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == AiWidgetCalendar.ACTION_REFRESH) {
+            context.getSharedPreferences("vaulto_ai_widgets", Context.MODE_PRIVATE).edit().remove("calendar_alarm_at").apply()
+            AiWidgetRenderer.refresh(context)
+            return
+        }
         val appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val schemaId = intent.getStringExtra(AiWidgetRenderer.EXTRA_SCHEMA) ?: return
         when (intent.action) {
@@ -71,6 +76,18 @@ class AiWidgetActionReceiver : BroadcastReceiver() {
         val schema = AiWidgetStore.payload(context, schemaId)?.optJSONObject("schema") ?: return
         val blocks = schema.optJSONArray("blocks") ?: return
         val block = (0 until blocks.length()).mapNotNull { blocks.optJSONObject(it) }.firstOrNull { it.optString("id") == blockId } ?: return
+        if (op.startsWith("tick:")) {
+            // An open task from a note: the row index in the snapshot this widget shows.
+            val index = op.removePrefix("tick:").toIntOrNull() ?: return
+            val row = AiWidgetStore.snapshot(context, schemaId)?.optJSONObject("blocks")?.optJSONObject(blockId)
+                ?.optJSONArray("rows")?.optJSONObject(index) ?: return
+            val task = row.optJSONObject("task") ?: return
+            val noteId = task.optString("n")
+            val text = task.optString("t")
+            if (noteId.isEmpty() || text.isEmpty()) return
+            AiWidgetStore.addTick(context, schemaId, blockId, noteId, text)
+            return
+        }
         val now = Calendar.getInstance()
         val period = AiWidgetRenderer.periodKey(block.optString("reset", "never"), now)
         when (block.optString("type")) {

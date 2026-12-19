@@ -983,7 +983,7 @@ export const NoteEditScreen = () => {
     const [title, setTitle] = useState(() => {
         const initialVariantId = getInitialActiveVariantId();
         if (initialVariantId === 'original') {
-            return existingNote?.title || '';
+            return existingNote?.title || (!routeNoteId ? route.params?.initialTitle : '') || '';
         }
         const improvement = existingNote?.improvements?.find(i => i.id === initialVariantId);
         return improvement?.title || improvement?.label || existingNote?.title || '';
@@ -2142,7 +2142,7 @@ export const NoteEditScreen = () => {
     const isCreatingNote = useRef(false);
     const pendingSaveAfterCreate = useRef(false);
     const currentTitleRef = useRef(title);
-    const titleLockRef = useRef<boolean>(!!(existingNote?.title || '').trim());
+    const titleLockRef = useRef<boolean>(!!(existingNote?.title || (!routeNoteId ? route.params?.initialTitle : '') || '').trim());
 
     const persistChecklistScaleLock = useCallback(async (variantId: string, scaleFactor: number) => {
         if (!variantId || !Number.isFinite(scaleFactor) || scaleFactor <= 0) {

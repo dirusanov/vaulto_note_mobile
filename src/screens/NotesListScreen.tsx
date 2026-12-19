@@ -372,13 +372,15 @@ export const NotesListScreen = () => {
     const startRecordingAt: number | undefined = route.params?.startRecordingAt;
     // A widget's "record into #tag": the next recording's note gets that tag.
     const recordTagRef = useRef<string | null>(null);
+    const recordTitleRef = useRef<string | null>(null);
     useEffect(() => {
         if (!startRecordingAt) return;
         recordTagRef.current = route.params?.recordTag ?? null;
+        recordTitleRef.current = route.params?.recordTitle ?? null;
         setIsVoiceRecorderVisible(true);
         // Consumed: a remount (theme change restores navigation state) must not
         // start the microphone again.
-        navigation.setParams({ startRecordingAt: undefined, recordTag: undefined });
+        navigation.setParams({ startRecordingAt: undefined, recordTag: undefined, recordTitle: undefined });
     }, [navigation, startRecordingAt]);
 
     // A widget's "open #tag": the list filtered by it.
@@ -416,8 +418,13 @@ export const NotesListScreen = () => {
     const handleVoiceFinish = (recording: AudioRecording, transcribe: boolean) => {
         setIsVoiceRecorderVisible(false);
         const tag = recordTagRef.current ?? activeTag;
+        const title = recordTitleRef.current;
         recordTagRef.current = null;
-        navigation.navigate('NoteEdit', { initialRecording: recording, initialTranscribe: transcribe, ...(tag ? { initialTag: tag } : {}) });
+        recordTitleRef.current = null;
+        navigation.navigate('NoteEdit', {
+            initialRecording: recording, initialTranscribe: transcribe,
+            ...(tag ? { initialTag: tag } : {}), ...(title ? { initialTitle: title } : {}),
+        });
     };
 
     const handleSearch = (text: string) => {
@@ -1109,7 +1116,7 @@ export const NotesListScreen = () => {
             <VoiceRecorder
                 visible={isVoiceRecorderVisible}
                 onFinish={(rec, transcribe) => handleVoiceFinish(rec, transcribe)}
-                onCancel={() => { recordTagRef.current = null; setIsVoiceRecorderVisible(false); }}
+                onCancel={() => { recordTagRef.current = null; recordTitleRef.current = null; setIsVoiceRecorderVisible(false); }}
                 autoStart={true}
                 isMainScreen={true}
                 // A new note from the list is never protected yet.

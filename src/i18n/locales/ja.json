@@ -1410,7 +1410,8 @@
     "question": "今週のノートには何があった？要点と未完了のタスクをまとめて。",
     "settingTitle": "週のまとめ",
     "settingDesc": "毎週日曜の夜",
-    "permissionDenied": "設定で通知を許可してください"
+    "permissionDenied": "設定で通知を許可してください",
+    "dayQuestion": "今日のメモには何がありましたか？要点と未完了のタスクをまとめてください。"
   },
   "meeting": {
     "transcribing": "会議を文字起こし中：{{total}} 中 {{part}}",
@@ -1736,7 +1737,20 @@
       "noTasks": "未完了のタスクはありません",
       "noNotes": "まだメモはありません",
       "updated": "{time} に更新",
-      "days_other": "日"
+      "days_other": "日",
+      "loadData": "Vaulto を開いて読み込む",
+      "noMeetings": "会議メモはまだありません",
+      "noPlans": "予定はありません",
+      "noEvents": "この先の会議はありません",
+      "calendarOff": "Vaulto にカレンダーへのアクセスを許可してください",
+      "now": "今",
+      "inMinutes": "{n} 分後",
+      "allDay": "終日",
+      "recordMeeting": "会議を録音",
+      "meetingTag": "会議",
+      "planCount": "予定と会議",
+      "eventCount": "会議",
+      "markDone": "完了にする"
     },
     "templates": {
       "countdown": {
@@ -1783,6 +1797,27 @@
       "clock": {
         "name": "時計",
         "text": "下に表示するテキスト（任意）"
+      },
+      "dayplan": {
+        "name": "今日の予定",
+        "range": "期間"
+      },
+      "nextmeeting": {
+        "name": "次の会議"
+      },
+      "meetings": {
+        "name": "会議"
+      },
+      "voice": {
+        "name": "音声メモ"
+      },
+      "pinned": {
+        "name": "固定したメモ"
+      },
+      "digest": {
+        "name": "今日のまとめ",
+        "notesLabel": "今日のメモ",
+        "tasksLabel": "今日のタスク"
       }
     },
     "options": {
@@ -1796,7 +1831,12 @@
       "any": "すべて",
       "today": "今日",
       "overdue": "期限切れ",
-      "week": "今週"
-    }
+      "week": "今週",
+      "tomorrow": "明日"
+    },
+    "dataHint": "為替、天気、ニュースは Vaulto のサーバー経由で届き、アプリを開いている間に更新されます。接続がないときは、最後の値とその時刻を表示します。",
+    "previewNextEvent": "カレンダーの次の会議：「25 分後」",
+    "previewEvents": "スマートフォンのカレンダーの予定がここに表示されます",
+    "calendarDenied": "カレンダーへのアクセスがないと、ウィジェットはメモのタスクだけを表示します"
   }
 }

@@ -158,28 +158,54 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                         ))}
                     </View>
                 );
+            case 'events':
+            case 'agenda':
+            case 'meetings':
             case 'notes':
             case 'tasks': {
                 const data = snapshot?.blocks[block.id];
-                if (!data || !data.rows) {
+                if (!data || (!data.rows && block.type !== 'events') || data.locked) {
                     return (
                         <Text key={block.id} style={{ color: palette.secondary, fontSize: 12, paddingVertical: 2 }}>
                             {data?.locked ? t('widgets.native.countsOnly', 'Titles are hidden while the app lock is on') : t('widgets.native.openApp', 'Open Vaulto to show your notes')}
                         </Text>
                     );
                 }
-                if (!data.rows.length) {
-                    return (
-                        <Text key={block.id} style={{ color: palette.secondary, fontSize: 14 }}>
-                            {block.type === 'tasks' ? t('widgets.native.noTasks', 'No open tasks') : t('widgets.native.noNotes', 'No notes yet')}
+                // Calendar events are read by the widget itself on the home screen.
+                const calendarNote = (block.type === 'events' || (block.type === 'agenda' && block.events)) ? (
+                    <View style={[styles.row, styles.listRow]}>
+                        <MaterialIcons name="event" size={18} color={palette.accent} />
+                        <Text style={{ color: palette.secondary, fontSize: 13, marginStart: 8, flex: 1 }} numberOfLines={2}>
+                            {block.type === 'events' && block.range === 'next'
+                                ? t('widgets.previewNextEvent', 'Next meeting from your calendar: "in 25 min"')
+                                : t('widgets.previewEvents', 'Events from your phone calendar appear here')}
                         </Text>
+                    </View>
+                ) : null;
+                const rows = block.type === 'events' ? [] : data.rows ?? [];
+                if (!rows.length) {
+                    const empty = block.type === 'tasks' ? t('widgets.native.noTasks', 'No open tasks')
+                        : block.type === 'meetings' ? t('widgets.native.noMeetings', 'No meeting notes yet')
+                        : block.type === 'agenda' ? t('widgets.native.noPlans', 'Nothing planned')
+                        : t('widgets.native.noNotes', 'No notes yet');
+                    return (
+                        <View key={block.id}>
+                            {calendarNote}
+                            {block.type !== 'events' && <Text style={{ color: palette.secondary, fontSize: 14 }}>{empty}</Text>}
+                        </View>
                     );
                 }
                 return (
                     <View key={block.id}>
-                        {data.rows.map((row, index) => (
-                            <View key={index} style={[styles.row, styles.listRow]}>
-                                <MaterialIcons name={block.type === 'tasks' ? 'check-box-outline-blank' : 'circle'} size={block.type === 'tasks' ? 20 : 8} color={palette.accent} style={block.type === 'tasks' ? undefined : { marginHorizontal: 6 }} />
+                        {calendarNote}
+                        {rows.slice(0, 6).map((row, index) => (
+                            <View key={index} style={[styles.row, styles.listRow, row.sub ? { paddingStart: 20 } : null]}>
+                                <MaterialIcons name={row.task ? 'radio-button-unchecked' : 'description'} size={18} color={palette.accent} />
+                                {row.at !== undefined && !row.allDay && (
+                                    <Text style={{ color: row.overdue ? palette.accent : palette.text, fontSize: 13, fontWeight: '700', marginStart: 8 }}>
+                                        {row.overdue ? '!' : new Date(row.at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}
+                                    </Text>
+                                )}
                                 <Text style={{ color: palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{row.text}</Text>
                             </View>
                         ))}

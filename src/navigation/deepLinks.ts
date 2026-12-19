@@ -10,7 +10,7 @@ import { cleanTag, deepLinkStackAction, queryParams, safeDecode } from './deepLi
  *   new         open a new empty note
  *   ink         open a new note on a blank drawing (launcher shortcut)
  *   ask         open the notes chat
- *   digest      open the chat with the weekly summary question
+ *   digest      open the chat with the weekly summary question (?period=day: today)
  *   note/<id>   open a note (task reminders)
  *   home        the notes list
  * Widgets built in the app (src/widgets) add parameters:
@@ -35,8 +35,11 @@ export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAc
     const query = queryParams(match[2]);
     const tag = cleanTag(query.tag);
     switch ((head || 'home').toLowerCase()) {
-        case 'record':
-            return { screen: 'NotesList', params: { startRecordingAt: now, ...(tag ? { recordTag: tag } : {}) } };
+        case 'record': {
+            // A widget's "record the meeting": the note gets the event's name as its title.
+            const title = (query.title ?? '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, 120);
+            return { screen: 'NotesList', params: { startRecordingAt: now, ...(tag ? { recordTag: tag } : {}), ...(title ? { recordTitle: title } : {}) } };
+        }
         case 'new':
             return { screen: 'NoteEdit', params: tag ? { initialTag: tag } : {} };
         case 'ink':
@@ -54,6 +57,10 @@ export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAc
             return { screen: 'Widgets', params: appWidgetId !== undefined ? { bindAppWidgetId: appWidgetId } : undefined };
         }
         case 'digest':
+            // ?period=day: a widget's "summary of the day".
+            if (query.period === 'day') {
+                return { screen: 'AskNotes', params: { question: i18n.t('digest.dayQuestion', 'What happened in my notes today? Summarise the main points and the open tasks.'), recentDays: 1 } };
+            }
             return { screen: 'AskNotes', params: { question: i18n.t('digest.question', 'What happened in my notes this week? Summarise the main points and the open tasks.'), recentDays: 7 } };
         case 'shortcut':
             return rest.length === 1 && /^[a-zA-Z0-9_-]+$/.test(rest[0])

@@ -17,7 +17,7 @@ export type DataRequestItem = { key: string; source: DataBlock['source']; params
 
 export type DataResponseItem =
     | { key: string; ok: true; data: unknown; fetched_at?: string; refresh_after_s?: number; stale?: boolean }
-    | { key: string; ok: false; error: string };
+    | { key: string; ok: false; error: string; refresh_after_s?: number };
 
 /** Per block: when it was last asked for and when it may be asked again. */
 export type DataMeta = Record<string, { triedAt: number; nextAt: number }>;
@@ -29,7 +29,7 @@ export const dataParams = (block: DataBlock): Record<string, unknown> => {
         case 'fx': return { base: block.base, symbols: block.symbols };
         case 'crypto': return { ids: block.ids, vs: block.vs };
         case 'weather': return { lat: block.lat, lon: block.lon, units: block.units ?? 'metric' };
-        default: return { url: block.url };
+        default: return { url: block.url, limit: block.limit ?? 3 };
     }
 };
 
@@ -74,15 +74,18 @@ export const parseDataResponse = (status: number, body: unknown): { items: DataR
                 stale: entry.stale === true,
             });
         } else {
-            items.push({ key: entry.key as string, ok: false, error: typeof entry.error === 'string' ? entry.error : 'upstream_unavailable' });
+            items.push({
+                key: entry.key as string, ok: false, error: typeof entry.error === 'string' ? entry.error : 'upstream_unavailable',
+                ...(typeof entry.refresh_after_s === 'number' ? { refresh_after_s: entry.refresh_after_s } : {}),
+            });
         }
     }
     return { items, unavailable: false };
 };
 
 export const nextRefreshAt = (item: DataResponseItem | null, now: number): number => {
-    if (!item || !item.ok) return now + RETRY_AFTER_S * 1000;
-    const seconds = Math.max(MIN_REFRESH_S, item.refresh_after_s ?? DEFAULT_REFRESH_S);
+    if (!item) return now + RETRY_AFTER_S * 1000;
+    const seconds = Math.max(MIN_REFRESH_S, item.refresh_after_s ?? (item.ok ? DEFAULT_REFRESH_S : RETRY_AFTER_S));
     return now + seconds * 1000;
 };
 
@@ -137,7 +140,14 @@ const clip = (text: unknown, max = 80) => {
 
 /** The lines for one block from the server's data, or null when the data has nothing usable. */
 export const formatDataView = (block: DataBlock, data: unknown, fetchedAt: number, locale: string, stale = false): DataView | null => {
-    const d = obj(data);
+    const view = formatSource(block, obj(data), fetchedAt, locale, stale);
+    if (!view) return null;
+    // The server names its source (it may change provider): shown as given, in small print.
+    const given = clip(obj(data).attribution, 40);
+    return given ? { ...view, attribution: given } : view;
+};
+
+const formatSource = (block: DataBlock, d: Record<string, unknown>, fetchedAt: number, locale: string, stale: boolean): DataView | null => {
     const base = { fetchedAt, ...(stale ? { stale: true } : {}) };
     switch (block.source) {
         case 'fx': {
@@ -146,7 +156,7 @@ export const formatDataView = (block: DataBlock, data: unknown, fetchedAt: numbe
             if (!entries.length) return null;
             if (entries.length === 1) {
                 const [code, rate] = entries[0];
-                return { ...base, value: formatNumber(rate, locale), caption: block.label || `${code} / ${block.base}`, attribution: '' };
+                return { ...base, value: formatNumber(rate, locale), caption: block.label || `${code} / ${block.base}` };
             }
             return { ...base, caption: block.label || block.base, rows: entries.map(([code, rate]) => ({ text: `1 ${block.base} = ${formatNumber(rate, locale)} ${code}` })) };
         }
@@ -164,30 +174,30 @@ export const formatDataView = (block: DataBlock, data: unknown, fetchedAt: numbe
                 return {
                     ...base, value: priceText(price!),
                     caption: [block.label || id, change !== null ? signed(change, locale) : ''].filter(Boolean).join(' · '),
-                    attribution: 'CoinGecko',
                 };
             }
             return {
-                ...base, caption: block.label || undefined, attribution: 'CoinGecko',
+                ...base, caption: block.label || undefined,
                 rows: entries.map(({ id, price, change }) => ({ text: `${id} ${priceText(price!)}${change !== null ? ` ${signed(change, locale)}` : ''}` })),
             };
         }
         case 'weather': {
             const current = obj(d.current);
-            const daily = obj(d.daily);
             const temp = num(current.temperature ?? current.temperature_2m ?? current.temp);
             if (temp === null) return null;
             const unit = block.units === 'imperial' ? '°F' : '°C';
+            // daily: [{date, weather_code, temp_max, temp_min}] (also open-meteo's arrays, just in case).
+            const daily = d.daily;
+            const today = Array.isArray(daily) ? obj(daily[0]) : obj(daily);
             const first = (value: unknown) => (Array.isArray(value) ? num(value[0]) : num(value));
-            const min = first(daily.temperature_min ?? daily.temperature_2m_min ?? daily.min);
-            const max = first(daily.temperature_max ?? daily.temperature_2m_max ?? daily.max);
+            const min = first(today.temp_min ?? today.temperature_min ?? today.temperature_2m_min);
+            const max = first(today.temp_max ?? today.temperature_max ?? today.temperature_2m_max);
             const emoji = weatherEmoji(num(current.weather_code ?? current.weathercode ?? current.code));
             const range = min !== null && max !== null ? `${Math.round(min)}…${Math.round(max)}${unit}` : '';
             return {
                 ...base,
                 value: `${emoji ? `${emoji} ` : ''}${Math.round(temp)}${unit}`,
                 caption: [block.place || block.label, range].filter(Boolean).join(' · '),
-                attribution: 'Open-Meteo',
             };
         }
         case 'news': {

@@ -13,8 +13,9 @@ import type { Note } from '../api/notes';
 import { storage } from '../utils/storage';
 import { richContentToPlainText, richContentToTaskAwarePlainText } from '../utils/richContent';
 import { stripStoredTitleMarkdown } from '../utils/markdownUtils';
-import { homeScreenWidgetsAvailable, listWidgets, pushWidgetStrings, setWidgetSnapshot } from './widgetBridge';
-import { buildWidgetSnapshot, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
+import { homeScreenWidgetsAvailable, listWidgets, pushWidgetStrings, setWidgetSnapshot, takeWidgetTicks } from './widgetBridge';
+import { checkChecklistItemByText } from '../utils/checklistVoiceCommand';
+import { buildWidgetSnapshot, isMeetingText, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
 import { usesNoteData } from './widgetSchema';
 import { refreshWidgetData } from './widgetDataService';
 
@@ -33,12 +34,14 @@ export const toSnapshotNote = (note: Note): SnapshotNote => {
     const active = note.improvements?.find(item => item.is_active);
     const shown = active?.content || note.content || '';
     const title = stripStoredTitleMarkdown(note.title || '').trim();
+    const minutes = [...(note.improvements ?? [])].reverse().find(item => item.option_id === 'meeting' && !item.deleted && item.content);
+    const plainText = active
+        ? `${title}\n${richContentToPlainText(shown)}\n${richContentToPlainText(note.content || '')}`
+        : `${title}\n${richContentToPlainText(shown)}`;
     return {
         id: note.id,
         title,
-        plain: active
-            ? `${title}\n${richContentToPlainText(shown)}\n${richContentToPlainText(note.content || '')}`
-            : `${title}\n${richContentToPlainText(shown)}`,
+        plain: plainText,
         taskText: richContentToTaskAwarePlainText(shown),
         createdAt: time(note.created_at),
         updatedAt: time(note.content_updated_at) || time(note.updated_at),
@@ -49,6 +52,8 @@ export const toSnapshotNote = (note: Note): SnapshotNote => {
         localOnly: note.storage_scope === 'local_only',
         locked: !!note.locked,
         deleted: !!note.deleted || !!note.pending_delete,
+        meeting: !!minutes || isMeetingText(plainText),
+        ...(minutes && minutes !== active ? { meetingTaskText: richContentToTaskAwarePlainText(minutes.content || '') } : {}),
     };
 };
 
@@ -85,7 +90,51 @@ export const refreshWidgetSnapshots = (notes: Note[], userId: string | null): Pr
     return running;
 };
 
-export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string | null) {
+export type TickWriters = {
+    updateNoteWith: (id: string, build: (latest: Note) => Partial<Note> | null) => Promise<Note | null>;
+    updateImprovement: (noteId: string, improvementId: string, updates: { content?: string }) => Promise<unknown>;
+};
+
+/**
+ * Tasks ticked on the home screen go into their notes: the shown version
+ * first (meeting minutes are a version), then the others, then the original.
+ * A note that is gone or locked keeps its task open.
+ */
+export const applyWidgetTicks = async (notes: Note[], writers: TickWriters): Promise<number> => {
+    const ticks = await takeWidgetTicks();
+    let applied = 0;
+    for (const tick of ticks) {
+        const note = notes.find(item => item.id === tick.n);
+        if (!note || note.locked || note.deleted) continue;
+        try {
+            const versions = [...(note.improvements ?? [])]
+                .filter(item => !item.deleted && item.content)
+                .sort((a, b) => Number(!!b.is_active) - Number(!!a.is_active));
+            let done = false;
+            for (const version of versions) {
+                const next = checkChecklistItemByText(version.content || '', tick.t);
+                if (next) {
+                    await writers.updateImprovement(note.id, version.id, { content: next });
+                    done = true;
+                    break;
+                }
+            }
+            if (!done) {
+                const saved = await writers.updateNoteWith(note.id, latest => {
+                    const next = checkChecklistItemByText(latest.content || '', tick.t);
+                    return next ? { content: next } : null;
+                });
+                done = !!saved;
+            }
+            if (done) applied++;
+        } catch {
+            // The tick is shown on the widget until the next snapshot; the task stays open in the note.
+        }
+    }
+    return applied;
+};
+
+export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string | null, writers?: TickWriters) {
     useEffect(() => {
         if (!homeScreenWidgetsAvailable()) return;
         void pushWidgetStrings();
@@ -94,8 +143,21 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
         return () => i18n.off('languageChanged', onLanguage);
     }, []);
 
-    const latest = useRef({ notes, userId });
-    latest.current = { notes, userId };
+    const latest = useRef({ notes, userId, writers });
+    latest.current = { notes, userId, writers };
+
+    // Ticks from the home screen: written into notes at start and on every return to the app.
+    const applyTicks = () => {
+        const { writers: w } = latest.current;
+        if (!w) return;
+        void applyWidgetTicks(latest.current.notes, w).then(count => {
+            if (count === 0) void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
+        });
+    };
+    useEffect(() => {
+        if (hydrated && userId && homeScreenWidgetsAvailable()) applyTicks();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hydrated, userId]);
 
     // A cheap fingerprint: the list changes size, a note is edited, a note locks or unlocks.
     let newest = 0;
@@ -120,8 +182,11 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
             if (state === 'background' && hydrated) {
                 void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
             }
-            // Back in the app: rates, weather and news that are due are asked for.
-            if (state === 'active') void refreshWidgetData();
+            // Back in the app: ticks go into notes; rates, weather and news that are due are asked for.
+            if (state === 'active') {
+                if (hydrated) applyTicks();
+                void refreshWidgetData();
+            }
         });
         return () => subscription.remove();
     }, [hydrated]);

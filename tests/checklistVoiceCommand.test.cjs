@@ -256,3 +256,16 @@ test('"пол" is an amount only before a unit: a stray "пол" does not tick, 
     assert.deepEqual(ticked(resolvePureChecklistTick('- [ ] сыр', 'Купил полкило сыра')), ['сыр']);
     assert.deepEqual(ticked(resolvePureChecklistTick('- [ ] сыр', 'Купил пол кило сыра')), ['сыр']);
 });
+
+test('a home-screen widget tick checks one item by its text, in Markdown and in the rich editor', () => {
+    const { checkChecklistItemByText } = require('../.test-build/checklistCommand/utils/checklistVoiceCommand');
+    assert.equal(
+        checkChecklistItemByText('Plan\n- [ ] Draft budget — Oleg\n- [ ] Send notes', 'Draft budget — Oleg'),
+        'Plan\n- [x] Draft budget — Oleg\n- [ ] Send notes',
+    );
+    assert.equal(checkChecklistItemByText('- [x] Done', 'Done'), null, 'already done');
+    assert.equal(checkChecklistItemByText('- [ ] Other', 'Missing'), null);
+    const rich = '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>Send notes</p></div></li></ul>';
+    const ticked = checkChecklistItemByText(rich, 'Send notes');
+    assert.match(ticked, /data-checked="true"/);
+});

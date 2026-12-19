@@ -25,12 +25,12 @@ import { useAuth } from '../hooks/useAuth';
 import { storage } from '../utils/storage';
 import { WidgetPreview } from '../widgets/WidgetPreview';
 import {
-    bindWidget, deleteWidget, getWidgetData, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
+    bindWidget, deleteWidget, ensureCalendarAccess, getWidgetData, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
     newWidgetId, pinWidget, saveWidget, type SavedWidget,
 } from '../widgets/widgetBridge';
 import { generateWidget } from '../widgets/widgetGeneration';
 import { buildFromTemplate, WIDGET_TEMPLATES, type WidgetTemplate } from '../widgets/widgetTemplates';
-import { usesNoteData, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
+import { usesCalendar, usesNoteData, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
 import { buildWidgetSnapshot, type WidgetSnapshot } from '../widgets/widgetSnapshot';
 import { refreshWidgetSnapshots, toSnapshotNote } from '../widgets/useHomeWidgets';
 import { refreshWidgetData } from '../widgets/widgetDataService';
@@ -198,7 +198,11 @@ export const WidgetBuilderScreen = () => {
 
     const buildTemplate = () => {
         if (!template) return;
-        const result = buildFromTemplate(template.id, templateValues);
+        const result = buildFromTemplate(template.id, {
+            notesLabel: t('widgets.templates.digest.notesLabel', 'Notes today'),
+            tasksLabel: t('widgets.templates.digest.tasksLabel', 'Tasks for today'),
+            ...templateValues,
+        });
         if (!result.ok) {
             setTemplateError(true);
             return;
@@ -213,6 +217,10 @@ export const WidgetBuilderScreen = () => {
 
     const persist = async (current: Draft): Promise<boolean> => {
         try {
+            // The phone's calendar: asked only now, for a widget that shows it (read on the phone, no server).
+            if (usesCalendar(current.schema) && !(await ensureCalendarAccess())) {
+                toast(t('widgets.calendarDenied', 'Without calendar access the widget shows only tasks from notes'));
+            }
             await saveWidget({ id: current.id, schema: current.schema, prompt: current.prompt, createdAt: current.createdAt });
             setDraft({ ...current, saved: true });
             // Note blocks are filled at once, not at the next change of a note.

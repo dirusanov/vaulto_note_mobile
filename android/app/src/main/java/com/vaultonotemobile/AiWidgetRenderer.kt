@@ -280,6 +280,8 @@ object AiWidgetRenderer {
         val snapshotBlocks = snapshot?.optJSONObject("blocks")
         val dataBlocks = AiWidgetStore.data(context, schemaId)?.optJSONObject("blocks")
         var usesNotes = false
+        var calendarUsed = false
+        val calendarEvents = mutableListOf<AiWidgetCalendar.Event>()
         val blocks = schema.optJSONArray("blocks") ?: JSONArray()
 
         for (i in 0 until minOf(blocks.length(), 6)) {
@@ -415,34 +417,134 @@ object AiWidgetRenderer {
                     }
                     root.addView(R.id.aiw_container, row)
                 }
-                "notes", "tasks" -> {
+                "notes", "tasks", "meetings" -> {
                     usesNotes = true
+                    val type = block.optString("type")
                     val data = snapshotBlocks?.optJSONObject(blockId)
                     val rows = data?.optJSONArray("rows")
                     if (data == null || rows == null) {
-                        val v = RemoteViews(pkg, R.layout.ai_widget_text)
-                        v.setTextViewText(R.id.aiw_text, strings.get(if (data?.optBoolean("locked") == true) "countsOnly" else "openApp", "Open Vaulto to show your notes"))
-                        v.textColor(R.id.aiw_text, theme.secondary)
-                        v.setTextViewTextSize(R.id.aiw_text, TypedValue.COMPLEX_UNIT_SP, 12f)
-                        v.setOnClickPendingIntent(R.id.aiw_text, openLink(context, "vaultonote://home"))
-                        root.addView(R.id.aiw_container, v)
+                        hint(context, root, strings.get(if (data?.optBoolean("locked") == true) "countsOnly" else "openApp", "Open Vaulto to show your notes"), theme)
                     } else if (rows.length() == 0) {
-                        val v = RemoteViews(pkg, R.layout.ai_widget_text)
-                        v.setTextViewText(R.id.aiw_text, strings.get(if (block.optString("type") == "tasks") "noTasks" else "noNotes", "Nothing here yet"))
-                        v.textColor(R.id.aiw_text, theme.secondary)
-                        root.addView(R.id.aiw_container, v)
+                        val key = when (type) { "tasks" -> "noTasks"; "meetings" -> "noMeetings"; else -> "noNotes" }
+                        hint(context, root, strings.get(key, "Nothing here yet"), theme, null)
                     } else {
-                        val isTasks = block.optString("type") == "tasks"
-                        for (n in 0 until minOf(rows.length(), 6)) {
+                        val done = AiWidgetStore.doneTasks(context, schemaId, blockId)
+                        for (n in 0 until minOf(rows.length(), 8)) {
                             val item = rows.optJSONObject(n) ?: continue
-                            val row = RemoteViews(pkg, R.layout.ai_widget_row)
-                            row.setTextViewText(R.id.aiw_text, item.optString("text"))
-                            row.setImageViewResource(R.id.aiw_check, if (isTasks) R.drawable.ic_aiw_unchecked else R.drawable.ic_aiw_dot)
-                            row.setInt(R.id.aiw_check, "setColorFilter", theme.accent)
-                            row.textColor(R.id.aiw_text, theme.text)
-                            val href = item.optString("href")
-                            if (href.startsWith("vaultonote://")) row.setOnClickPendingIntent(R.id.aiw_row, openLink(context, href))
+                            root.addView(R.id.aiw_container, taskOrNoteRow(context, appWidgetId, schemaId, blockId, n, item, done, theme, strings, now))
+                        }
+                    }
+                }
+                "agenda", "events" -> {
+                    usesNotes = true
+                    calendarUsed = true
+                    val type = block.optString("type")
+                    val range = block.optString("range", "today")
+                    val limit = block.optInt("limit", 5).coerceIn(1, 6)
+                    val data = snapshotBlocks?.optJSONObject(blockId)
+                    val locked = data?.optBoolean("locked") == true
+                    val showEvents = type == "events" || block.optBoolean("events", true)
+                    val nowMs = now.timeInMillis
+                    val today = AiWidgetCalendar.startOfDay(nowMs)
+                    val (from, to) = when (range) {
+                        "tomorrow" -> Pair(today + DAY_MS, today + 2 * DAY_MS)
+                        "week", "next" -> Pair(nowMs, today + 7 * DAY_MS)
+                        else -> Pair(nowMs, today + DAY_MS)
+                    }
+                    val events = if (showEvents) AiWidgetCalendar.events(context, from, to, nowMs, if (range == "next") 6 else limit) else emptyList()
+                    events?.let { calendarEvents.addAll(it) }
+                    val record = type == "events" && block.optBoolean("record", true)
+                    val meetingTag = strings.get("meetingTag", "meeting")
+
+                    if (range == "next") {
+                        val next = events?.firstOrNull { !it.allDay } ?: events?.firstOrNull()
+                        val v = RemoteViews(pkg, R.layout.ai_widget_big)
+                        v.setTextColor(R.id.aiw_value, theme.accent)
+                        v.textColor(R.id.aiw_caption, theme.secondary)
+                        when {
+                            events == null -> {
+                                v.setTextViewText(R.id.aiw_value, "—")
+                                v.setTextViewText(R.id.aiw_caption, strings.get("calendarOff", "Allow calendar access in Vaulto"))
+                                v.setOnClickPendingIntent(R.id.aiw_block, openLink(context, "vaultonote://widgets"))
+                            }
+                            next == null -> {
+                                v.setTextViewText(R.id.aiw_value, "—")
+                                v.setTextViewText(R.id.aiw_caption, strings.get("noEvents", "No meetings ahead"))
+                            }
+                            else -> {
+                                v.setTextViewText(R.id.aiw_value, untilText(context, strings, nowMs, next))
+                                val whenText = eventTime(context, strings, now, next, true)
+                                v.setTextViewText(R.id.aiw_caption, if (locked) whenText else listOf(whenText, next.title).filter { it.isNotEmpty() }.joinToString(" · "))
+                                v.setOnClickPendingIntent(R.id.aiw_block, AiWidgetCalendar.openEvent(context, next))
+                            }
+                        }
+                        root.addView(R.id.aiw_container, v)
+                        if (record && next != null) {
+                            val row = RemoteViews(pkg, R.layout.ai_widget_buttons)
+                            row.removeAllViews(R.id.aiw_buttons)
+                            val b = RemoteViews(pkg, R.layout.ai_widget_button)
+                            b.setInt(R.id.aiw_button_bg, "setColorFilter", theme.buttonFill)
+                            b.setInt(R.id.aiw_button_bg, "setImageAlpha", theme.buttonAlpha)
+                            b.setImageViewResource(R.id.aiw_icon, R.drawable.ic_widget_mic)
+                            b.setInt(R.id.aiw_icon, "setColorFilter", theme.buttonContent)
+                            val label = strings.get("recordMeeting", "Record meeting")
+                            b.setTextViewText(R.id.aiw_label, label)
+                            b.setTextColor(R.id.aiw_label, theme.buttonContent)
+                            b.setContentDescription(R.id.aiw_button, label)
+                            b.setOnClickPendingIntent(R.id.aiw_button, recordLink(context, meetingTag, if (locked) "" else next.title))
+                            row.addView(R.id.aiw_buttons, b)
                             root.addView(R.id.aiw_container, row)
+                        }
+                    } else {
+                        // Tasks with dates from notes (snapshot) and calendar events, by time.
+                        val items = mutableListOf<PlanItem>()
+                        val taskRows = if (type == "agenda") data?.optJSONArray("rows") else null
+                        if (taskRows != null) {
+                            for (n in 0 until taskRows.length()) {
+                                val row = taskRows.optJSONObject(n) ?: continue
+                                items.add(PlanItem(row.optLong("at", nowMs), row.optBoolean("overdue"), null, row, n))
+                            }
+                        }
+                        events?.forEach { items.add(PlanItem(if (it.allDay) maxOf(it.begin, from) else it.begin, false, it, null, -1)) }
+                        val sorted = items.sortedWith(compareBy<PlanItem> { !it.overdue }.thenBy { it.at }).take(limit)
+                        if (locked) {
+                            val v = RemoteViews(pkg, R.layout.ai_widget_big)
+                            v.setTextViewText(R.id.aiw_value, items.size.toString())
+                            v.setTextViewText(R.id.aiw_caption, strings.get(if (type == "agenda") "planCount" else "eventCount", "Plans and meetings"))
+                            v.setTextColor(R.id.aiw_value, theme.accent)
+                            v.textColor(R.id.aiw_caption, theme.secondary)
+                            v.setOnClickPendingIntent(R.id.aiw_block, openLink(context, "vaultonote://home"))
+                            root.addView(R.id.aiw_container, v)
+                        } else if (sorted.isEmpty()) {
+                            if (events == null && type == "events") {
+                                hint(context, root, strings.get("calendarOff", "Allow calendar access in Vaulto"), theme, openLink(context, "vaultonote://widgets"))
+                            } else {
+                                hint(context, root, strings.get(if (type == "agenda") "noPlans" else "noEvents", "Nothing planned"), theme, null)
+                            }
+                        } else {
+                            val done = AiWidgetStore.doneTasks(context, schemaId, blockId)
+                            for (item in sorted) {
+                                val event = item.event
+                                if (event != null) {
+                                    val v = RemoteViews(pkg, R.layout.ai_widget_event)
+                                    v.setImageViewResource(R.id.aiw_check, R.drawable.ic_aiw_clock)
+                                    v.setInt(R.id.aiw_check, "setColorFilter", theme.accent)
+                                    v.setTextViewText(R.id.aiw_time, eventTime(context, strings, now, event, range == "week"))
+                                    v.textColor(R.id.aiw_time, theme.text)
+                                    v.setTextViewText(R.id.aiw_text, event.title)
+                                    v.textColor(R.id.aiw_text, theme.text)
+                                    v.setOnClickPendingIntent(R.id.aiw_row, AiWidgetCalendar.openEvent(context, event))
+                                    if (record && !event.allDay) {
+                                        v.setViewVisibility(R.id.aiw_action, View.VISIBLE)
+                                        v.setInt(R.id.aiw_action, "setColorFilter", theme.accent)
+                                        v.setContentDescription(R.id.aiw_action, strings.get("recordMeeting", "Record meeting"))
+                                        v.setOnClickPendingIntent(R.id.aiw_action, recordLink(context, meetingTag, event.title))
+                                    }
+                                    root.addView(R.id.aiw_container, v)
+                                } else if (item.task != null) {
+                                    root.addView(R.id.aiw_container, taskOrNoteRow(context, appWidgetId, schemaId, blockId, item.index, item.task, done, theme, strings, now, range == "week"))
+                                }
+                            }
                         }
                     }
                 }
@@ -512,6 +614,8 @@ object AiWidgetRenderer {
             }
         }
 
+        if (calendarUsed) AiWidgetCalendar.scheduleRefresh(context, now.timeInMillis, calendarEvents)
+
         // Note data is only as fresh as the last time the app was open: say when that was.
         val updatedAt = snapshot?.optLong("updatedAt", 0L) ?: 0L
         if (usesNotes && updatedAt > 0L) {
@@ -521,6 +625,94 @@ object AiWidgetRenderer {
             root.addView(R.id.aiw_container, footer)
         }
         return root
+    }
+
+    private data class PlanItem(val at: Long, val overdue: Boolean, val event: AiWidgetCalendar.Event?, val task: JSONObject?, val index: Int)
+
+    private fun hint(context: Context, root: RemoteViews, text: String, theme: Theme, click: PendingIntent? = openLink(context, "vaultonote://home")) {
+        val v = RemoteViews(context.packageName, R.layout.ai_widget_text)
+        v.setTextViewText(R.id.aiw_text, text)
+        v.textColor(R.id.aiw_text, theme.secondary)
+        v.setTextViewTextSize(R.id.aiw_text, TypedValue.COMPLEX_UNIT_SP, 12f)
+        if (click != null) v.setOnClickPendingIntent(R.id.aiw_text, click)
+        root.addView(R.id.aiw_container, v)
+    }
+
+    /** "Record the meeting": a voice note with the event's name as title and the meeting tag. */
+    private fun recordLink(context: Context, tag: String, title: String): PendingIntent {
+        val query = listOf("tag" to tag.filter { it.isLetterOrDigit() || it == '_' || it == '-' }, "title" to title.take(120))
+            .filter { it.second.isNotEmpty() }
+            .joinToString("&") { "${it.first}=${Uri.encode(it.second)}" }
+        return openLink(context, "vaultonote://record" + if (query.isNotEmpty()) "?$query" else "")
+    }
+
+    private fun clock(context: Context, at: Long): String = DateFormat.getTimeFormat(context).format(at)
+
+    private fun weekday(at: Long): String = java.text.SimpleDateFormat("EEE", Locale.getDefault()).format(at)
+
+    /** 14:30, "All day", or on another day "Mon 14:30". */
+    private fun eventTime(context: Context, strings: Strings, now: Calendar, event: AiWidgetCalendar.Event, withDay: Boolean): String {
+        val sameDay = localEpochDay(now) == localEpochDay(Calendar.getInstance().apply { timeInMillis = event.begin })
+        val time = if (event.allDay) strings.get("allDay", "All day") else clock(context, event.begin)
+        return if (withDay && !sameDay && event.begin > now.timeInMillis) "${weekday(event.begin)} $time" else time
+    }
+
+    /** "Now", "in 25 min", or the start time when it is further away. */
+    private fun untilText(context: Context, strings: Strings, nowMs: Long, event: AiWidgetCalendar.Event): String {
+        if (event.allDay) return strings.get("allDay", "All day")
+        val minutes = (event.begin - nowMs + 59_999L) / 60_000L
+        val sameDay = localEpochDay(Calendar.getInstance().apply { timeInMillis = nowMs }) ==
+            localEpochDay(Calendar.getInstance().apply { timeInMillis = event.begin })
+        return when {
+            event.begin <= nowMs -> strings.get("now", "Now")
+            minutes < 60 -> strings.get("inMinutes", "in {n} min").replace("{n}", minutes.toString())
+            sameDay -> clock(context, event.begin)
+            else -> "${weekday(event.begin)} ${clock(context, event.begin)}"
+        }
+    }
+
+    /**
+     * A row from the snapshot: a note (opens it) or an open task (circle that
+     * ticks it here; the app writes the tick into the note when it is opened).
+     */
+    private fun taskOrNoteRow(
+        context: Context, appWidgetId: Int, schemaId: String, blockId: String, index: Int,
+        item: JSONObject, done: Set<String>, theme: Theme, strings: Strings, now: Calendar, withDay: Boolean = false,
+    ): RemoteViews {
+        val task = item.optJSONObject("task")
+        val v = RemoteViews(context.packageName, R.layout.ai_widget_event)
+        val at = item.optLong("at", 0L)
+        val overdue = item.optBoolean("overdue")
+        val timeLabel = if (task != null && at > 0L) {
+            val sameDay = localEpochDay(now) == localEpochDay(Calendar.getInstance().apply { timeInMillis = at })
+            val t = if (item.optBoolean("allDay")) "" else clock(context, at)
+            when {
+                overdue -> "!"
+                withDay && !sameDay -> listOf(weekday(at), t).filter { it.isNotEmpty() }.joinToString(" ")
+                else -> t
+            }
+        } else ""
+        if (timeLabel.isEmpty()) v.setViewVisibility(R.id.aiw_time, View.GONE) else v.setTextViewText(R.id.aiw_time, timeLabel)
+        if (overdue) v.setTextColor(R.id.aiw_time, theme.accent) else v.textColor(R.id.aiw_time, theme.text)
+        v.setTextViewText(R.id.aiw_text, item.optString("text"))
+        val href = item.optString("href")
+        if (href.startsWith("vaultonote://")) v.setOnClickPendingIntent(R.id.aiw_row, openLink(context, href))
+        if (task != null) {
+            val ticked = done.contains(task.optString("t"))
+            v.setImageViewResource(R.id.aiw_check, if (ticked) R.drawable.ic_aiw_checked else R.drawable.ic_aiw_unchecked)
+            v.textColor(R.id.aiw_text, if (ticked) theme.secondary else theme.text)
+            if (!ticked) v.setOnClickPendingIntent(R.id.aiw_check, tap(context, appWidgetId, schemaId, blockId, "tick:$index"))
+            v.setContentDescription(R.id.aiw_check, strings.get("markDone", "Mark done"))
+        } else {
+            v.setImageViewResource(R.id.aiw_check, R.drawable.ic_aiw_note)
+            v.textColor(R.id.aiw_text, theme.text)
+        }
+        v.setInt(R.id.aiw_check, "setColorFilter", theme.accent)
+        if (item.optBoolean("sub")) {
+            val pad = (20 * context.resources.displayMetrics.density).toInt()
+            v.setViewPadding(R.id.aiw_row, pad, 0, 0, 0)
+        }
+        return v
     }
 
     private fun timeText(context: Context, now: Calendar, at: Long): String {

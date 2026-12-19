@@ -4,7 +4,7 @@ const schema = require('../.test-build/widgets/widgets/widgetSchema.js');
 const runtime = require('../.test-build/widgets/widgets/widgetRuntime.js');
 const templates = require('../.test-build/widgets/widgets/widgetTemplates.js');
 
-const { validateWidgetSchema, parseWidgetReply, actionHref, fitSize } = schema;
+const { validateWidgetSchema, parseWidgetReply, actionHref, fitSize, usesCalendar } = schema;
 
 const ok = (input) => {
     const result = validateWidgetSchema(input);
@@ -307,6 +307,55 @@ test('a block list under a misnamed key (small models) is still found', () => {
     assert.equal(s.blocks.length, 2);
 });
 
+// ─── plans, meetings, calendar ────────────────────────────────────────────────
+
+test('plans: the day plan has dated tasks (reminders or dates in the item), overdue first; ticks carry note and text', () => {
+    const at = (h, dayOffset = 0) => new Date(2026, 11, 19 + dayOffset, h, 0).getTime();
+    const notes = [
+        note('a', { taskText: '- [ ] Call Anna\n- [ ] Send report 2026-12-19 17:30\n- [x] Done 2026-12-19\n- [ ] Someday' }),
+        note('b', { taskText: '- [ ] Pay rent 18.12\n- [ ] Dentist 2026-12-22 09:00\n- [ ] Buy gift 20.12' }),
+    ];
+    const reminders = [{ noteId: 'a', title: 'Call Anna', at: at(16) }];
+    const day = snap.buildWidgetSnapshot(widget([{ type: 'agenda', range: 'today' }]), notes, reminders, { now: NOW, appLocked: false });
+    assert.deepEqual(day.blocks.b1.rows.map(r => r.text), ['Pay rent 18.12', 'Call Anna', 'Send report 2026-12-19 17:30']);
+    assert.equal(day.blocks.b1.rows[0].overdue, true);
+    assert.equal(day.blocks.b1.rows[0].allDay, true);
+    assert.deepEqual(day.blocks.b1.rows[1].task, { n: 'a', t: 'Call Anna' });
+    assert.equal(day.blocks.b1.rows[1].at, at(16));
+    const tomorrow = snap.buildWidgetSnapshot(widget([{ type: 'agenda', range: 'tomorrow' }]), notes, reminders, { now: NOW, appLocked: false });
+    assert.deepEqual(tomorrow.blocks.b1.rows.map(r => r.text), ['Buy gift 20.12']);
+    const week = snap.buildWidgetSnapshot(widget([{ type: 'plan', range: 'week' }]), notes, reminders, { now: NOW, appLocked: false });
+    assert.equal(week.blocks.b1.rows.length, 5);
+    assert.equal(snap.dueFromText('Meet 31.02', NOW), null, 'no such date');
+    const locked = snap.buildWidgetSnapshot(widget([{ type: 'agenda' }, { type: 'events', range: 'next' }]), notes, reminders, { now: NOW, appLocked: true });
+    assert.deepEqual(locked.blocks, { b1: { locked: true }, b2: { locked: true } }, 'with the app lock: counts only, also for calendar titles');
+});
+
+test('meetings: preset or #meeting notes, newest first, open action items of the latest under it', () => {
+    const notes = [
+        note('old', { meeting: true, createdAt: NOW - 3 * DAY, title: 'Weekly sync' }),
+        note('new', { meeting: true, createdAt: NOW - DAY, title: 'Planning', taskText: 'summary', meetingTaskText: '- [ ] Draft budget — Oleg\n- [x] Book room\n- [ ] Send notes' }),
+        note('plain', { createdAt: NOW, title: 'Groceries' }),
+    ];
+    const s = snap.buildWidgetSnapshot(widget([{ type: 'meetings', limit: 2 }]), notes, [], { now: NOW, appLocked: false });
+    assert.deepEqual(s.blocks.b1.rows.map(r => [r.text, !!r.sub]), [['Planning', false], ['Draft budget — Oleg', true], ['Send notes', true], ['Weekly sync', false]]);
+    assert.deepEqual(s.blocks.b1.rows[1].task, { n: 'new', t: 'Draft budget — Oleg' });
+    assert.equal(snap.isMeetingText('Call with team #встреча'), true);
+    assert.equal(snap.isMeetingText('#work notes'), false);
+});
+
+test('notes: only voice recordings, newest first; calendar blocks parse and need READ_CALENDAR', () => {
+    const notes = [note('t', { createdAt: NOW - 1000 }), note('v1', { audioSeconds: 30, createdAt: NOW - 5000 }), note('v2', { audioSeconds: 60, createdAt: NOW - 2000 })];
+    const s = snap.buildWidgetSnapshot(widget([{ type: 'notes', voice: true }]), notes, [], { now: NOW, appLocked: false });
+    assert.deepEqual(s.blocks.b1.rows.map(r => r.text), ['Note v2', 'Note v1']);
+    const { schema: w } = ok({ blocks: [{ type: 'calendar', range: 'next' }, { type: 'agenda', range: 'week', events: false }, { type: 'meeting_notes' }] });
+    assert.deepEqual(w.blocks.map(b => b.type), ['events', 'agenda', 'meetings']);
+    assert.equal(w.blocks[0].record, true);
+    assert.equal(usesCalendar(w), true);
+    assert.equal(usesCalendar(ok({ blocks: [{ type: 'agenda', events: false }] }).schema), false);
+    assert.equal(actionHref({ kind: 'digest' }), 'vaultonote://digest?period=day');
+});
+
 // ─── server data (POST /widgets/data, mocked answers) ───────────────────────
 
 const data = require('../.test-build/widgets/widgets/widgetData.js');
@@ -324,6 +373,7 @@ test('data: due blocks become request items in the server contract', () => {
     assert.deepEqual(items[0], { key: 'w1:wx', source: 'weather', params: { lat: 55.75, lon: 37.62, units: 'metric' } });
     assert.deepEqual(items[1].params, { base: 'USD', symbols: ['EUR', 'RUB'] });
     assert.deepEqual(items[2].params, { ids: ['bitcoin'], vs: 'usd' });
+    assert.deepEqual(items[3].params, { url: 'https://example.com/feed.xml', limit: 2 });
     const later = data.dueDataItems([dataWidget()], { 'w1:wx': { triedAt: NOW, nextAt: NOW + 1000 } }, NOW);
     assert.equal(later.length, 3);
     assert.equal(data.dueDataItems([dataWidget()], { 'w1:wx': { triedAt: NOW, nextAt: NOW + 1000 } }, NOW, true).length, 4);
@@ -335,24 +385,25 @@ test('data: 404 (endpoint not deployed), errors and junk read as unavailable; re
     assert.equal(data.parseDataResponse(200, { nope: 1 }).unavailable, true);
     const parsed = data.parseDataResponse(200, { items: [
         { key: 'a', ok: true, data: {}, fetched_at: '2026-12-19T10:00:00Z', refresh_after_s: 60 },
-        { key: 'b', ok: false, error: 'rate_limited' },
+        { key: 'b', ok: false, error: 'rate_limited', refresh_after_s: 3600 },
         { nokey: true },
     ], server_time: 'x' });
     assert.equal(parsed.items.length, 2);
     assert.equal(data.nextRefreshAt(parsed.items[0], NOW), NOW + 15 * 60 * 1000, 'never sooner than 15 minutes');
-    assert.equal(data.nextRefreshAt(parsed.items[1], NOW), NOW + 15 * 60 * 1000);
+    assert.equal(data.nextRefreshAt(parsed.items[1], NOW), NOW + 3600 * 1000, 'errors carry the wait too');
+    assert.equal(data.nextRefreshAt(null, NOW), NOW + 15 * 60 * 1000);
     assert.equal(data.nextRefreshAt({ key: 'c', ok: true, data: {} }, NOW), NOW + 30 * 60 * 1000);
 });
 
 test('data: weather, rates, crypto and news become the lines the widget shows', () => {
     const blocks = dataWidget().schema.blocks;
-    const wx = data.formatDataView(blocks[0], { current: { temperature: -3.4, weather_code: 71 }, daily: { temperature_min: [-8.2], temperature_max: [-1.6] } }, NOW, 'en');
+    const wx = data.formatDataView(blocks[0], { lat: 55.75, lon: 37.62, units: 'metric', timezone: 'Europe/Moscow', current: { time: '2026-12-19T10:00', temperature: -3.4, apparent_temperature: -8, humidity: 80, weather_code: 71, is_day: 1, wind_speed: 4 }, daily: [{ date: '2026-12-19', weather_code: 71, temp_max: -1.6, temp_min: -8.2 }], attribution: 'Weather data by Open-Meteo.com' }, NOW, 'en');
     assert.equal(wx.value, '❄️ -3°C');
     assert.equal(wx.caption, 'Moscow · -8…-2°C');
-    assert.equal(wx.attribution, 'Open-Meteo');
+    assert.equal(wx.attribution, 'Weather data by Open-Meteo.com', 'the server names its source');
     const fx = data.formatDataView(blocks[1], { base: 'USD', rates: { EUR: 0.9213, RUB: 99.5 } }, NOW, 'en');
     assert.deepEqual(fx.rows.map(r => r.text), ['1 USD = 0.9213 EUR', '1 USD = 99.5 RUB']);
-    const btc = data.formatDataView(blocks[2], { prices: { bitcoin: { usd: 97123.4, change_24h: 2.345 } } }, NOW, 'en', true);
+    const btc = data.formatDataView(blocks[2], { prices: { bitcoin: { usd: 97123.4, change_24h: 2.345, changes_24h: { usd: 2.345 } } }, missing: [], attribution: 'CoinGecko' }, NOW, 'en', true);
     assert.equal(btc.value, '97,123 USD');
     assert.equal(btc.caption, 'bitcoin · +2.3%');
     assert.equal(btc.stale, true);

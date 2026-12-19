@@ -119,6 +119,74 @@ export const WIDGET_TEMPLATES: WidgetTemplate[] = [
         }),
     },
     {
+        // "My day": tasks with dates from notes and the calendar's meetings, by time.
+        id: 'dayplan',
+        fields: [{ key: 'range', kind: 'choice', options: ['today', 'tomorrow', 'week'] }],
+        defaults: { range: 'today' },
+        build: v => ({
+            title: '', size: v.range === 'week' ? 'large' : 'medium',
+            blocks: [
+                { type: 'clock', show: 'date' },
+                { type: 'agenda', range: v.range, tasks: true, events: true, limit: v.range === 'week' ? 8 : 4 },
+            ],
+        }),
+    },
+    {
+        id: 'nextmeeting',
+        fields: [],
+        defaults: {},
+        build: () => ({
+            title: '', size: 'medium',
+            blocks: [{ type: 'events', range: 'next', record: true }],
+        }),
+    },
+    {
+        // Last meetings and what was agreed: notes made with the meeting preset or #meeting.
+        id: 'meetings',
+        fields: [],
+        defaults: {},
+        build: () => ({
+            title: '', size: 'large',
+            blocks: [
+                { type: 'events', range: 'next', record: true },
+                { type: 'meetings', limit: 2, actions: true },
+            ],
+        }),
+    },
+    {
+        id: 'voice',
+        fields: [],
+        defaults: {},
+        build: () => ({
+            title: '', size: 'medium',
+            blocks: [
+                { type: 'notes', voice: true, limit: 3 },
+                { type: 'buttons', buttons: [{ label: '', icon: 'mic', action: { kind: 'record' } }] },
+            ],
+        }),
+    },
+    {
+        id: 'pinned',
+        fields: [],
+        defaults: {},
+        build: () => ({ title: '', size: 'medium', blocks: [{ type: 'notes', pinned: true, limit: 4 }] }),
+    },
+    {
+        // The day in numbers and a button for the AI summary of it.
+        id: 'digest',
+        fields: [],
+        // Labels in the app's language come from the screen (widgets.templates.digest.*).
+        defaults: {},
+        build: v => ({
+            title: '', size: 'medium',
+            blocks: [
+                { type: 'stat', metric: 'notes_today', label: v.notesLabel || 'Notes today' },
+                { type: 'stat', metric: 'tasks_due_today', label: v.tasksLabel || 'Tasks for today' },
+                { type: 'buttons', buttons: [{ label: '', icon: 'star', action: { kind: 'digest' } }, { label: '', icon: 'mic', action: { kind: 'record' } }] },
+            ],
+        }),
+    },
+    {
         id: 'clock',
         fields: [{ key: 'text', kind: 'text', max: 80 }],
         defaults: { text: '' },

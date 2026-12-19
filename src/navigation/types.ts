@@ -7,6 +7,7 @@ export type RootStackParamList = {
         shortcutNoteId?: string;
         /** Widget "record into #tag": the recording becomes a note with this tag. */
         recordTag?: string;
+        recordTitle?: string;
         /** Widget "open #tag": the list filtered by it (stamped, so the same tag again re-applies). */
         filterTag?: string;
         filterTagAt?: number;
@@ -23,6 +24,8 @@ export type RootStackParamList = {
         sharedText?: string;
         /** Created from the list filtered by this tag: the note gets it when the user leaves it. */
         initialTag?: string;
+        /** A new note's title (a widget's "record the meeting" gives the event's name). */
+        initialTitle?: string;
         /** "Handwritten note": a new note that opens straight on a blank drawing. */
         initialDrawing?: boolean;
     };

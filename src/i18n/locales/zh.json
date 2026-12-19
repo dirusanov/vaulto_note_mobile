@@ -1410,7 +1410,8 @@
     "question": "这周我的笔记里有什么？请总结要点和未完成的任务。",
     "settingTitle": "每周总结",
     "settingDesc": "每周日晚上",
-    "permissionDenied": "请在设置中允许通知"
+    "permissionDenied": "请在设置中允许通知",
+    "dayQuestion": "我今天的笔记里有什么？请总结要点和未完成的任务。"
   },
   "meeting": {
     "transcribing": "正在转写会议：第 {{part}} 部分，共 {{total}} 部分",
@@ -1736,7 +1737,20 @@
       "noTasks": "没有未完成的任务",
       "noNotes": "还没有笔记",
       "updated": "更新于 {time}",
-      "days_other": "天"
+      "days_other": "天",
+      "loadData": "打开 Vaulto 以加载",
+      "noMeetings": "还没有会议笔记",
+      "noPlans": "没有计划",
+      "noEvents": "接下来没有会议",
+      "calendarOff": "请允许 Vaulto 访问日历",
+      "now": "现在",
+      "inMinutes": "{n} 分钟后",
+      "allDay": "全天",
+      "recordMeeting": "录制会议",
+      "meetingTag": "会议",
+      "planCount": "计划和会议",
+      "eventCount": "会议",
+      "markDone": "标记为完成"
     },
     "templates": {
       "countdown": {
@@ -1783,6 +1797,27 @@
       "clock": {
         "name": "时钟",
         "text": "下方文字（可选）"
+      },
+      "dayplan": {
+        "name": "我的一天",
+        "range": "时间段"
+      },
+      "nextmeeting": {
+        "name": "下一个会议"
+      },
+      "meetings": {
+        "name": "会议"
+      },
+      "voice": {
+        "name": "语音笔记"
+      },
+      "pinned": {
+        "name": "已置顶的笔记"
+      },
+      "digest": {
+        "name": "今日总结",
+        "notesLabel": "今天的笔记",
+        "tasksLabel": "今天的任务"
       }
     },
     "options": {
@@ -1796,7 +1831,12 @@
       "any": "全部",
       "today": "今天",
       "overdue": "已逾期",
-      "week": "本周"
-    }
+      "week": "本周",
+      "tomorrow": "明天"
+    },
+    "dataHint": "汇率、天气和新闻通过 Vaulto 服务器获取，应用打开时更新。没有网络时，小组件会显示最近的数值及其时间。",
+    "previewNextEvent": "日历中的下一个会议：“25 分钟后”",
+    "previewEvents": "手机日历中的活动会显示在这里",
+    "calendarDenied": "没有日历权限时，小组件只显示笔记中的任务"
   }
 }

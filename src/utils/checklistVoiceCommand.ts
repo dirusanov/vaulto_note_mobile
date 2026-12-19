@@ -436,3 +436,17 @@ export const applyAgentTicksInPlace = (before: string, after: string): string | 
     }
     return ticked.length > 0 ? tickItems(before, ticked) : null;
 };
+
+/**
+ * Ticks one checklist item, found by its text, keeping the note's format
+ * (Markdown or the rich editor's HTML). For a home-screen widget's tick,
+ * applied by the app; null when the item is not there or already done.
+ */
+export const checkChecklistItemByText = (content: string, itemText: string): string | null => {
+    const wanted = normalizeChecklistCommandText(itemText);
+    if (!content || !wanted) return null;
+    const items = new Set([wanted]);
+    return isRichHtmlContent(content)
+        ? updateRichChecklistItemsCheckedPreservingFormat(content, items)
+        : updateMarkdownChecklistItemsCheckedPreservingFormat(content, items);
+};

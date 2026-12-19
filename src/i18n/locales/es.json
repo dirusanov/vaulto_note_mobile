@@ -1418,7 +1418,8 @@
     "question": "¿Qué hubo en mis notas esta semana? Resume lo principal y las tareas pendientes.",
     "settingTitle": "Resumen semanal",
     "settingDesc": "Los domingos por la tarde",
-    "permissionDenied": "Permite las notificaciones en Ajustes"
+    "permissionDenied": "Permite las notificaciones en Ajustes",
+    "dayQuestion": "¿Qué pasó hoy en mis notas? Resume lo principal y las tareas pendientes."
   },
   "meeting": {
     "transcribing": "Transcribiendo la reunión: parte {{part}} de {{total}}",
@@ -1754,7 +1755,20 @@
       "noNotes": "Aún no hay notas",
       "updated": "Actualizado {time}",
       "days_one": "día",
-      "days_other": "días"
+      "days_other": "días",
+      "loadData": "Abre Vaulto para cargar",
+      "noMeetings": "Aún no hay notas de reuniones",
+      "noPlans": "Nada planeado",
+      "noEvents": "No hay reuniones próximas",
+      "calendarOff": "Permite a Vaulto acceder al calendario",
+      "now": "Ahora",
+      "inMinutes": "en {n} min",
+      "allDay": "Todo el día",
+      "recordMeeting": "Grabar reunión",
+      "meetingTag": "reunion",
+      "planCount": "Planes y reuniones",
+      "eventCount": "Reuniones",
+      "markDone": "Marcar como hecha"
     },
     "templates": {
       "countdown": {
@@ -1801,6 +1815,27 @@
       "clock": {
         "name": "Reloj",
         "text": "Texto debajo (opcional)"
+      },
+      "dayplan": {
+        "name": "Mi día",
+        "range": "Periodo"
+      },
+      "nextmeeting": {
+        "name": "Próxima reunión"
+      },
+      "meetings": {
+        "name": "Reuniones"
+      },
+      "voice": {
+        "name": "Notas de voz"
+      },
+      "pinned": {
+        "name": "Notas fijadas"
+      },
+      "digest": {
+        "name": "Resumen del día",
+        "notesLabel": "Notas de hoy",
+        "tasksLabel": "Tareas para hoy"
       }
     },
     "options": {
@@ -1814,7 +1849,12 @@
       "any": "Todas",
       "today": "Hoy",
       "overdue": "Vencidas",
-      "week": "Esta semana"
-    }
+      "week": "Esta semana",
+      "tomorrow": "Mañana"
+    },
+    "dataHint": "Las cotizaciones, el tiempo y las noticias llegan a través del servidor de Vaulto y se actualizan mientras la app está abierta. Sin conexión, el widget conserva los últimos valores y su hora.",
+    "previewNextEvent": "Próxima reunión de tu calendario: «en 25 min»",
+    "previewEvents": "Aquí aparecerán los eventos del calendario del teléfono",
+    "calendarDenied": "Sin acceso al calendario, el widget solo muestra tareas de las notas"
   }
 }

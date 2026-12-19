@@ -1418,7 +1418,8 @@
     "question": "Que s’est-il passé dans mes notes cette semaine ? Résume l’essentiel et les tâches en cours.",
     "settingTitle": "Résumé de la semaine",
     "settingDesc": "Le dimanche soir",
-    "permissionDenied": "Autorisez les notifications dans les Réglages"
+    "permissionDenied": "Autorisez les notifications dans les Réglages",
+    "dayQuestion": "Que s’est-il passé dans mes notes aujourd’hui ? Résume l’essentiel et les tâches ouvertes."
   },
   "meeting": {
     "transcribing": "Transcription de la réunion : partie {{part}} sur {{total}}",
@@ -1755,7 +1756,20 @@
       "updated": "Mis à jour {time}",
       "days_one": "jour",
       "days_many": "jours",
-      "days_other": "jours"
+      "days_other": "jours",
+      "loadData": "Ouvrez Vaulto pour charger",
+      "noMeetings": "Pas encore de notes de réunion",
+      "noPlans": "Rien de prévu",
+      "noEvents": "Aucune réunion à venir",
+      "calendarOff": "Autorisez Vaulto à accéder au calendrier",
+      "now": "Maintenant",
+      "inMinutes": "dans {n} min",
+      "allDay": "Toute la journée",
+      "recordMeeting": "Enregistrer la réunion",
+      "meetingTag": "reunion",
+      "planCount": "Plans et réunions",
+      "eventCount": "Réunions",
+      "markDone": "Marquer comme fait"
     },
     "templates": {
       "countdown": {
@@ -1802,6 +1816,27 @@
       "clock": {
         "name": "Horloge",
         "text": "Texte dessous (facultatif)"
+      },
+      "dayplan": {
+        "name": "Ma journée",
+        "range": "Période"
+      },
+      "nextmeeting": {
+        "name": "Prochaine réunion"
+      },
+      "meetings": {
+        "name": "Réunions"
+      },
+      "voice": {
+        "name": "Notes vocales"
+      },
+      "pinned": {
+        "name": "Notes épinglées"
+      },
+      "digest": {
+        "name": "Bilan du jour",
+        "notesLabel": "Notes du jour",
+        "tasksLabel": "Tâches du jour"
       }
     },
     "options": {
@@ -1815,7 +1850,12 @@
       "any": "Toutes",
       "today": "Aujourd’hui",
       "overdue": "En retard",
-      "week": "Cette semaine"
-    }
+      "week": "Cette semaine",
+      "tomorrow": "Demain"
+    },
+    "dataHint": "Les cours, la météo et les actualités passent par le serveur Vaulto et se mettent à jour tant que l’app est ouverte. Hors connexion, le widget garde les dernières valeurs et leur heure.",
+    "previewNextEvent": "Prochaine réunion de votre calendrier : « dans 25 min »",
+    "previewEvents": "Les événements du calendrier du téléphone apparaîtront ici",
+    "calendarDenied": "Sans accès au calendrier, le widget n’affiche que les tâches des notes"
   }
 }

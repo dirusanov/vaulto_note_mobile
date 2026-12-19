@@ -189,6 +189,18 @@ class AiWidgetsModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(AiWidgetStore.rawData(context, schemaId))
     }
 
+    /** Tasks ticked on the home screen since the last call: [{n: noteId, t: item text, at}]. */
+    @ReactMethod
+    fun takeTicks(promise: Promise) {
+        promise.resolve(AiWidgetStore.takeTicks(context))
+    }
+
+    @ReactMethod
+    fun refreshAll(promise: Promise) {
+        AiWidgetRenderer.refresh(context)
+        promise.resolve(true)
+    }
+
     @ReactMethod
     fun clearSnapshots(promise: Promise) {
         try {

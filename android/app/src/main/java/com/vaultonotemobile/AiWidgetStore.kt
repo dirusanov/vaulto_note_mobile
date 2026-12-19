@@ -2,6 +2,7 @@ package com.vaultonotemobile
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -21,6 +22,7 @@ object AiWidgetStore {
     private const val SNAPSHOT = "n:"
     private const val DATA = "d:"
     private const val STRINGS = "strings"
+    private const val TICKS = "ticks"
     private const val PENDING_PIN = "pending_pin"
     private const val PENDING_PIN_AT = "pending_pin_at"
     private const val PENDING_PIN_MS = 120_000L
@@ -151,16 +153,67 @@ object AiWidgetStore {
         parse(prefs(context).getString(SNAPSHOT + schemaId, null))
 
     fun saveSnapshot(context: Context, schemaId: String, snapshot: String?) {
-        val editor = prefs(context).edit()
+        val p = prefs(context)
+        val editor = p.edit()
         if (snapshot == null) editor.remove(SNAPSHOT + schemaId) else editor.putString(SNAPSHOT + schemaId, snapshot)
+        // A fresh snapshot already reflects ticks the app wrote into notes; keep only those still waiting.
+        val waiting = pendingTicks(context).let { list -> (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("t") }.toSet() }
+        val prefix = "$STATE$schemaId:"
+        p.all.keys.filter { it.startsWith(prefix) && it.endsWith(":done") }.forEach { key ->
+            val kept = doneFrom(p.getString(key, null)).filter { it in waiting }
+            if (kept.isEmpty()) editor.remove(key) else editor.putString(key, JSONArray(kept).toString())
+        }
         editor.apply()
+    }
+
+    // ─── ticks of tasks from notes (applied to the notes by the app) ──────
+
+    private fun doneFrom(raw: String?): List<String> = try {
+        val list = JSONArray(raw ?: "[]")
+        (0 until list.length()).map { list.optString(it) }.filter { it.isNotEmpty() }
+    } catch (e: JSONException) {
+        emptyList()
+    } catch (e: ClassCastException) {
+        emptyList()
+    }
+
+    fun doneTasks(context: Context, schemaId: String, blockId: String): Set<String> =
+        try {
+            doneFrom(prefs(context).getString("$STATE$schemaId:$blockId:done", null)).toSet()
+        } catch (e: ClassCastException) {
+            emptySet()
+        }
+
+    fun pendingTicks(context: Context): JSONArray = try {
+        JSONArray(prefs(context).getString(TICKS, "[]"))
+    } catch (e: JSONException) {
+        JSONArray()
+    }
+
+    /** A task ticked on the home screen: shown done at once, written into its note when the app opens. */
+    @Synchronized
+    fun addTick(context: Context, schemaId: String, blockId: String, noteId: String, text: String) {
+        val p = prefs(context)
+        val ticks = pendingTicks(context)
+        if (ticks.length() < 200) ticks.put(JSONObject().put("n", noteId).put("t", text).put("at", System.currentTimeMillis()))
+        val key = "$STATE$schemaId:$blockId:done"
+        val done = (doneFrom(p.getString(key, null)) + text).distinct().takeLast(50)
+        p.edit().putString(TICKS, ticks.toString()).putString(key, JSONArray(done).toString()).commit()
+    }
+
+    @Synchronized
+    fun takeTicks(context: Context): String {
+        val raw = pendingTicks(context).toString()
+        prefs(context).edit().remove(TICKS).commit()
+        return raw
     }
 
     /** Sign-out, encryption reset: no note text may stay on the home screen. */
     fun clearSnapshots(context: Context) {
         val p = prefs(context)
         val editor = p.edit()
-        p.all.keys.filter { it.startsWith(SNAPSHOT) }.forEach { editor.remove(it) }
+        p.all.keys.filter { it.startsWith(SNAPSHOT) || (it.startsWith(STATE) && it.endsWith(":done")) }.forEach { editor.remove(it) }
+        editor.remove(TICKS)
         editor.commit()
     }
 

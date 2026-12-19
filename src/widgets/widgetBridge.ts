@@ -6,7 +6,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { actionHref, validateWidgetSchema, type WidgetAction, type WidgetSchema } from './widgetSchema';
 
 type NativeAiWidgets = {
@@ -21,6 +21,8 @@ type NativeAiWidgets = {
     setSnapshot(id: string, snapshot: string | null): Promise<boolean>;
     setData(id: string, data: string | null): Promise<boolean>;
     getData(id: string): Promise<string | null>;
+    takeTicks(): Promise<string>;
+    refreshAll(): Promise<boolean>;
     clearSnapshots(): Promise<boolean>;
 };
 
@@ -185,6 +187,41 @@ export async function setWidgetData(id: string, data: { blocks: Record<string, u
     await AsyncStorage.setItem(`${STORAGE_KEY}:data:${id}`, JSON.stringify(data));
 }
 
+/** Tasks ticked on the home screen since the last call (the app writes them into the notes). */
+export async function takeWidgetTicks(): Promise<{ n: string; t: string }[]> {
+    if (!native) return [];
+    try {
+        const parsed = JSON.parse(await native.takeTicks());
+        return Array.isArray(parsed)
+            ? parsed.filter(item => item && typeof item.n === 'string' && typeof item.t === 'string')
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+/** Redraw every placed widget (after calendar access was granted). */
+export async function refreshAllWidgets(): Promise<void> {
+    await native?.refreshAll().catch(() => undefined);
+}
+
+/**
+ * Calendar widgets read the phone's events on the phone. Asked only when
+ * someone saves such a widget; a refusal leaves the widget saying how to allow it.
+ */
+export async function ensureCalendarAccess(): Promise<boolean> {
+    if (Platform.OS !== 'android') return false;
+    try {
+        const permission = PermissionsAndroid.PERMISSIONS.READ_CALENDAR;
+        if (await PermissionsAndroid.check(permission)) return true;
+        const granted = (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
+        if (granted) await refreshAllWidgets();
+        return granted;
+    } catch {
+        return false;
+    }
+}
+
 /** Sign-out, encryption reset: no note text stays on the home screen. */
 export async function clearWidgetSnapshots(): Promise<void> {
     if (!native) return;
@@ -195,7 +232,11 @@ export async function clearWidgetSnapshots(): Promise<void> {
     }
 }
 
-const NATIVE_KEYS = ['setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated', 'loadData'] as const;
+const NATIVE_KEYS = [
+    'setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated', 'loadData',
+    'noMeetings', 'noPlans', 'noEvents', 'calendarOff', 'now', 'inMinutes', 'allDay', 'recordMeeting', 'meetingTag',
+    'planCount', 'eventCount', 'markDone',
+] as const;
 
 /** Words the widgets show, in the app's language (the home screen cannot ask i18next). */
 export async function pushWidgetStrings(): Promise<void> {
