@@ -150,23 +150,25 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
     const applyTicks = () => {
         const { writers: w } = latest.current;
         if (!w) return;
-        void applyWidgetTicks(latest.current.notes, w).then(count => {
-            if (count === 0) void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
-        });
+        // A tick changes its note, and the changed note refreshes the snapshot (fingerprint below).
+        void applyWidgetTicks(latest.current.notes, w);
     };
     useEffect(() => {
         if (hydrated && userId && homeScreenWidgetsAvailable()) applyTicks();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [hydrated, userId]);
 
-    // A cheap fingerprint: the list changes size, a note is edited, a note locks or unlocks.
+    // A cheap fingerprint: the list changes size, a note is edited, a note locks or
+    // unlocks, or its text is decrypted after start (same dates, longer text).
     let newest = 0;
     let locked = 0;
+    let textLength = 0;
     for (const note of notes) {
         newest = Math.max(newest, time(note.updated_at), time(note.content_updated_at));
         if (note.locked) locked++;
+        textLength += (note.content?.length ?? 0) + (note.title?.length ?? 0);
     }
-    const fingerprint = `${userId}:${notes.length}:${newest}:${locked}`;
+    const fingerprint = `${userId}:${notes.length}:${newest}:${locked}:${textLength}`;
 
     useEffect(() => {
         if (!hydrated || !homeScreenWidgetsAvailable()) return;

@@ -127,7 +127,7 @@ export const WIDGET_TEMPLATES: WidgetTemplate[] = [
             title: '', size: v.range === 'week' ? 'large' : 'medium',
             blocks: [
                 { type: 'clock', show: 'date' },
-                { type: 'agenda', range: v.range, tasks: true, events: true, limit: v.range === 'week' ? 8 : 4 },
+                { type: 'agenda', range: v.range, tasks: true, events: true, limit: v.range === 'week' ? 6 : 3 },
             ],
         }),
     },

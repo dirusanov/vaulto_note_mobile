@@ -201,7 +201,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                         {rows.slice(0, 6).map((row, index) => (
                             <View key={index} style={[styles.row, styles.listRow, row.sub ? { paddingStart: 20 } : null]}>
                                 <MaterialIcons name={row.task ? 'radio-button-unchecked' : 'description'} size={18} color={palette.accent} />
-                                {row.at !== undefined && !row.allDay && (
+                                {row.at !== undefined && (!row.allDay || row.overdue) && (
                                     <Text style={{ color: row.overdue ? palette.accent : palette.text, fontSize: 13, fontWeight: '700', marginStart: 8 }}>
                                         {row.overdue ? '!' : new Date(row.at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}
                                     </Text>

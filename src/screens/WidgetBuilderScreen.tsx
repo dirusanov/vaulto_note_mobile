@@ -135,10 +135,14 @@ export const WidgetBuilderScreen = () => {
 
     // ─── snapshot for the preview: real notes, same privacy rules ──────────
 
-    const previewSnapshot: WidgetSnapshot | null = useMemo(() => {
-        if (!draft || !usesNoteData(draft.schema)) return null;
-        return buildWidgetSnapshot(draft.schema, getAllNotes().map(toSnapshotNote), [], { now: Date.now(), appLocked });
-    }, [draft, getAllNotes, appLocked]);
+    const snapshotNotes = useMemo(() => getAllNotes().map(toSnapshotNote), [getAllNotes, mode]);
+    const snapshotFor = (schema: WidgetSchema): WidgetSnapshot | null =>
+        usesNoteData(schema) ? buildWidgetSnapshot(schema, snapshotNotes, [], { now: Date.now(), appLocked }) : null;
+    const previewSnapshot: WidgetSnapshot | null = useMemo(
+        () => (draft ? snapshotFor(draft.schema) : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [draft, snapshotNotes, appLocked],
+    );
 
     // ─── actions ───────────────────────────────────────────────────────────
 
@@ -566,7 +570,7 @@ export const WidgetBuilderScreen = () => {
                         <MaterialIcons name={bindAppWidgetId !== undefined ? 'add-to-home-screen' : 'chevron-right'} size={24} color={colors.textTertiary} style={rtlFlip} />
                     </View>
                     <View style={styles.previewWrap}>
-                        <WidgetPreview schema={widget.schema} systemDark={systemDark} maxWidth={240} />
+                        <WidgetPreview schema={widget.schema} snapshot={snapshotFor(widget.schema)} systemDark={systemDark} maxWidth={240} />
                     </View>
                 </TouchableOpacity>
             ))}

@@ -436,9 +436,10 @@ object AiWidgetRenderer {
                     }
                 }
                 "agenda", "events" -> {
-                    usesNotes = true
                     calendarUsed = true
                     val type = block.optString("type")
+                    // The calendar is read live; only the plan's tasks come from the app's snapshot.
+                    if (type == "agenda") usesNotes = true
                     val range = block.optString("range", "today")
                     val limit = block.optInt("limit", 5).coerceIn(1, 6)
                     val data = snapshotBlocks?.optJSONObject(blockId)
