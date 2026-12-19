@@ -3,6 +3,10 @@
 ## [1.0.126] - 2026-12-19
 
 ### Added
+- Home-screen widgets you make yourself (Settings → Home-screen widgets, Android): describe one in words and the cloud AI builds it, or pick a template (countdown, habit, checklist, day plan, meetings, voice notes, pinned notes, clock…) with no AI at all. AI is used only to build it; only the description is sent, never notes. A request the widget cannot do (another app's inbox, for example) is said plainly instead of offering an empty widget.
+- One widget fits every size: mini 2×1, small 2×2, medium 4×2 and large 4×4 in the launcher's list, and it adapts when resized; the app previews each size before you add it.
+- Widgets with your notes: "My day" (tasks due today with the phone calendar's events), meetings with the open action items of the latest one, tasks you can tick on the home screen, recent, pinned and voice notes, counters. With end-to-end encryption they are updated while the app is open; privacy switches hide titles, protected notes and titles under the app lock.
+- Exchange rates, crypto, weather and news widgets, fetched through the Vaulto server (nothing goes from the phone to the data providers); without a connection they keep the last values and their time.
 - Handwritten note in one tap: long-press the app icon → "Handwritten note", or the pen button in the list's bottom bar on tablets (and on phones once a pen has been used). It opens a new note on a blank page.
 - The first drawing explains the AI button once: circle the writing with the lasso and tap ✨ to solve, check, tidy up or translate it. In a protected or on-device note the assistant says up front that it reads the handwriting but cannot draw.
 - Ask your notes on the phone: the answer streams in and can be stopped, says plainly when nothing was found, finds other word forms and abbreviations, and links common Russian and English words.
