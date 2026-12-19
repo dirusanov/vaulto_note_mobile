@@ -269,6 +269,13 @@ object AiWidgetRenderer {
             root.setInt(R.id.aiw_bg, "setColorFilter", theme.background)
         }
         val now = Calendar.getInstance()
+        // A 2x2 widget has no room for the counter's reset button next to - and +.
+        val minWidth = try {
+            AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        } catch (e: RuntimeException) {
+            0
+        }
+        val narrow = minWidth in 1 until 200
         val snapshot = AiWidgetStore.snapshot(context, schemaId)
         val snapshotBlocks = snapshot?.optJSONObject("blocks")
         var usesNotes = false
@@ -348,7 +355,8 @@ object AiWidgetRenderer {
                     v.setContentDescription(R.id.aiw_reset, strings.get("reset", "Reset"))
                     v.setOnClickPendingIntent(R.id.aiw_minus, tap(context, appWidgetId, schemaId, blockId, "dec"))
                     v.setOnClickPendingIntent(R.id.aiw_plus, tap(context, appWidgetId, schemaId, blockId, "inc"))
-                    v.setOnClickPendingIntent(R.id.aiw_reset, tap(context, appWidgetId, schemaId, blockId, "reset"))
+                    if (narrow) v.setViewVisibility(R.id.aiw_reset, View.GONE)
+                    else v.setOnClickPendingIntent(R.id.aiw_reset, tap(context, appWidgetId, schemaId, blockId, "reset"))
                     root.addView(R.id.aiw_container, v)
                 }
                 "checklist" -> {

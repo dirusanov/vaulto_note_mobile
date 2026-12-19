@@ -117,7 +117,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, s
                             )}
                         </View>
                         <View style={styles.circle}><MaterialIcons name="add" size={20} color={palette.accent} /></View>
-                        <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />
+                        {schema.size !== 'small' && <MaterialIcons name="refresh" size={16} color={palette.secondary} style={{ marginStart: 8 }} />}
                     </View>
                 );
             }

@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import java.util.Calendar
 
 /**
@@ -24,6 +25,11 @@ open class AiWidgetProvider : AppWidgetProvider() {
             manager.updateAppWidget(id, AiWidgetRenderer.render(context, id))
         }
         AiWidgetWeb.refreshDue(context, this, widgetIds)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+        // Resized: the counter shows or hides its reset button.
+        manager.updateAppWidget(appWidgetId, AiWidgetRenderer.render(context, appWidgetId))
     }
 
     override fun onDeleted(context: Context, widgetIds: IntArray) {
