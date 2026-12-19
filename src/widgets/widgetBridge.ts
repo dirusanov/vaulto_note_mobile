@@ -21,6 +21,7 @@ type NativeAiWidgets = {
     bindWidget(appWidgetId: number, id: string): Promise<boolean>;
     setSnapshot(id: string, snapshot: string | null): Promise<boolean>;
     getSnapshot(id: string): Promise<string | null>;
+    getCalendarEvents?(from: number, to: number): Promise<string | null>;
     setData(id: string, data: string | null): Promise<boolean>;
     getData(id: string): Promise<string | null>;
     takeTicks(): Promise<string>;
@@ -171,6 +172,20 @@ export async function setWidgetSnapshot(id: string, snapshot: object | null): Pr
     await native.setSnapshot(id, snapshot ? JSON.stringify(snapshot) : null);
 }
 
+export type PreviewEvent = { title: string; begin: number; allDay: boolean };
+
+/** The phone calendar's events from now on for previews, as the widget reads them; null without access. */
+export async function getCalendarEvents(from: number, to: number): Promise<PreviewEvent[] | null> {
+    if (!native?.getCalendarEvents) return null;
+    try {
+        const raw = await native.getCalendarEvents(from, to);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return Array.isArray(parsed) ? parsed as PreviewEvent[] : null;
+    } catch {
+        return null;
+    }
+}
+
 /** What the home screen shows now for note blocks (to avoid wiping it while notes are locked). */
 export async function getWidgetSnapshot(id: string): Promise<WidgetSnapshot | null> {
     if (!native) return null;
@@ -268,7 +283,7 @@ export async function clearWidgetSnapshots(): Promise<void> {
 const NATIVE_KEYS = [
     'setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated', 'loadData', 'dataUnavailable', 'loading',
     'noMeetings', 'noPlans', 'noEvents', 'calendarOff', 'now', 'inMinutes', 'allDay', 'recordMeeting', 'meetingTag',
-    'planCount', 'eventCount', 'markDone',
+    'planCount', 'eventCount', 'markDone', 'decrease', 'increase', 'done', 'notDone',
 ] as const;
 
 /** Words the widgets show, in the app's language (the home screen cannot ask i18next). */

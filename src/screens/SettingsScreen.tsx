@@ -1388,6 +1388,17 @@ export const SettingsScreen = () => {
                     />
                 </Section>
 
+                {/* Widgets: near the top, not after Trash (UX audit 2026-12-19). */}
+                {Platform.OS === 'android' && (
+                    <Section>
+                        <Row
+                            title={t('widgets.title', 'Home-screen widgets')}
+                            detail={t('widgets.settingDetail', 'Describe any widget in words')}
+                            onPress={() => navigation.navigate('Widgets')}
+                        />
+                    </Section>
+                )}
+
                 {/* Voice & AI: works out of the box (cloud), one switch for offline */}
                 <View onLayout={(event) => { voiceSectionYRef.current = event.nativeEvent.layout.y; scrollToRequestedSection(); }}>
                 {/* No footer: the card above the switches already says where
@@ -1868,16 +1879,6 @@ export const SettingsScreen = () => {
                         title={t('trash.title', 'Trash')}
                         onPress={() => navigation.navigate('Trash')}
                     />
-                    {Platform.OS === 'android' && (
-                        <>
-                            <Divider />
-                            <Row
-                                title={t('widgets.title', 'Home-screen widgets')}
-                                detail={t('widgets.settingDetail', 'Describe any widget in words')}
-                                onPress={() => navigation.navigate('Widgets')}
-                            />
-                        </>
-                    )}
                     <Divider />
                     <Row
                         title={t('data.exportTitle', 'Export notes')}

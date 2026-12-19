@@ -11,6 +11,7 @@ import type { WidgetBlock, WidgetIcon, WidgetSchema } from './widgetSchema';
 import { countdownCaption, countdownDays, periodKey, quoteIndex } from './widgetRuntime';
 import type { WidgetSnapshot } from './widgetSnapshot';
 import type { DataView } from './widgetData';
+import type { PreviewEvent } from './widgetBridge';
 import { isNarrow, isSparse, planBlocks, type LayoutSize } from './widgetLayout';
 
 const SIZES: Record<LayoutSize, { width: number; height: number }> = {
@@ -56,9 +57,17 @@ type Props = {
     maxWidth?: number;
     /** The size drawn (default: the widget's suggested size); content is cut as on the home screen. */
     size?: LayoutSize;
+    /** The phone calendar's events from now on (null: no access, sample rows are shown greyed). */
+    events?: PreviewEvent[] | null;
 };
 
-export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, data, systemDark, maxWidth, size: layoutSize = schema.size }) => {
+/** Rows shown greyed when the calendar cannot be read, as in the launcher's sample. */
+const SAMPLE_EVENTS = (now: Date, t: (key: string, fallback: string) => string): PreviewEvent[] => [
+    { title: t('widgets.sampleEvent1', 'Team call'), begin: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10).getTime(), allDay: false },
+    { title: t('widgets.sampleEvent2', 'Lunch with Anna'), begin: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 13, 30).getTime(), allDay: false },
+];
+
+export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, data, systemDark, maxWidth, size: layoutSize = schema.size, events }) => {
     const { t, i18n } = useTranslation();
     const palette = paletteOf(schema, systemDark);
     const size = SIZES[layoutSize];
@@ -68,6 +77,22 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
     const scale = maxWidth && maxWidth < size.width ? maxWidth / size.width : 1;
     const now = new Date();
     const lang = i18n.language || 'en';
+    const planned = planBlocks(schema, layoutSize);
+    // Free room shared out as on the home screen (AiWidgetRenderer): little content centred,
+    // closing buttons at the bottom, a lone number larger on 4x4 and tall.
+    const sparse = isSparse(planned, layoutSize);
+    const buttonsLast = !tiny && planned.length > 1 && planned[planned.length - 1].block.type === 'buttons';
+    const bigStyle = sparse && (layoutSize === 'large' || layoutSize === 'tall') ? styles.hero : styles.big;
+    const sample = events == null;
+    const calendar = events ?? SAMPLE_EVENTS(now, (key, fallback) => t(key, fallback));
+    const timeOf = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+    const untilOf = (event: PreviewEvent) => {
+        const minutes = Math.round((event.begin - now.getTime()) / 60000);
+        if (event.allDay) return t('widgets.native.allDay', 'All day');
+        if (minutes <= 0) return t('widgets.native.now', 'Now');
+        if (minutes < 60) return t('widgets.native.inMinutes', 'in {n} min').replace('{n}', String(minutes));
+        return timeOf(event.begin);
+    };
 
     const stateNumber = (block: WidgetBlock, key: string) => {
         const value = state[`${block.id}:${key}`];
@@ -116,7 +141,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 if (tiny) return tinyValue(block.id, today ? t('widgets.native.today', 'Today') : days, today ? block.label : countdownCaption(unit, block.label));
                 return (
                     <View key={block.id} style={styles.blockGap}>
-                        <Text style={[styles.big, { color: palette.accent }]}>{today ? t('widgets.native.today', 'Today') : days}</Text>
+                        <Text style={[bigStyle, { color: palette.accent }]}>{today ? t('widgets.native.today', 'Today') : days}</Text>
                         <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
                             {today ? block.label : countdownCaption(unit, block.label)}
                         </Text>
@@ -128,7 +153,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 const middle = (
                     <View style={{ flex: stacked ? undefined : 1, alignItems: 'center' }}>
                         <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
-                        <Text style={{ color: palette.secondary, fontSize: 13, textAlign: 'center' }} numberOfLines={stacked ? 2 : 1}>{[block.unit, block.label].filter(Boolean).join(' · ')}</Text>
+                        <Text style={{ color: palette.secondary, fontSize: 13, textAlign: 'center' }} numberOfLines={stacked ? 2 : 1}>{block.unit ? countdownCaption(block.unit, block.label ?? '') : block.label}</Text>
                         {!!block.goal && (
                             <View style={[styles.progressTrack, { backgroundColor: `${palette.accent}33`, alignSelf: 'stretch' }]}>
                                 <View style={{ height: 4, borderRadius: 2, backgroundColor: palette.accent, width: `${Math.min(100, Math.max(0, (value / block.goal) * 100))}%` }} />
@@ -153,7 +178,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                         <View style={styles.circle}><MaterialIcons name="remove" size={20} color={palette.accent} /></View>
                         <View style={{ flex: 1, alignItems: 'center' }}>
                             <Text style={[styles.counter, { color: palette.accent }]}>{block.goal ? `${value} / ${block.goal}` : value}</Text>
-                            <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={1}>{[block.unit, block.label].filter(Boolean).join(' · ')}</Text>
+                            <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={1}>{block.unit ? countdownCaption(block.unit, block.label ?? '') : block.label}</Text>
                             {!!block.goal && (
                                 <View style={[styles.progressTrack, { backgroundColor: `${palette.accent}33` }]}>
                                     <View style={{ height: 4, borderRadius: 2, backgroundColor: palette.accent, width: `${Math.min(100, Math.max(0, (value / block.goal) * 100))}%` }} />
@@ -217,40 +242,48 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                         </Text>
                     );
                 }
-                // Calendar events are read by the widget itself on the home screen.
-                const calendarNote = (block.type === 'events' || (block.type === 'agenda' && block.events)) && !(tiny && block.type === 'agenda' && (data.rows?.length ?? 0) > 0) ? (
-                    <View style={[styles.row, styles.listRow]}>
-                        <MaterialIcons name="event" size={18} color={palette.accent} />
-                        <Text style={{ color: palette.secondary, fontSize: 13, marginStart: 8, flex: 1 }} numberOfLines={2}>
-                            {block.type === 'events' && block.range === 'next'
-                                ? t('widgets.previewNextEvent', 'Next meeting from your calendar: "in 25 min"')
-                                : t('widgets.previewEvents', 'Plus meetings from your phone calendar: they show on the home screen')}
-                        </Text>
-                    </View>
-                ) : null;
-                const rows = block.type === 'events' ? [] : data.rows ?? [];
+                // The phone calendar as the widget reads it; without access, sample rows greyed.
+                const withEvents = block.type === 'events' || (block.type === 'agenda' && block.events);
+                if (block.type === 'events' && block.range === 'next') {
+                    const next = calendar.find(event => !event.allDay) ?? calendar[0];
+                    const until = next ? untilOf(next) : '—';
+                    const at = next && !next.allDay ? timeOf(next.begin) : '';
+                    const caption = next ? [at !== until ? at : '', next.title].filter(Boolean).join(' · ') : t('widgets.native.noEvents', 'No meetings ahead');
+                    if (tiny) return tinyValue(block.id, until, caption);
+                    return (
+                        <View key={block.id} style={[styles.blockGap, sample ? styles.sample : null]}>
+                            <Text style={[bigStyle, { color: palette.accent }]} numberOfLines={1}>{until}</Text>
+                            <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{caption}</Text>
+                        </View>
+                    );
+                }
+                type Line = { key: string; text: string; time?: string; overdue?: boolean; task?: boolean; sub?: boolean; event?: boolean; at: number };
+                const taskLines: Line[] = (block.type === 'events' ? [] : data.rows ?? []).map((row, index) => ({
+                    key: `r${index}`, text: row.text, task: !!row.task, sub: row.sub, overdue: row.overdue, at: row.at ?? Infinity,
+                    time: row.at !== undefined && (!row.allDay || row.overdue) ? (row.overdue ? '!' : timeOf(row.at)) : undefined,
+                }));
+                const eventLines: Line[] = withEvents ? calendar.map((event, index) => ({
+                    key: `e${index}`, text: event.title, event: true, at: event.begin,
+                    time: event.allDay ? t('widgets.native.allDay', 'All day') : timeOf(event.begin),
+                })) : [];
+                const rows = block.type === 'agenda'
+                    ? [...taskLines, ...eventLines].sort((a, b) => Number(!!b.overdue) - Number(!!a.overdue) || a.at - b.at)
+                    : [...eventLines, ...taskLines];
                 if (!rows.length) {
                     const empty = block.type === 'tasks' ? t('widgets.native.noTasks', 'No open tasks')
                         : block.type === 'meetings' ? t('widgets.native.noMeetings', 'No meeting notes yet')
                         : block.type === 'agenda' ? t('widgets.native.noPlans', 'Nothing planned')
+                        : block.type === 'events' ? t('widgets.native.noEvents', 'No meetings ahead')
                         : t('widgets.native.noNotes', 'No notes yet');
-                    return (
-                        <View key={block.id}>
-                            {calendarNote}
-                            {block.type !== 'events' && <Text style={{ color: palette.secondary, fontSize: 14 }}>{empty}</Text>}
-                        </View>
-                    );
+                    return <Text key={block.id} style={{ color: palette.secondary, fontSize: 14 }}>{empty}</Text>;
                 }
                 return (
                     <View key={block.id}>
-                        {calendarNote}
-                        {rows.slice(0, rowsLimit).map((row, index) => (
-                            <View key={index} style={[styles.row, styles.listRow, row.sub ? { paddingStart: 20 } : null]}>
-                                <MaterialIcons name={row.task ? 'radio-button-unchecked' : 'description'} size={18} color={palette.accent} />
-                                {row.at !== undefined && (!row.allDay || row.overdue) && (
-                                    <Text style={{ color: row.overdue ? palette.accent : palette.text, fontSize: 13, fontWeight: '700', marginStart: 8 }}>
-                                        {row.overdue ? '!' : new Date(row.at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}
-                                    </Text>
+                        {rows.slice(0, rowsLimit).map(row => (
+                            <View key={row.key} style={[styles.row, styles.listRow, row.sub ? { paddingStart: 20 } : null, row.event && sample ? styles.sample : null]}>
+                                <MaterialIcons name={row.event ? 'schedule' : row.task ? 'radio-button-unchecked' : 'description'} size={18} color={palette.accent} />
+                                {!!row.time && (
+                                    <Text style={{ color: row.overdue ? palette.accent : palette.text, fontSize: 13, fontWeight: '700', marginStart: 8 }}>{row.time}</Text>
                                 )}
                                 <Text style={{ color: palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{row.text}</Text>
                             </View>
@@ -263,7 +296,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 if (tiny) return tinyValue(block.id, value ?? '—', block.label);
                 return (
                     <View key={block.id} style={styles.blockGap}>
-                        <Text style={[styles.big, { color: palette.accent }]}>{value ?? '—'}</Text>
+                        <Text style={[bigStyle, { color: palette.accent }]}>{value ?? '—'}</Text>
                         <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{block.label}</Text>
                     </View>
                 );
@@ -275,14 +308,20 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     const tried = view?.unavailable && view.triedAt
                         ? new Date(view.triedAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
                         : '';
-                    const status = view?.unavailable
-                        ? t('widgets.native.dataUnavailable', 'Data not available yet')
-                        : t('widgets.native.loading', 'Loading…');
+                    if (!view?.unavailable) {
+                        // Being asked for: placeholder bars, not words.
+                        return (
+                            <View key={block.id} style={styles.blockGap} accessibilityLabel={t('widgets.native.loading', 'Loading…')}>
+                                <View style={[styles.skeleton, { width: '45%', height: 30, backgroundColor: palette.secondary }]} />
+                                <View style={[styles.skeleton, { width: '70%', height: 12, marginTop: 8, backgroundColor: palette.secondary }]} />
+                            </View>
+                        );
+                    }
                     return (
                         <View key={block.id} style={styles.blockGap}>
-                            <Text style={[styles.big, { color: palette.accent }]}>—</Text>
+                            <Text style={[styles.big, { color: palette.secondary }]}>—</Text>
                             <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
-                                {[label, status, tried].filter(Boolean).join(' · ')}
+                                {[label, t('widgets.native.dataUnavailable', 'No data yet · updates while Vaulto is open'), tried].filter(Boolean).join(' · ')}
                             </Text>
                         </View>
                     );
@@ -293,7 +332,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     <View key={block.id} style={styles.blockGap}>
                         {view.value ? (
                             <>
-                                <Text style={[styles.big, { color: palette.accent }]} numberOfLines={1}>{view.value}</Text>
+                                <Text style={[bigStyle, { color: palette.accent }]} numberOfLines={1}>{view.value}</Text>
                                 {!!view.caption && <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{view.caption}</Text>}
                             </>
                         ) : !!view.caption && <Text style={[styles.header, { color: palette.text }]} numberOfLines={1}>{view.caption}</Text>}
@@ -312,7 +351,6 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
         }
     };
 
-    const planned = planBlocks(schema, layoutSize);
     return (
         <View style={{ width: size.width * scale, height: size.height * scale }}>
             <View
@@ -321,7 +359,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     height: size.height,
                     backgroundColor: palette.bg,
                     ...(tiny ? { paddingTop: 6, paddingBottom: 6, justifyContent: 'center' as const } : null),
-                    ...(isSparse(planned, layoutSize) ? { justifyContent: 'center' as const } : null),
+
                     transform: scale !== 1 ? [{ scale }] : undefined,
                     // Scaled around the top-left corner.
                     marginStart: scale !== 1 ? -(size.width * (1 - scale)) / 2 : 0,
@@ -330,7 +368,14 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 accessible
                 accessibilityLabel={schema.title}
             >
-                {planned.map(item => renderBlock(item.block, item.limit))}
+                {sparse && <View style={{ flex: 1 }} />}
+                {planned.map((item, index) => (
+                    <React.Fragment key={item.block.id}>
+                        {buttonsLast && index === planned.length - 1 && <View style={{ flex: 1 }} />}
+                        {renderBlock(item.block, item.limit)}
+                    </React.Fragment>
+                ))}
+                {sparse && !buttonsLast && <View style={{ flex: 1 }} />}
             </View>
         </View>
     );
@@ -349,6 +394,9 @@ const styles = StyleSheet.create({
     header: { fontSize: 15, fontWeight: '700', paddingBottom: 4 },
     clock: { fontSize: 40, lineHeight: 46 },
     big: { fontSize: 34, lineHeight: 40, fontWeight: '700' },
+    hero: { fontSize: 60, lineHeight: 68, fontWeight: '700' },
+    skeleton: { borderRadius: 6, opacity: 0.25 },
+    sample: { opacity: 0.45 },
     counter: { fontSize: 30, lineHeight: 36, fontWeight: '700' },
     tinyValue: { fontSize: 26, lineHeight: 32, fontWeight: '700' },
     row: { flexDirection: 'row', alignItems: 'center' },

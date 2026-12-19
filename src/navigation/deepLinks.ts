@@ -16,7 +16,7 @@ import { cleanTag, deepLinkStackAction, queryParams, safeDecode } from './deepLi
  * Widgets built in the app (src/widgets) add parameters:
  *   record?tag=x  record into #x      new?tag=x  a new note with #x
  *   ask?q=…       ask this question   tag/<x>    the list filtered by #x
- *   widgets       the widget builder  widgets/bind/<appWidgetId>  pick what a placed widget shows
+ *   widgets       the widget builder  widgets/bind/<appWidgetId>  pick what a placed widget shows; widgets/new  create one
  */
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
@@ -54,7 +54,8 @@ export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAc
         }
         case 'widgets': {
             const appWidgetId = rest[0] === 'bind' && /^\d{1,10}$/.test(rest[1] ?? '') ? Number(rest[1]) : undefined;
-            return { screen: 'Widgets', params: appWidgetId !== undefined ? { bindAppWidgetId: appWidgetId } : undefined };
+            if (appWidgetId !== undefined) return { screen: 'Widgets', params: { bindAppWidgetId: appWidgetId } };
+            return { screen: 'Widgets', params: rest[0] === 'new' ? { create: now } : undefined };
         }
         case 'digest':
             // ?period=day: a widget's "summary of the day".

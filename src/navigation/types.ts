@@ -34,5 +34,6 @@ export type RootStackParamList = {
     Trash: undefined;
     AskNotes: { question?: string; recentDays?: number } | undefined;
     /** The widget builder; bindAppWidgetId: a widget placed from the launcher list waits for its choice. */
-    Widgets: { bindAppWidgetId?: number } | undefined;
+    /** create: "new widget" opened at this time (vaultonote://widgets/new); editId: the widget being edited (kept across a recreated activity). */
+    Widgets: { bindAppWidgetId?: number; create?: number; editId?: string } | undefined;
 };

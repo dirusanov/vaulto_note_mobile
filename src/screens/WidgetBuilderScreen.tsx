@@ -6,12 +6,12 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator, AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, TextInput,
+    ActivityIndicator, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, Switch, Text, TextInput,
     ToastAndroid, TouchableOpacity, View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { colors, isDarkScheme } from '../theme/colors';
@@ -20,18 +20,19 @@ import { createStyles } from '../theme/createStyles';
 import { rtlFlip } from '../i18n/direction';
 import { appAlert } from '../components/AppAlert';
 import { haptics } from '../utils/haptics';
+import { UNDO_WINDOW_MS, UndoSnackbar } from '../components/UndoSnackbar';
 import { useNotesContext } from '../contexts/NotesContext';
 import { useAuth } from '../hooks/useAuth';
 import { storage } from '../utils/storage';
 import { WidgetPreview } from '../widgets/WidgetPreview';
 import { LAYOUT_CELLS, LAYOUT_SIZES } from '../widgets/widgetLayout';
 import {
-    bindWidget, deleteWidget, ensureCalendarAccess, getWidgetData, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
-    newWidgetId, pinWidget, saveWidget, type SavedWidget,
+    bindWidget, deleteWidget, ensureCalendarAccess, getCalendarEvents, getWidgetData, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
+    newWidgetId, pinWidget, saveWidget, type PreviewEvent, type SavedWidget,
 } from '../widgets/widgetBridge';
 import { generateWidget } from '../widgets/widgetGeneration';
 import { buildFromTemplate, WIDGET_TEMPLATES, type WidgetTemplate } from '../widgets/widgetTemplates';
-import { isRefusalOnly, usesCalendar, usesNoteData, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
+import { isRefusalOnly, usesCalendar, usesNoteData, widgetDisplayName, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
 import { buildWidgetSnapshot, type WidgetSnapshot } from '../widgets/widgetSnapshot';
 import { refreshWidgetSnapshots, toSnapshotNote } from '../widgets/useHomeWidgets';
 import { previewWidgetData, refreshWidgetData } from '../widgets/widgetDataService';
@@ -58,6 +59,9 @@ export const WidgetBuilderScreen = () => {
     const navigation = useNavigation<NativeStackNavigationProp<any>>();
     const route = useRoute<any>();
     const bindAppWidgetId: number | undefined = route.params?.bindAppWidgetId;
+    const createAt: number | undefined = route.params?.create;
+    const editId: string | undefined = route.params?.editId;
+    const insets = useSafeAreaInsets();
     const { getAllNotes } = useNotesContext();
     const { userId } = useAuth();
     const systemDark = isDarkScheme();
@@ -80,6 +84,11 @@ export const WidgetBuilderScreen = () => {
     const [appLocked, setAppLocked] = useState(false);
     const [listening, setListening] = useState<null | 'description' | 'change'>(null);
     const sessionRef = useRef<LiveSession | null>(null);
+    /** The widget before the last change in words, offered back for a while ("Changed · Undo"). */
+    const [undo, setUndo] = useState<Draft | null>(null);
+    const [privacyOpen, setPrivacyOpen] = useState(false);
+    /** The phone calendar for previews (null: no access, sample rows). */
+    const [calendarEvents, setCalendarEvents] = useState<PreviewEvent[] | null>(null);
 
     /** Counter/checklist state and server data of saved widgets, for their previews in the list. */
     const [savedExtras, setSavedExtras] = useState<Record<string, { state: Record<string, unknown>; data: { blocks: Record<string, unknown> } }>>({});
@@ -97,7 +106,41 @@ export const WidgetBuilderScreen = () => {
         void reload();
         void isPinSupported().then(setPinSupported);
         if (userId) void storage.getBiometricsEnabled(userId).then(setAppLocked);
+        const now = Date.now();
+        void getCalendarEvents(now, now + 7 * 86_400_000).then(setCalendarEvents);
     }, [reload, userId]));
+
+    // A change in words can be taken back for a while.
+    useEffect(() => {
+        if (!undo) return;
+        const timer = setTimeout(() => setUndo(null), UNDO_WINDOW_MS);
+        return () => clearTimeout(timer);
+    }, [undo]);
+
+    // vaultonote://widgets/new opens a new widget.
+    useEffect(() => {
+        if (createAt) startNew();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [createAt]);
+
+    // The widget being edited opens again when the screen is built anew.
+    useEffect(() => {
+        if (!editId || mode === 'edit' || !widgets) return;
+        const widget = widgets.find(item => item.id === editId);
+        if (widget) void openDraft(savedDraft(widget));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [editId, widgets]);
+
+    // Back in the editor returns to the list (all is saved already).
+    useFocusEffect(useCallback(() => {
+        const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (mode !== 'edit') return false;
+            back();
+            return true;
+        });
+        return () => subscription.remove();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mode]));
 
     // Back from the launcher's dialog: the list shows whether it was placed.
     useEffect(() => {
@@ -171,8 +214,14 @@ export const WidgetBuilderScreen = () => {
 
     // ─── actions ───────────────────────────────────────────────────────────
 
+    const savedDraft = (widget: SavedWidget): Draft => ({
+        id: widget.id, schema: widget.schema, prompt: widget.prompt, createdAt: widget.createdAt, saved: true, generated: !!widget.prompt, warnings: [],
+    });
+
     const openDraft = async (next: Draft) => {
         setDraft(next);
+        setUndo(null);
+        if (next.saved) navigation.setParams({ editId: next.id });
         setPinSize(null);
         setFailure(null);
         setTemplate(null);
@@ -183,6 +232,8 @@ export const WidgetBuilderScreen = () => {
 
     const startNew = () => {
         setDraft(null);
+        setUndo(null);
+        navigation.setParams({ editId: undefined, create: undefined });
         setDescription('');
         setChange('');
         setFailure(null);
@@ -195,6 +246,8 @@ export const WidgetBuilderScreen = () => {
         const words = editing ? change : description;
         if (!words.trim() || busy) return;
         stopListening();
+        Keyboard.dismiss();
+        setUndo(null);
         setBusy(editing ? 'change' : 'ai');
         setFailure(null);
         try {
@@ -212,9 +265,14 @@ export const WidgetBuilderScreen = () => {
                 });
                 return;
             }
+            // Asked to change it into something impossible: the widget stays as it was.
+            if (editing && isRefusalOnly(result.schema)) {
+                setFailure({ message: result.schema.unsupported ?? t('widgets.errorInvalid', 'The AI could not turn this into a widget. Try other words or pick a template.'), canTryOnDevice: false });
+                return;
+            }
             haptics.success();
             setChange('');
-            setDraft({
+            const next: Draft = {
                 id: draft?.id ?? newWidgetId(),
                 schema: result.schema,
                 prompt: editing ? `${draft?.prompt ?? ''}\n${words}`.trim() : words,
@@ -222,7 +280,11 @@ export const WidgetBuilderScreen = () => {
                 saved: draft?.saved ?? false,
                 generated: true,
                 warnings: result.warnings,
-            });
+            };
+            setDraft(next);
+            if (editing && draft) setUndo(draft);
+            // Saved at once: Back or a recreated screen loses nothing. A refusal is not a widget.
+            if (!isRefusalOnly(next.schema)) await persist(next);
         } finally {
             setBusy(null);
         }
@@ -241,20 +303,28 @@ export const WidgetBuilderScreen = () => {
         }
         setTemplateError(false);
         setTemplate(null);
-        setDraft({
+        const next: Draft = {
             id: draft?.id ?? newWidgetId(), schema: result.schema, createdAt: draft?.createdAt,
             saved: draft?.saved ?? false, generated: false, warnings: result.warnings,
-        });
+        };
+        setDraft(next);
+        void persist(next);
     };
 
-    const persist = async (current: Draft): Promise<boolean> => {
+    /** Saves the widget (every change is saved at once); `askCalendar` false for a switch flipped. */
+    const persist = async (current: Draft, askCalendar = true): Promise<boolean> => {
         try {
             // The phone's calendar: asked only now, for a widget that shows it (read on the phone, no server).
-            if (usesCalendar(current.schema) && !(await ensureCalendarAccess())) {
-                toast(t('widgets.calendarDenied', 'Without calendar access the widget shows only tasks from notes'));
+            if (askCalendar && usesCalendar(current.schema)) {
+                if (!(await ensureCalendarAccess())) toast(t('widgets.calendarDenied', 'Without calendar access the widget shows only tasks from notes'));
+                else if (calendarEvents === null) {
+                    const now = Date.now();
+                    void getCalendarEvents(now, now + 7 * 86_400_000).then(setCalendarEvents);
+                }
             }
             await saveWidget({ id: current.id, schema: current.schema, prompt: current.prompt, createdAt: current.createdAt });
-            setDraft({ ...current, saved: true });
+            setDraft(shown => (shown && shown.id === current.id ? { ...shown, saved: true } : shown));
+            navigation.setParams({ editId: current.id });
             // Note blocks are filled at once, not at the next change of a note.
             if (usesNoteData(current.schema)) void refreshWidgetSnapshots(userId);
             // Rates, weather, news: asked for at once through the Vaulto server, then shown here too.
@@ -304,6 +374,7 @@ export const WidgetBuilderScreen = () => {
                         await deleteWidget(widget.id);
                         setDraft(null);
                         setMode('list');
+                        navigation.setParams({ editId: undefined });
                         await reload();
                     },
                 },
@@ -332,7 +403,17 @@ export const WidgetBuilderScreen = () => {
         const schema = { ...draft.schema, ...patch } as WidgetSchema;
         if (patch.includeProtected === false) delete schema.includeProtected;
         if (patch.titlesWhenLocked === false) delete schema.titlesWhenLocked;
-        setDraft({ ...draft, schema });
+        const next = { ...draft, schema };
+        setDraft(next);
+        void persist(next, false);
+    };
+
+    const undoChange = () => {
+        if (!undo) return;
+        const previous = undo;
+        setUndo(null);
+        setDraft(previous);
+        void persist(previous, false);
     };
 
     // ─── rendering ─────────────────────────────────────────────────────────
@@ -342,6 +423,9 @@ export const WidgetBuilderScreen = () => {
         if (mode === 'edit') {
             setMode('list');
             setDraft(null);
+            setUndo(null);
+            Keyboard.dismiss();
+            navigation.setParams({ editId: undefined });
             return;
         }
         navigation.goBack();
@@ -426,6 +510,7 @@ export const WidgetBuilderScreen = () => {
                             style={[styles.input, styles.inputMultiline, { flex: 1 }]}
                             value={description}
                             onChangeText={setDescription}
+                            editable={!busy}
                             multiline
                             maxLength={1000}
                             placeholder={t('widgets.describePlaceholder', 'For example: days until my vacation on 1 July')}
@@ -439,7 +524,12 @@ export const WidgetBuilderScreen = () => {
                         disabled={!description.trim() || !!busy}
                         accessibilityRole="button"
                     >
-                        {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryButtonText}>{t('widgets.create', 'Create with AI')}</Text>}
+                        {busy ? (
+                            <View style={styles.listRow}>
+                                <ActivityIndicator color={colors.onPrimary} />
+                                <Text style={styles.primaryButtonText}>{t('widgets.generating', 'Building your widget…')}</Text>
+                            </View>
+                        ) : <Text style={styles.primaryButtonText}>{t('widgets.create', 'Create with AI')}</Text>}
                     </TouchableOpacity>
                     <Text style={styles.hint}>{t('widgets.aiHint', 'AI is used only to build it. Only your description is sent, never your notes.')}</Text>
                 </View>
@@ -469,42 +559,42 @@ export const WidgetBuilderScreen = () => {
             )}
 
             {draft && !isRefusalOnly(draft.schema) && (
-                <View style={styles.card}>
-                    <View style={styles.previewWrap}>
-                        <WidgetPreview schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} systemDark={systemDark} maxWidth={320} size={pinSize ?? draft.schema.size} />
+                <>
+                    <View style={styles.previewStage}>
+                        <View style={busy === 'change' ? styles.previewBusy : null}>
+                            <WidgetPreview
+                                schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} events={calendarEvents}
+                                systemDark={systemDark} maxWidth={320} size={pinSize ?? draft.schema.size}
+                            />
+                        </View>
+                        {busy === 'change' && <ActivityIndicator style={StyleSheet.absoluteFill} color={colors.primary} size="large" />}
                     </View>
                     {bindAppWidgetId === undefined && (
-                        <>
-                            <Text style={styles.fieldLabel}>{t('widgets.sizesTitle', 'Size on the home screen')}</Text>
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sizeStrip}>
-                                {LAYOUT_SIZES.map(size => {
-                                    const active = (pinSize ?? draft.schema.size) === size;
-                                    return (
-                                        <TouchableOpacity
-                                            key={size}
-                                            onPress={() => setPinSize(size)}
-                                            style={[styles.sizeOption, active && styles.sizeOptionActive]}
-                                            accessibilityRole="radio"
-                                            accessibilityState={{ selected: active }}
-                                            accessibilityLabel={`${t(`widgets.size.${size}`, size)} ${LAYOUT_CELLS[size]}`}
-                                        >
-                                            <View pointerEvents="none" style={styles.sizeThumb}>
-                                                <WidgetPreview
-                                                    schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData}
-                                                    systemDark={systemDark} size={size} maxWidth={size === 'medium' || size === 'large' ? 132 : 72}
-                                                />
-                                            </View>
-                                            <Text style={[styles.sizeLabel, active && { color: colors.primary }]} numberOfLines={1}>{t(`widgets.size.${size}`, size)}</Text>
-                                            <Text style={styles.hint}>{LAYOUT_CELLS[size]}</Text>
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </ScrollView>
-                            <Text style={styles.hint}>{t('widgets.sizesHint', 'One widget fits every size: the smaller it is, the less it shows. You can resize it on the home screen and add it several times.')}</Text>
-                        </>
-                    )}
-                    {usesServerData(draft.schema) && (
-                        <Text style={styles.hint}>{t('widgets.dataHint', 'Rates, weather and news come through the Vaulto server and update while the app is open. Without a connection the widget keeps the last values and their time.')}</Text>
+                        <View style={styles.sizeGrid} accessibilityRole="radiogroup" accessibilityLabel={t('widgets.sizesTitle', 'Size on the home screen')}>
+                            {LAYOUT_SIZES.map(size => {
+                                const active = (pinSize ?? draft.schema.size) === size;
+                                return (
+                                    <TouchableOpacity
+                                        key={size}
+                                        onPress={() => setPinSize(size)}
+                                        style={[styles.sizeOption, active && styles.sizeOptionActive]}
+                                        accessibilityRole="radio"
+                                        accessibilityState={{ selected: active }}
+                                        accessibilityLabel={`${t(`widgets.size.${size}`, size)} ${LAYOUT_CELLS[size]}`}
+                                    >
+                                        <View pointerEvents="none" style={styles.sizeThumb}>
+                                            <WidgetPreview
+                                                schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} events={calendarEvents}
+                                                systemDark={systemDark} size={size} maxWidth={size === 'medium' || size === 'large' ? 120 : 60}
+                                            />
+                                        </View>
+                                        <Text style={[styles.sizeLabel, active && { color: colors.primary }]} numberOfLines={1}>
+                                            {`${t(`widgets.size.${size}`, size)} · ${LAYOUT_CELLS[size]}`}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
                     )}
                     {!!draft.schema.unsupported && (
                         <View style={styles.notice}>
@@ -516,93 +606,121 @@ export const WidgetBuilderScreen = () => {
                         <Text style={styles.hint}>{t('widgets.sizeGrown', 'Made bigger so everything fits.')}</Text>
                     )}
                     {usesNoteData(draft.schema) && (
-                        <View style={styles.privacy}>
-                            <Text style={styles.fieldLabel}>{t('widgets.privacyTitle', 'Privacy on the home screen')}</Text>
-                            <Text style={styles.hint}>{t('widgets.privacyHint', 'Anyone holding your phone sees the widget. Notes update when you open Vaulto.')}</Text>
-                            <PrivacySwitch
-                                label={t('widgets.countsOnly', 'Numbers only, no note titles')}
-                                value={draft.schema.privacy === 'counts'}
-                                onChange={value => updateSchema({ privacy: value ? 'counts' : 'titles' })}
-                            />
-                            {appLocked && draft.schema.privacy !== 'counts' && (
-                                <PrivacySwitch
-                                    label={t('widgets.titlesWhenLocked', 'Show titles although the app lock is on')}
-                                    value={draft.schema.titlesWhenLocked === true}
-                                    onChange={value => updateSchema({ titlesWhenLocked: value })}
-                                />
+                        <View style={styles.card}>
+                            <TouchableOpacity
+                                onPress={() => setPrivacyOpen(open => !open)}
+                                style={styles.disclosure}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: privacyOpen }}
+                            >
+                                <MaterialIcons name="lock-outline" size={20} color={colors.textSecondary} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.switchLabel}>{t('widgets.privacyTitle', 'Privacy on the home screen')}</Text>
+                                    <Text style={styles.hint} numberOfLines={1}>
+                                        {draft.schema.privacy === 'counts' ? t('widgets.countsOnly', 'Numbers only, no note titles') : t('widgets.privacyTitles', 'Note titles are shown')}
+                                    </Text>
+                                </View>
+                                <MaterialIcons name={privacyOpen ? 'expand-less' : 'expand-more'} size={24} color={colors.textTertiary} />
+                            </TouchableOpacity>
+                            {privacyOpen && (
+                                <>
+                                    <Text style={styles.hint}>{t('widgets.privacyHint', 'Anyone holding your phone sees the widget. Notes update when you open Vaulto.')}</Text>
+                                    <PrivacySwitch
+                                        label={t('widgets.countsOnly', 'Numbers only, no note titles')}
+                                        value={draft.schema.privacy === 'counts'}
+                                        onChange={value => updateSchema({ privacy: value ? 'counts' : 'titles' })}
+                                    />
+                                    {appLocked && draft.schema.privacy !== 'counts' && (
+                                        <PrivacySwitch
+                                            label={t('widgets.titlesWhenLocked', 'Show titles although the app lock is on')}
+                                            value={draft.schema.titlesWhenLocked === true}
+                                            onChange={value => updateSchema({ titlesWhenLocked: value })}
+                                        />
+                                    )}
+                                    <PrivacySwitch
+                                        label={t('widgets.includeProtected', 'Include protected, hidden and phone-only notes')}
+                                        value={draft.schema.includeProtected === true}
+                                        onChange={value => updateSchema({ includeProtected: value })}
+                                    />
+                                </>
                             )}
-                            <PrivacySwitch
-                                label={t('widgets.includeProtected', 'Include protected, hidden and phone-only notes')}
-                                value={draft.schema.includeProtected === true}
-                                onChange={value => updateSchema({ includeProtected: value })}
-                            />
                         </View>
                     )}
-                    <Text style={styles.fieldLabel}>{t('widgets.changeTitle', 'Change in words')}</Text>
-                    <View style={styles.inputRow}>
-                        <TextInput
-                            style={[styles.input, { flex: 1 }]}
-                            value={change}
-                            onChangeText={setChange}
-                            maxLength={500}
-                            placeholder={t('widgets.changePlaceholder', 'For example: make it green and add the date')}
-                            placeholderTextColor={colors.textTertiary}
-                            onSubmitEditing={() => { void runGeneration(); }}
-                            returnKeyType="send"
-                        />
-                        {micButton('change')}
-                        <TouchableOpacity
-                            onPress={() => { void runGeneration(); }}
-                            disabled={!change.trim() || !!busy}
-                            style={[styles.micButton, (!change.trim() || !!busy) && styles.disabled]}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('widgets.applyChange', 'Apply')}
-                        >
-                            {busy === 'change' ? <ActivityIndicator color={colors.primary} /> : <MaterialIcons name="send" size={20} color={colors.primary} style={rtlFlip} />}
-                        </TouchableOpacity>
-                    </View>
-                    <TouchableOpacity onPress={() => { void addToHomeScreen(); }} style={styles.primaryButton} accessibilityRole="button">
-                        <Text style={styles.primaryButtonText}>
-                            {bindAppWidgetId !== undefined
-                                ? t('widgets.showOnPlaced', 'Show on the new widget')
-                                : `${t('widgets.addToHome', 'Add to home screen')} · ${LAYOUT_CELLS[pinSize ?? draft.schema.size]}`}
-                        </Text>
-                    </TouchableOpacity>
-                    <View style={styles.rowButtons}>
-                        <TouchableOpacity onPress={() => { void persist(draft).then(ok => ok && toast(t('widgets.saved', 'Saved'))); }} style={styles.secondaryButton} accessibilityRole="button">
-                            <Text style={styles.secondaryButtonText}>{t('widgets.save', 'Save')}</Text>
-                        </TouchableOpacity>
+                    <View style={styles.footerLinks}>
                         {draft.saved && (
-                            <TouchableOpacity onPress={() => removeWidget(draft)} style={styles.secondaryButton} accessibilityRole="button">
-                                <Text style={[styles.secondaryButtonText, { color: colors.error }]}>{t('common.delete', 'Delete')}</Text>
+                            <TouchableOpacity onPress={() => removeWidget(draft)} accessibilityRole="button" style={styles.linkButton}>
+                                <Text style={[styles.linkText, { color: colors.error }]}>{t('widgets.deleteWidget', 'Delete widget')}</Text>
+                            </TouchableOpacity>
+                        )}
+                        {draft.generated && (
+                            <TouchableOpacity onPress={reportProblem} accessibilityRole="link" style={styles.linkButton}>
+                                <Text style={styles.linkText}>{t('widgets.report', 'Report a problem with this widget')}</Text>
                             </TouchableOpacity>
                         )}
                     </View>
-                    {draft.generated && (
-                        <TouchableOpacity onPress={reportProblem} accessibilityRole="link" style={styles.linkButton}>
-                            <Text style={styles.linkText}>{t('widgets.report', 'Report a problem with this widget')}</Text>
-                        </TouchableOpacity>
-                    )}
-                </View>
+                </>
             )}
 
-            <Text style={styles.sectionLabel}>{draft ? t('widgets.startOverTemplate', 'Or start over from a template') : t('widgets.orTemplate', 'Or pick a template (no AI needed)')}</Text>
-            {template ? renderTemplateForm(template) : (
-                <View style={styles.chips}>
-                    {WIDGET_TEMPLATES.map(item => (
-                        <TouchableOpacity
-                            key={item.id}
-                            onPress={() => { setTemplate(item); setTemplateValues({}); setTemplateError(false); }}
-                            style={styles.templateChip}
-                            accessibilityRole="button"
-                        >
-                            <Text style={styles.chipText}>{templateTitle(item.id)}</Text>
-                        </TouchableOpacity>
-                    ))}
-                </View>
+            {(!draft || (!draft.saved && isRefusalOnly(draft.schema))) && (
+                <>
+                    <Text style={styles.sectionLabel}>{t('widgets.orTemplate', 'Or pick a template (no AI needed)')}</Text>
+                    {template ? renderTemplateForm(template) : (
+                        <View style={styles.chips}>
+                            {WIDGET_TEMPLATES.map(item => (
+                                <TouchableOpacity
+                                    key={item.id}
+                                    onPress={() => { setTemplate(item); setTemplateValues({}); setTemplateError(false); }}
+                                    style={styles.templateChip}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={styles.chipText}>{templateTitle(item.id)}</Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                    )}
+                </>
             )}
         </>
     );
+
+    /** Pinned under the editor: change it in words, put it on the home screen. */
+    const renderDock = () => draft && !isRefusalOnly(draft.schema) ? (
+        <View style={[styles.dock, { paddingBottom: Math.max(insets.bottom, spacing.s) }]}>
+            <UndoSnackbar docked message={undo ? t('widgets.changed', 'Changed') : null} onUndo={undoChange} />
+            <View style={styles.inputRow}>
+                <TextInput
+                    style={[styles.input, { flex: 1 }]}
+                    value={change}
+                    onChangeText={setChange}
+                    maxLength={500}
+                    editable={!busy}
+                    placeholder={busy === 'change' ? t('widgets.changing', 'Changing…') : t('widgets.changeTitle', 'Change in words')}
+                    placeholderTextColor={colors.textTertiary}
+                    onSubmitEditing={() => { void runGeneration(); }}
+                    returnKeyType="send"
+                    accessibilityLabel={t('widgets.changePlaceholder', 'For example: make it green and add the date')}
+                />
+                {change.trim() ? (
+                    <TouchableOpacity
+                        onPress={() => { void runGeneration(); }}
+                        disabled={!!busy}
+                        style={[styles.micButton, !!busy && styles.disabled]}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('widgets.applyChange', 'Apply')}
+                    >
+                        {busy === 'change' ? <ActivityIndicator color={colors.primary} /> : <MaterialIcons name="send" size={20} color={colors.primary} style={rtlFlip} />}
+                    </TouchableOpacity>
+                ) : micButton('change')}
+            </View>
+            <TouchableOpacity onPress={() => { void addToHomeScreen(); }} style={[styles.primaryButton, styles.dockButton]} accessibilityRole="button">
+                <Text style={styles.primaryButtonText}>
+                    {bindAppWidgetId !== undefined
+                        ? t('widgets.showOnPlaced', 'Show on the new widget')
+                        : `${t('widgets.addToHome', 'Add to home screen')} · ${LAYOUT_CELLS[pinSize ?? draft.schema.size]}`}
+                </Text>
+            </TouchableOpacity>
+        </View>
+    ) : null;
 
     const renderList = () => (
         <>
@@ -625,34 +743,33 @@ export const WidgetBuilderScreen = () => {
             ) : widgets.map(widget => (
                 <TouchableOpacity
                     key={widget.id}
-                    style={styles.card}
+                    style={[styles.card, styles.listCard]}
                     onPress={() => {
                         if (bindAppWidgetId !== undefined) void bindExisting(widget);
-                        else void openDraft({ id: widget.id, schema: widget.schema, prompt: widget.prompt, createdAt: widget.createdAt, saved: true, generated: !!widget.prompt, warnings: [] });
+                        else void openDraft(savedDraft(widget));
                     }}
                     accessibilityRole="button"
                 >
-                    <View style={styles.listRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.cardTitle} numberOfLines={1}>{widget.schema.title || t('widgets.untitled', 'Widget')}</Text>
-                            <Text style={styles.hint}>
-                                {widget.placed > 0
-                                    ? t('widgets.placed', { count: widget.placed, defaultValue: 'On the home screen: {{count}}' })
-                                    : t('widgets.notPlaced', 'Not on the home screen')}
-                            </Text>
-                        </View>
-                        <MaterialIcons name={bindAppWidgetId !== undefined ? 'add-to-home-screen' : 'chevron-right'} size={24} color={colors.textTertiary} style={rtlFlip} />
-                    </View>
-                    <View style={styles.previewWrap}>
+                    <View pointerEvents="none" style={styles.listThumb}>
                         <WidgetPreview
                             schema={widget.schema}
                             state={savedExtras[widget.id]?.state}
                             snapshot={snapshotFor(widget.schema)}
                             data={savedExtras[widget.id]?.data}
+                            events={calendarEvents}
                             systemDark={systemDark}
-                            maxWidth={240}
+                            maxWidth={widget.schema.size === 'small' ? 72 : 120}
                         />
                     </View>
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.cardTitle} numberOfLines={2}>{widgetDisplayName(widget.schema) || t('widgets.untitled', 'Widget')}</Text>
+                        <Text style={styles.hint}>
+                            {widget.placed > 0
+                                ? t('widgets.placed', { count: widget.placed, defaultValue: 'On the home screen: {{count}}' })
+                                : t('widgets.notPlaced', 'Not on the home screen')}
+                        </Text>
+                    </View>
+                    <MaterialIcons name={bindAppWidgetId !== undefined ? 'add-to-home-screen' : 'chevron-right'} size={24} color={colors.textTertiary} style={rtlFlip} />
                 </TouchableOpacity>
             ))}
         </>
@@ -668,7 +785,9 @@ export const WidgetBuilderScreen = () => {
             <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                 <View style={styles.heading}>
                     <Text style={styles.headerTitle} accessibilityRole="header">
-                        {mode === 'edit' ? (draft?.saved ? t('widgets.editTitle', 'Edit widget') : t('widgets.new', 'Create a widget')) : t('widgets.title', 'Home-screen widgets')}
+                        {mode === 'edit'
+                            ? (draft && !isRefusalOnly(draft.schema) ? widgetDisplayName(draft.schema) || t('widgets.editTitle', 'Edit widget') : t('widgets.new', 'Create a widget'))
+                            : t('widgets.title', 'Home-screen widgets')}
                     </Text>
                     {mode === 'list' && (
                         <Text style={styles.headerSubtitle}>
@@ -678,6 +797,7 @@ export const WidgetBuilderScreen = () => {
                 </View>
                 {mode === 'edit' ? renderEditor() : renderList()}
             </ScrollView>
+            {mode === 'edit' && renderDock()}
         </SafeAreaView>
     );
 };
@@ -754,14 +874,25 @@ const styles = createStyles(() => ({
         paddingHorizontal: 14, minHeight: 40, borderRadius: 20, justifyContent: 'center', backgroundColor: colors.surface,
         borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
     },
-    previewWrap: { alignItems: 'center', paddingVertical: spacing.s },
-    sizeStrip: { gap: spacing.s, paddingVertical: spacing.xs, alignItems: 'flex-end' },
+    previewStage: { alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.m },
+    previewBusy: { opacity: 0.35 },
+    // Two by two: every size in view, none off the edge.
+    sizeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s },
     sizeOption: {
-        alignItems: 'center', padding: spacing.xs, borderRadius: 12, minWidth: 88,
-        borderWidth: 2, borderColor: 'transparent',
+        flexBasis: '47%', flexGrow: 1, alignItems: 'center', justifyContent: 'flex-end', padding: spacing.s, borderRadius: 12,
+        borderWidth: 2, borderColor: colors.border, minHeight: 112,
     },
-    sizeOptionActive: { borderColor: colors.primary },
-    sizeThumb: { minHeight: 72, justifyContent: 'flex-end' },
+    sizeOptionActive: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
+    sizeThumb: { flex: 1, justifyContent: 'center' },
+    listCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.m, paddingVertical: spacing.s },
+    listThumb: { width: 120, alignItems: 'center' },
+    disclosure: { flexDirection: 'row', alignItems: 'center', gap: spacing.s, minHeight: 48 },
+    footerLinks: { alignItems: 'center' },
+    dock: {
+        width: '100%', maxWidth: 760, alignSelf: 'center', gap: spacing.s, paddingHorizontal: spacing.m, paddingTop: spacing.s,
+        backgroundColor: colors.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
+    },
+    dockButton: { flex: 0 },
     sizeLabel: { fontSize: 13, fontWeight: '600', color: colors.text, marginTop: 4 },
     notice: { flexDirection: 'row', gap: spacing.s, padding: spacing.s, borderRadius: 10, backgroundColor: colors.warningLight },
     noticeText: { flex: 1, fontSize: 13, lineHeight: 18, color: colors.text },
