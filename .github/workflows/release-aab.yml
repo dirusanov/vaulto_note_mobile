@@ -19,6 +19,7 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+    branches: ['ci/aab-try']  # TEMP: trial run of the signing secret, not for master
 
 permissions:
   contents: read
