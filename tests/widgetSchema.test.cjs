@@ -626,7 +626,7 @@ test('buttons for placeholder apps (com.example.*) are dropped', () => {
 test('widget requests ask the gateway for the larger model; other requests do not', () => {
     const body = require('../.test-build/widgets/services/aiRequestBody.js');
     assert.deepEqual(JSON.parse(body.buildInstructionBody('Description: x', 'P', true, body.WIDGET_CLOUD_MODEL)),
-        { text: 'Description: x', prompt: 'P', json_mode: true, model: 'gpt-5.4-mini' });
+        { text: 'Description: x', prompt: 'P', json_mode: true, model: 'gpt-6-luna' });
     assert.deepEqual(JSON.parse(body.buildInstructionBody('t', 'p', false)), { text: 't', prompt: 'p', json_mode: false });
 });
 
