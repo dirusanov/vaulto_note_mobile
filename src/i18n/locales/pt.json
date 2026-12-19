@@ -1410,7 +1410,10 @@
     "askTitle": "Permitir notificações?",
     "askReminder": "Para que o lembrete toque na hora da tarefa. O Vaulto só avisa sobre lembretes que você cria e sobre o resumo semanal, se você ativá-lo.",
     "askDigest": "Para que o resumo semanal chegue no domingo à noite. O Vaulto só avisa sobre ele e sobre lembretes que você cria.",
-    "askContinue": "Continuar"
+    "askContinue": "Continuar",
+    "exactTitle": "Lembrar na hora exata?",
+    "exactText": "O Android pode entregar este lembrete até uma hora depois das {{time}}. Para que toque na hora certa, permita o Vaulto em “Alarmes e lembretes”. Você pode mudar isso depois em Configurações do Android → Apps → Vaulto.",
+    "exactAllow": "Abrir configurações"
   },
   "digest": {
     "title": "Sua semana em notas",

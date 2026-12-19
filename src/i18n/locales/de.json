@@ -1407,7 +1407,10 @@
     "askTitle": "Benachrichtigungen erlauben?",
     "askReminder": "Damit die Erinnerung zur Zeit der Aufgabe kommt. Vaulto benachrichtigt dich nur über Erinnerungen, die du stellst, und über den Wochenrückblick, wenn du ihn einschaltest.",
     "askDigest": "Damit der Wochenrückblick am Sonntagabend kommt. Vaulto benachrichtigt dich nur darüber und über Erinnerungen, die du stellst.",
-    "askContinue": "Weiter"
+    "askContinue": "Weiter",
+    "exactTitle": "Genau pünktlich erinnern?",
+    "exactText": "Android stellt diese Erinnerung womöglich bis zu einer Stunde nach {{time}} zu. Damit sie pünktlich kommt, erlaube Vaulto unter „Wecker und Erinnerungen“. Später änderbar unter Android-Einstellungen → Apps → Vaulto.",
+    "exactAllow": "Einstellungen öffnen"
   },
   "digest": {
     "title": "Deine Woche in Notizen",

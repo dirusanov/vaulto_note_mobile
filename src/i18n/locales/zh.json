@@ -1402,7 +1402,10 @@
     "askTitle": "允许通知？",
     "askReminder": "这样提醒才能在任务时间响起。Vaulto 只会通知你设置的提醒，以及你开启后的每周总结。",
     "askDigest": "这样每周总结才能在周日晚上送达。Vaulto 只会通知每周总结和你设置的提醒。",
-    "askContinue": "继续"
+    "askContinue": "继续",
+    "exactTitle": "准时提醒？",
+    "exactText": "Android 可能会在 {{time}} 之后最多一小时才送达此提醒。若要准时响起，请在“闹钟和提醒”中允许 Vaulto。之后可在 Android 设置 → 应用 → Vaulto 中更改。",
+    "exactAllow": "打开设置"
   },
   "digest": {
     "title": "你这一周的笔记",

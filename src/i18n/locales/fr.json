@@ -1410,7 +1410,10 @@
     "askTitle": "Autoriser les notifications ?",
     "askReminder": "Pour que le rappel sonne à l’heure de la tâche. Vaulto ne vous notifie que pour les rappels que vous créez et le résumé hebdomadaire si vous l’activez.",
     "askDigest": "Pour que le résumé hebdomadaire arrive le dimanche soir. Vaulto ne vous notifie que pour lui et pour les rappels que vous créez.",
-    "askContinue": "Continuer"
+    "askContinue": "Continuer",
+    "exactTitle": "Sonner à l’heure exacte ?",
+    "exactText": "Android peut délivrer ce rappel jusqu’à une heure après {{time}}. Pour qu’il sonne à l’heure, autorisez Vaulto dans « Alarmes et rappels ». Vous pourrez le modifier plus tard dans Paramètres Android → Applications → Vaulto.",
+    "exactAllow": "Ouvrir les paramètres"
   },
   "digest": {
     "title": "Votre semaine en notes",

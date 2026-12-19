@@ -1410,7 +1410,10 @@
     "askTitle": "¿Permitir notificaciones?",
     "askReminder": "Para que el recordatorio suene a la hora de la tarea. Vaulto solo te avisa de los recordatorios que pongas y del resumen semanal si lo activas.",
     "askDigest": "Para que el resumen semanal llegue el domingo por la tarde. Vaulto solo te avisa de él y de los recordatorios que pongas.",
-    "askContinue": "Continuar"
+    "askContinue": "Continuar",
+    "exactTitle": "¿Avisar a la hora exacta?",
+    "exactText": "Android puede entregar este recordatorio hasta una hora después de las {{time}}. Para que suene a su hora, permite Vaulto en «Alarmas y recordatorios». Puedes cambiarlo más tarde en Ajustes de Android → Aplicaciones → Vaulto.",
+    "exactAllow": "Abrir ajustes"
   },
   "digest": {
     "title": "Tu semana en notas",

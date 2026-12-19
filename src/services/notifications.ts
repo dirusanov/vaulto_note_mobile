@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
 import { handleDeepLink } from '../navigation/deepLinks';
 import { appAlert } from '../components/AppAlert';
 import { notificationAskStep } from '../utils/notificationAsk';
+import { exactAlarmStep, remindersToReschedule } from '../utils/exactAlarm';
+import { canScheduleExactAlarms, openExactAlarmSettings } from '../../modules/exact-alarm';
 import {
     isSameTask,
     reconcileTaskReminders,
@@ -21,6 +23,10 @@ const DIGEST_ID_KEY = 'vaulto_digest_notification_id';
 const DIGEST_ENABLED_KEY = 'vaulto_weekly_digest_enabled';
 /** Scheduled task reminders with their note and task, so they can be cancelled. */
 const TASK_REMINDERS_KEY = 'vaulto_task_reminders';
+/** When the user was last offered exact reminder times (Android 12+). */
+const EXACT_ALARM_ASKED_KEY = 'vaulto_exact_alarm_asked_at';
+/** Some reminders were set while exact alarms were off (they may ring late). */
+const LATE_REMINDERS_KEY = 'vaulto_reminders_set_late';
 
 Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -143,7 +149,69 @@ export const scheduleTaskReminder = async (task: {
             ? [...kept, { id, userId, noteId, title: task.taskTitle, at: at.toISOString() }]
             : kept;
         return { entries: next, result: { id, at } };
+    }).then((result) => {
+        void offerExactReminderTime(result.at).catch(() => undefined);
+        return result;
     });
+};
+
+/**
+ * Android 12+ without exact alarms allowed: the reminder is set, but Android
+ * may deliver it up to about an hour late. Offers the "Alarms & reminders"
+ * setting right after a reminder is set, at most once a month; never at start.
+ */
+const offerExactReminderTime = async (at: Date) => {
+    if (Platform.OS !== 'android') return;
+    const canScheduleExact = canScheduleExactAlarms();
+    if (canScheduleExact === false) await AsyncStorage.setItem(LATE_REMINDERS_KEY, 'true').catch(() => undefined);
+    const askedAt = Number(await AsyncStorage.getItem(EXACT_ALARM_ASKED_KEY).catch(() => null)) || null;
+    const step = exactAlarmStep({
+        platform: Platform.OS,
+        apiLevel: typeof Platform.Version === 'number' ? Platform.Version : Number(Platform.Version),
+        canScheduleExact,
+        askedAt,
+        now: Date.now(),
+    });
+    if (step !== 'ask') return;
+    await AsyncStorage.setItem(EXACT_ALARM_ASKED_KEY, String(Date.now())).catch(() => undefined);
+    const time = at.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' });
+    appAlert(
+        i18n.t('notify.exactTitle', 'Ring exactly on time?'),
+        i18n.t('notify.exactText', 'Android may deliver this reminder up to an hour after {{time}}. To have it ring right on time, allow Vaulto in “Alarms & reminders”. You can change this later in Android settings → Apps → Vaulto.', { time }),
+        [
+            { text: i18n.t('common.notNow', 'Not now'), style: 'cancel' },
+            { text: i18n.t('notify.exactAllow', 'Open settings'), onPress: () => { openExactAlarmSettings(); } },
+        ],
+        { cancelable: true },
+    );
+};
+
+/**
+ * Once exact alarms are allowed, reminders set while they were off are set
+ * again, so they ring on time too (Android keeps a late alarm late).
+ */
+const rescheduleLateReminders = async () => {
+    if (Platform.OS !== 'android') return;
+    if ((await AsyncStorage.getItem(LATE_REMINDERS_KEY).catch(() => null)) !== 'true') return;
+    if (canScheduleExactAlarms() !== true) return;
+    await withRegistry(async (entries) => {
+        const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+        const byId = new Map(scheduled.map((request) => [request.identifier, request]));
+        for (const entry of remindersToReschedule(entries, new Set(byId.keys()), Date.now())) {
+            const content = byId.get(entry.id)?.content;
+            await Notifications.scheduleNotificationAsync({
+                identifier: entry.id,
+                content: {
+                    title: content?.title ?? entry.title,
+                    body: content?.body ?? i18n.t('notify.reminderBody', 'Reminder from your note'),
+                    data: content?.data ?? { url: `vaultonote://note/${encodeURIComponent(entry.noteId)}` },
+                },
+                trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(entry.at), channelId: REMINDER_CHANNEL },
+            }).catch(() => undefined);
+        }
+        return { entries: null, result: undefined };
+    });
+    await AsyncStorage.removeItem(LATE_REMINDERS_KEY).catch(() => undefined);
 };
 
 /** Task titles of this note that have a reminder waiting. */
@@ -232,6 +300,14 @@ export const useNotificationRouting = () => {
     useEffect(() => {
         void Notifications.getLastNotificationResponseAsync().then(routeResponse).catch(() => undefined);
         const subscription = Notifications.addNotificationResponseReceivedListener(routeResponse);
-        return () => subscription.remove();
+        // Back from "Alarms & reminders" (or any time later): late reminders become exact.
+        void rescheduleLateReminders().catch(() => undefined);
+        const appState = AppState.addEventListener('change', (state) => {
+            if (state === 'active') void rescheduleLateReminders().catch(() => undefined);
+        });
+        return () => {
+            subscription.remove();
+            appState.remove();
+        };
     }, []);
 };

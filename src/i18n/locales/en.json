@@ -1412,7 +1412,10 @@
     "askTitle": "Allow notifications?",
     "askReminder": "So the reminder can ring at the task’s time. Vaulto only notifies you about reminders you set and the weekly summary if you turn it on.",
     "askDigest": "So the weekly summary can arrive on Sunday evening. Vaulto only notifies you about it and about reminders you set.",
-    "askContinue": "Continue"
+    "askContinue": "Continue",
+    "exactTitle": "Ring exactly on time?",
+    "exactText": "Android may deliver this reminder up to an hour after {{time}}. To have it ring right on time, allow Vaulto in “Alarms & reminders”. You can change this later in Android settings → Apps → Vaulto.",
+    "exactAllow": "Open settings"
   },
   "digest": {
     "title": "Your week in notes",
