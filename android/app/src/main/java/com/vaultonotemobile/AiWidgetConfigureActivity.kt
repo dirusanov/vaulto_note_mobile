@@ -138,7 +138,7 @@ class AiWidgetConfigureActivity : Activity() {
             setOnClickListener { choose(schemaId) }
             contentDescription = schema.optString("title")
         }
-        val title = schema.optString("title").ifEmpty { getString(R.string.aiw_label) }
+        val title = schema.optString("title").ifEmpty { getString(R.string.aiw_untitled) }
         card.addView(text(title, 16f, textColor, bold = true))
         if (current) card.addView(text(getString(R.string.aiw_config_current), 13f, accentColor))
 

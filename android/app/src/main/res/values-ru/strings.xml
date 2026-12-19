@@ -13,6 +13,7 @@
   <string name="shortcut_ink_short">Рукопись</string>
   <string name="shortcut_ink_long">Рукописная заметка</string>
   <string name="aiw_label">Vaulto: мой виджет · средний</string>
+  <string name="aiw_untitled">Мой виджет</string>
   <string name="aiw_label_small">Vaulto: мой виджет · маленький</string>
   <string name="aiw_label_large">Vaulto: мой виджет · большой</string>
   <string name="aiw_description">Виджет, который вы описали словами</string>

@@ -13,6 +13,7 @@
   <string name="shortcut_ink_short">हस्तलेख</string>
   <string name="shortcut_ink_long">हाथ से लिखा नोट</string>
   <string name="aiw_label">Vaulto: मेरा विजेट · मध्यम</string>
+  <string name="aiw_untitled">मेरा विजेट</string>
   <string name="aiw_label_small">Vaulto: मेरा विजेट · छोटा</string>
   <string name="aiw_label_large">Vaulto: मेरा विजेट · बड़ा</string>
   <string name="aiw_description">आपके शब्दों में बताया गया विजेट</string>

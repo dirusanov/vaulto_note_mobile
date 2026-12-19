@@ -505,6 +505,7 @@ test('the size class follows the room a widget has', () => {
     const { layoutSizeFor } = layout;
     assert.equal(layoutSizeFor(180, 60), 'tiny');
     assert.equal(layoutSizeFor(320, 80), 'tiny');
+    assert.equal(layoutSizeFor(145, 131), 'tiny', '2×1 on a launcher with tall cells');
     assert.equal(layoutSizeFor(150, 150), 'small');
     assert.equal(layoutSizeFor(180, 200), 'small');
     assert.equal(layoutSizeFor(320, 180), 'medium');
@@ -513,6 +514,10 @@ test('the size class follows the room a widget has', () => {
     // Not measured yet (0): never tiny.
     assert.equal(layoutSizeFor(0, 0), 'small');
 });
+
+test('little content for the room is drawn centred', () => {
+    const { planBlocks, isSparse } = layout;
+    const { schema: rate } = ok({ blocks: [{ type: 'data', source: 'fx', base: 'usd', symbols: ['eur'] }] });
     assert.equal(isSparse(planBlocks(rate, 'large'), 'large'), true, 'one rate on a 4×4');
     assert.equal(isSparse(planBlocks(rate, 'small'), 'small'), false);
     assert.equal(isSparse(planBlocks(rate, 'tiny'), 'tiny'), false);

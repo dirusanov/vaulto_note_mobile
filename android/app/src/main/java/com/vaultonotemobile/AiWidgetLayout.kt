@@ -16,10 +16,15 @@ object AiWidgetLayout {
     const val MEDIUM = "medium"
     const val LARGE = "large"
 
-    /** Sizes drawn ahead on Android 12+, with the room (dp) each needs at least. */
+    /**
+     * Sizes drawn ahead on Android 12+, with the room (dp) each needs at least
+     * (the launcher picks the closest that fits). One row of cells can be up to
+     * ~145 dp high (seen: 2×1 at 145×131 dp), two rows are more than 150 dp:
+     * a narrow widget lower than that is the mini one. Same as sizeFor.
+     */
     val SIZES: List<Triple<String, Float, Float>> = listOf(
         Triple(TINY, 40f, 40f),
-        Triple(SMALL, 100f, 100f),
+        Triple(SMALL, 100f, 150f),
         Triple(TALL, 100f, 240f),
         Triple(MEDIUM, 240f, 100f),
         Triple(LARGE, 240f, 240f),
@@ -30,8 +35,8 @@ object AiWidgetLayout {
     fun isNarrow(size: String) = size == TINY || size == SMALL || size == TALL
 
     fun sizeFor(widthDp: Int, heightDp: Int): String {
-        if (heightDp in 1 until 100) return TINY
         val wide = widthDp >= 240
+        if (heightDp in 1 until (if (wide) 100 else 150)) return TINY
         val high = heightDp >= 240
         return if (wide) (if (high) LARGE else MEDIUM) else (if (high) TALL else SMALL)
     }
@@ -135,5 +140,14 @@ object AiWidgetLayout {
         candidates.forEach { take(it) }
         if (chosen.isEmpty()) return listOfNotNull(hero(schema, blocks)?.let { alone(it) })
         return candidates.mapNotNull { chosen[it.optString("id")] }
+    }
+
+    /** Little to show for the room (one rate on a 4×4): drawn centred. Mirrors isSparse in widgetLayout.ts. */
+    fun isSparse(planned: List<Planned>, size: String): Boolean {
+        if (size == TINY || planned.isEmpty()) return false
+        val used = planned.sumOf { item ->
+            item.limit?.let { (listShape(item.block)?.first ?: 0) + it } ?: weight(item.block)
+        }
+        return used * 3 <= (CAPACITY[size] ?: 5)
     }
 }

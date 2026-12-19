@@ -23,12 +23,15 @@ export const LAYOUT_CAPACITY: Record<LayoutSize, number> = { tiny: 1, small: 4, 
 export const isNarrow = (size: LayoutSize) => size === 'tiny' || size === 'small' || size === 'tall';
 
 /**
- * The size class for the room a widget has, in dp. 2 cells are ~110 dp, 4 cells
- * ~250 dp (Android's 70n−30 rule); a single row is under 110 dp high.
+ * The size class for the room a widget has, in dp. 2 cells are ~110-170 dp
+ * wide, 4 cells 240 dp or more; one row of cells can be up to ~145 dp high
+ * (seen: 2×1 at 145×131 dp), two rows are more than 150 dp. A narrow widget
+ * lower than 150 dp is the mini one; a wide one only below 100 dp.
+ * Same as AiWidgetLayout.sizeFor and its SIZES.
  */
 export const layoutSizeFor = (widthDp: number, heightDp: number): LayoutSize => {
-    if (heightDp > 0 && heightDp < 100) return 'tiny';
     const wide = widthDp >= 240;
+    if (heightDp > 0 && heightDp < (wide ? 100 : 150)) return 'tiny';
     const high = heightDp >= 240;
     if (wide) return high ? 'large' : 'medium';
     return high ? 'tall' : 'small';
@@ -126,4 +129,16 @@ export const planBlocks = (schema: WidgetSchema, size: LayoutSize): PlannedBlock
         return [listShape(hero) ? { block: hero, limit: 1 } : { block: hero }];
     }
     return candidates.filter(block => chosen.has(block.id)).map(block => chosen.get(block.id)!);
+};
+
+/**
+ * Little to show for the room (one rate on a 4×4): drawn centred instead of
+ * stuck to the top above an empty area. Mirrored by AiWidgetLayout.isSparse.
+ */
+export const isSparse = (planned: PlannedBlock[], size: LayoutSize): boolean => {
+    if (size === 'tiny' || !planned.length) return false;
+    const used = planned.reduce((sum, item) => sum + (item.limit !== undefined
+        ? (listShape(item.block)?.overhead ?? 0) + item.limit
+        : blockWeight(item.block)), 0);
+    return used * 3 <= LAYOUT_CAPACITY[size];
 };

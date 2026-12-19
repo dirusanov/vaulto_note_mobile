@@ -13,6 +13,7 @@
   <string name="shortcut_ink_short">手写</string>
   <string name="shortcut_ink_long">手写笔记</string>
   <string name="aiw_label">Vaulto：我的小组件 · 中</string>
+  <string name="aiw_untitled">我的小组件</string>
   <string name="aiw_label_small">Vaulto：我的小组件 · 小</string>
   <string name="aiw_label_large">Vaulto：我的小组件 · 大</string>
   <string name="aiw_description">用文字描述生成的小组件</string>

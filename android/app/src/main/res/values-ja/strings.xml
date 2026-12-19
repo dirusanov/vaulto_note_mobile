@@ -13,6 +13,7 @@
   <string name="shortcut_ink_short">手書き</string>
   <string name="shortcut_ink_long">手書きメモ</string>
   <string name="aiw_label">Vaulto：マイウィジェット · 中</string>
+  <string name="aiw_untitled">マイウィジェット</string>
   <string name="aiw_label_small">Vaulto：マイウィジェット · 小</string>
   <string name="aiw_label_large">Vaulto：マイウィジェット · 大</string>
   <string name="aiw_description">言葉で説明して作ったウィジェット</string>

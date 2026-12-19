@@ -11,7 +11,7 @@ import type { WidgetBlock, WidgetIcon, WidgetSchema } from './widgetSchema';
 import { countdownCaption, countdownDays, periodKey, quoteIndex } from './widgetRuntime';
 import type { WidgetSnapshot } from './widgetSnapshot';
 import type { DataView } from './widgetData';
-import { isNarrow, planBlocks, type LayoutSize } from './widgetLayout';
+import { isNarrow, isSparse, planBlocks, type LayoutSize } from './widgetLayout';
 
 const SIZES: Record<LayoutSize, { width: number; height: number }> = {
     tiny: { width: 168, height: 76 },
@@ -312,6 +312,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
         }
     };
 
+    const planned = planBlocks(schema, layoutSize);
     return (
         <View style={{ width: size.width * scale, height: size.height * scale }}>
             <View
@@ -320,6 +321,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                     height: size.height,
                     backgroundColor: palette.bg,
                     ...(tiny ? { paddingTop: 6, paddingBottom: 6, justifyContent: 'center' as const } : null),
+                    ...(isSparse(planned, layoutSize) ? { justifyContent: 'center' as const } : null),
                     transform: scale !== 1 ? [{ scale }] : undefined,
                     // Scaled around the top-left corner.
                     marginStart: scale !== 1 ? -(size.width * (1 - scale)) / 2 : 0,
@@ -328,7 +330,7 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, d
                 accessible
                 accessibilityLabel={schema.title}
             >
-                {planBlocks(schema, layoutSize).map(planned => renderBlock(planned.block, planned.limit))}
+                {planned.map(item => renderBlock(item.block, item.limit))}
             </View>
         </View>
     );

@@ -13,6 +13,7 @@
   <string name="shortcut_ink_short">A mano</string>
   <string name="shortcut_ink_long">Nota a mano</string>
   <string name="aiw_label">Vaulto: mi widget · mediano</string>
+  <string name="aiw_untitled">Mi widget</string>
   <string name="aiw_label_small">Vaulto: mi widget · pequeño</string>
   <string name="aiw_label_large">Vaulto: mi widget · grande</string>
   <string name="aiw_description">Un widget que describiste con palabras</string>

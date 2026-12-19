@@ -347,16 +347,18 @@ object AiWidgetRenderer {
             root.setViewPadding(R.id.aiw_container, (14 * density).toInt(), (4 * density).toInt(), (10 * density).toInt(), (4 * density).toInt())
             root.setInt(R.id.aiw_container, "setGravity", Gravity.CENTER_VERTICAL)
         }
+        val planned = AiWidgetLayout.plan(schema, size)
+        if (AiWidgetLayout.isSparse(planned, size)) root.setInt(R.id.aiw_container, "setGravity", Gravity.CENTER_VERTICAL)
         val snapshot = AiWidgetStore.snapshot(context, schemaId)
         val snapshotBlocks = snapshot?.optJSONObject("blocks")
         val dataBlocks = AiWidgetStore.data(context, schemaId)?.optJSONObject("blocks")
         var usesNotes = false
         var calendarUsed = false
         val calendarEvents = mutableListOf<AiWidgetCalendar.Event>()
-        for (planned in AiWidgetLayout.plan(schema, size)) {
-            val block = planned.block
+        for (item in planned) {
+            val block = item.block
             // Fewer rows than the block asks for, where the size has no room for all.
-            val cut = planned.limit
+            val cut = item.limit
             val blockId = block.optString("id")
             when (block.optString("type")) {
                 "header" -> {

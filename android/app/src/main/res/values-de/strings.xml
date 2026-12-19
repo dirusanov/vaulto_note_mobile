@@ -13,6 +13,7 @@
   <string name="shortcut_ink_short">Handschrift</string>
   <string name="shortcut_ink_long">Handschriftliche Notiz</string>
   <string name="aiw_label">Vaulto: mein Widget · mittel</string>
+  <string name="aiw_untitled">Mein Widget</string>
   <string name="aiw_label_small">Vaulto: mein Widget · klein</string>
   <string name="aiw_label_large">Vaulto: mein Widget · groß</string>
   <string name="aiw_description">Ein Widget, das du in Worten beschrieben hast</string>
