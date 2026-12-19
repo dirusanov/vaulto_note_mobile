@@ -1,0 +1,122 @@
+# Builds the signed Google Play bundle (AAB) on GitHub instead of a Mac.
+#
+# Run it from the Actions tab ("Release AAB" → Run workflow → branch master), or push a tag v1.0.N.
+# The bundle is attached to the run as the artifact "vaulto-aab-<version>"; drag it into Play Console.
+# Nothing is uploaded to Google Play and no GitHub release is created.
+#
+# Signing uses the upload key. Set ONE of these in Settings → Secrets and variables → Actions:
+#   A) EXPO_TOKEN — an access token from expo.dev (Account settings → Access tokens). EAS supplies the
+#      upload key from its servers, exactly like the local `eas build --local` on the Mac.
+#   B) ANDROID_UPLOAD_KEYSTORE_BASE64 (base64 of the .jks from `npx eas-cli credentials -p android` →
+#      production → Download), ANDROID_UPLOAD_KEYSTORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS,
+#      ANDROID_UPLOAD_KEY_PASSWORD. Used instead of A when present.
+# The job fails if the bundle is not signed with the upload key registered in Play Console.
+#
+# The repository is public: this workflow never runs on pull requests, so forks cannot reach the secrets.
+name: Release AAB
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-aab
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Upload key fingerprint from Play Console → App integrity (also in AGENTS.md).
+      UPLOAD_KEY_SHA256: BF:6B:4E:CB:B0:51:DA:CA:97:06:00:7F:C5:25:FE:3D:F4:69:95:F1:BF:51:15:EE:B7:23:A1:7E:4E:AC:32:00
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Read the version
+        run: |
+          name=$(sed -nE 's/^ *versionName *=? *"([^"]+)".*/\1/p' android/app/build.gradle | head -1)
+          code=$(sed -nE 's/^ *versionCode *=? *([0-9]+).*/\1/p' android/app/build.gradle | head -1)
+          [ -n "$name" ] && [ -n "$code" ] || { echo "::error::versionName/versionCode not found"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$name" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match versionName $name"; exit 1
+          fi
+          echo "VERSION=$name" >> "$GITHUB_ENV"
+          echo "### Vaulto $name (build $code) from \`$GITHUB_REF_NAME\` at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check that signing is configured
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] && [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Set the EXPO_TOKEN secret, or the ANDROID_UPLOAD_KEYSTORE_* secrets (see the top of this workflow)."
+            exit 1
+          fi
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Typecheck and unit tests
+        run: npm test
+
+      - name: Build with the upload keystore from secrets
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          # Same public values as the "production" profile in eas.json.
+          EXPO_PUBLIC_GOOGLE_CLIENT_ID: 410966204325-r74l70dc2ma9etmtba1ebvft7i5kbfu4.apps.googleusercontent.com
+          EXPO_PUBLIC_GATEWAY_API_BASE_URL: https://api.vaultonote.com
+          EXPO_PUBLIC_AUTH_API_BASE_URL: https://auth.vaultonote.com
+          EXPO_PUBLIC_AUTH_AUDIENCE: vaulto_note_mobile
+          EXPO_PUBLIC_REDIRECT_URI: https://auth.expo.io/@random1k11/vaulto-note-mobile
+          EXPO_PUBLIC_REVENUECAT_GOOGLE_KEY: goog_EmutWLRibQUpDsKLZTNLExImdJu
+          EXPO_PUBLIC_REVENUECAT_APPLE_KEY: appl_ceCepIacEQFyCqhvmwCxiESnGgd
+          EXPO_PUBLIC_NOTES_API_HOST: api.vaultonote.com
+          EXPO_PUBLIC_NOTES_API_PORT: '443'
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+          cd android
+          ./gradlew bundleRelease --no-daemon --stacktrace
+          cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/build-$VERSION.aab"
+
+      - name: Build with EAS (upload key from EAS servers)
+        if: env.KEYSTORE_BASE64 == ''
+        run: |
+          npx --yes eas-cli@latest build -p android --profile production --local --non-interactive \
+            --output "build-$VERSION.aab"
+
+      - name: Verify the upload key signature
+        run: |
+          keytool -printcert -jarfile "build-$VERSION.aab" | tee "$RUNNER_TEMP/cert.txt"
+          if ! grep -q "SHA256: $UPLOAD_KEY_SHA256" "$RUNNER_TEMP/cert.txt"; then
+            echo "::error::The bundle is not signed with the Play upload key; Play Console would reject it."
+            exit 1
+          fi
+          echo "Signed with the upload key ✔, $(du -h "build-$VERSION.aab" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaulto-aab-${{ env.VERSION }}
+          path: build-${{ env.VERSION }}.aab
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
