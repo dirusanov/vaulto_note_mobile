@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, Switch, Text, TextInput,
+    ActivityIndicator, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Switch, Text, TextInput,
     ToastAndroid, TouchableOpacity, View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
@@ -87,6 +87,12 @@ export const WidgetBuilderScreen = () => {
     /** The widget before the last change in words, offered back for a while ("Changed · Undo"). */
     const [undo, setUndo] = useState<Draft | null>(null);
     const [privacyOpen, setPrivacyOpen] = useState(false);
+    const [keyboardShown, setKeyboardShown] = useState(false);
+    useEffect(() => {
+        const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardShown(true));
+        const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardShown(false));
+        return () => { show.remove(); hide.remove(); };
+    }, []);
     /** The phone calendar for previews (null: no access, sample rows). */
     const [calendarEvents, setCalendarEvents] = useState<PreviewEvent[] | null>(null);
 
@@ -303,8 +309,10 @@ export const WidgetBuilderScreen = () => {
         }
         setTemplateError(false);
         setTemplate(null);
+        // A template without a title of its own is named after it (list, picker, TalkBack).
+        const schema = result.schema.title ? result.schema : { ...result.schema, title: templateTitle(template.id) };
         const next: Draft = {
-            id: draft?.id ?? newWidgetId(), schema: result.schema, createdAt: draft?.createdAt,
+            id: draft?.id ?? newWidgetId(), schema, createdAt: draft?.createdAt,
             saved: draft?.saved ?? false, generated: false, warnings: result.warnings,
         };
         setDraft(next);
@@ -685,7 +693,7 @@ export const WidgetBuilderScreen = () => {
 
     /** Pinned under the editor: change it in words, put it on the home screen. */
     const renderDock = () => draft && !isRefusalOnly(draft.schema) ? (
-        <View style={[styles.dock, { paddingBottom: Math.max(insets.bottom, spacing.s) }]}>
+        <View style={[styles.dock, { paddingBottom: keyboardShown ? spacing.s : Math.max(insets.bottom, spacing.s) }]}>
             <UndoSnackbar docked message={undo ? t('widgets.changed', 'Changed') : null} onUndo={undoChange} />
             <View style={styles.inputRow}>
                 <TextInput
@@ -782,6 +790,13 @@ export const WidgetBuilderScreen = () => {
                     <MaterialIcons name="arrow-back" size={24} color={colors.text} style={rtlFlip} />
                 </TouchableOpacity>
             </View>
+            {/* Edge to edge, the window does not shrink for the keyboard: this view gives up its
+                height so the bottom panel stays above it (as on AskNotes). */}
+            <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 60 : insets.top}
+            >
             <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                 <View style={styles.heading}>
                     <Text style={styles.headerTitle} accessibilityRole="header">
@@ -798,6 +813,7 @@ export const WidgetBuilderScreen = () => {
                 {mode === 'edit' ? renderEditor() : renderList()}
             </ScrollView>
             {mode === 'edit' && renderDock()}
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 };
