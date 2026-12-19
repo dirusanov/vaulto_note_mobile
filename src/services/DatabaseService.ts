@@ -960,29 +960,56 @@ export const getNotesLocal = async (userId: string): Promise<Note[]> => {
     }
 
     try {
-        const { rawNotes, rawImprovements, allVoice } = await withDbRetry('get notes', async (database) => {
-            const notes = await database.getAllAsync<any>('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', [userId]);
-            const imps = await database.getAllAsync<any>('SELECT * FROM note_improvements WHERE user_id = ?', [userId]);
-            const voice = await database.getAllAsync<StoredRecording>('SELECT vr.*, n.encrypted_content AS note_ciphertext, n.encrypted_title AS note_title_ciphertext, n.encrypted_transcription AS note_transcript_ciphertext FROM voice_recordings vr JOIN notes n ON n.id = vr.note_id AND n.user_id = vr.user_id WHERE vr.user_id = ?', [userId]);
-            return { rawNotes: notes, rawImprovements: imps, allVoice: voice };
-        });
-
-        const improvementsMap = await processImprovements(rawImprovements);
-        const voiceMap = new Map<string, VoiceRecording[]>();
-        (await decodeRecordings(allVoice)).forEach(v => { const list = voiceMap.get(v.note_id) ?? []; list.push(v); voiceMap.set(v.note_id, list); });
-        const { notes, hasStuckE2EE } = await processNotes(rawNotes, improvementsMap, voiceMap);
-
-        // If stuck E2EE notes were found in local mode, trigger an immediate
-        // re-sync so the server provides the plaintext version without delay.
-        if (hasStuckE2EE && resyncCallback) {
-            resyncCallback();
-        }
-
-        return notes;
+        return await readNotesNative(userId);
     } catch (e) {
         console.error('[DatabaseService] Failed to get notes', e);
         return [];
     }
+};
+
+/**
+ * Rows that could not be decrypted on a read: `locked` while the key is not
+ * loaded (comes back with it), `unreadable` for damaged or foreign ciphertext
+ * (notes read as "[Encrypted]", versions left out).
+ */
+type ReadStats = { locked: number; unreadable: number };
+
+/** The device database read behind getNotesLocal; throws when it cannot be read. */
+const readNotesNative = async (userId: string, stats?: ReadStats): Promise<Note[]> => {
+    const { rawNotes, rawImprovements, allVoice } = await withDbRetry('get notes', async (database) => {
+        const notes = await database.getAllAsync<any>('SELECT * FROM notes WHERE user_id = ? ORDER BY updated_at DESC', [userId]);
+        const imps = await database.getAllAsync<any>('SELECT * FROM note_improvements WHERE user_id = ?', [userId]);
+        const voice = await database.getAllAsync<StoredRecording>('SELECT vr.*, n.encrypted_content AS note_ciphertext, n.encrypted_title AS note_title_ciphertext, n.encrypted_transcription AS note_transcript_ciphertext FROM voice_recordings vr JOIN notes n ON n.id = vr.note_id AND n.user_id = vr.user_id WHERE vr.user_id = ?', [userId]);
+        return { rawNotes: notes, rawImprovements: imps, allVoice: voice };
+    });
+
+    const improvementsMap = await processImprovements(rawImprovements, false, stats);
+    const voiceMap = new Map<string, VoiceRecording[]>();
+    (await decodeRecordings(allVoice)).forEach(v => { const list = voiceMap.get(v.note_id) ?? []; list.push(v); voiceMap.set(v.note_id, list); });
+    const { notes, hasStuckE2EE } = await processNotes(rawNotes, improvementsMap, voiceMap, stats);
+
+    // If stuck E2EE notes were found in local mode, trigger an immediate
+    // re-sync so the server provides the plaintext version without delay.
+    if (hasStuckE2EE && resyncCallback) {
+        resyncCallback();
+    }
+
+    return notes;
+};
+
+/**
+ * Notes as stored, with how many rows could not be read on this read; throws
+ * when the database itself cannot be read (getNotesLocal returns [] then,
+ * which would look like "no notes"). Home-screen widgets use it to tell a
+ * real empty list from one that is only incomplete for now.
+ */
+export const readNotesChecked = async (userId: string): Promise<{ notes: Note[] } & ReadStats> => {
+    userId = currentLocalOwner(userId);
+    if (!userId) return { notes: [], locked: 0, unreadable: 0 };
+    if (Platform.OS === 'web') return { notes: await getNotesLocal(userId), locked: 0, unreadable: 0 };
+    const stats: ReadStats = { locked: 0, unreadable: 0 };
+    const notes = await readNotesNative(userId, stats);
+    return { notes, ...stats };
 };
 
 export const getAllImprovementsLocal = async (userId: string): Promise<NoteImprovement[]> => {
@@ -1004,7 +1031,7 @@ export const getAllImprovementsLocal = async (userId: string): Promise<NoteImpro
     }
 };
 
-const processImprovements = async (rawImprovements: any[], includeDeleted: boolean = false): Promise<Map<string, NoteImprovement[]>> => {
+const processImprovements = async (rawImprovements: any[], includeDeleted: boolean = false, stats?: ReadStats): Promise<Map<string, NoteImprovement[]>> => {
     const grouped = new Map<string, NoteImprovement[]>();
     for (const imp of rawImprovements) {
         try {
@@ -1019,9 +1046,11 @@ const processImprovements = async (rawImprovements: any[], includeDeleted: boole
             list.push(improvement);
             grouped.set(improvement.note_id, list);
         } catch (e: any) {
+            const keyMissing = e?.message === 'E2EE locked' || e?.message === 'Master key missing';
+            if (stats && !(imp.deleted && !includeDeleted)) stats[keyMissing ? 'locked' : 'unreadable']++;
             // Expected until the master key is restored; the list re-reads
             // local data once it is (see subscribeMasterKey in useNotes).
-            if (e?.message === 'E2EE locked' || e?.message === 'Master key missing') continue;
+            if (keyMissing) continue;
             console.error(`[DatabaseService] Failed to decrypt improvement ${imp.id}`, e);
         }
     }
@@ -1031,7 +1060,8 @@ const processImprovements = async (rawImprovements: any[], includeDeleted: boole
 const processNotes = async (
     rawNotes: any[],
     improvements: Map<string, NoteImprovement[]>,
-    voiceRecordings: Map<string, VoiceRecording[]>
+    voiceRecordings: Map<string, VoiceRecording[]>,
+    stats?: ReadStats,
 ): Promise<{ notes: Note[]; hasStuckE2EE: boolean }> => {
     let hasStuckE2EE = false;
     const notes = await Promise.all(rawNotes.map(async (n): Promise<Note | null> => {
@@ -1061,6 +1091,7 @@ const processNotes = async (
             return { ...baseNote, title, content, transcription };
         } catch (e: any) {
             const isLocked = e?.message === 'E2EE locked' || e?.message === 'Master key missing';
+            if (stats && !n.deleted && !n.pending_delete) stats[isLocked ? 'locked' : 'unreadable']++;
             const currentMode = getCryptoMode();
             const masterKeyAvailable = hasMasterKey();
 

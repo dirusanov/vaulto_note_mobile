@@ -47,7 +47,8 @@ export type SnapshotReminder = { noteId: string; title: string; at: number };
  */
 export type SnapshotRow = { text: string; href: string; task?: { n: string; t: string }; at?: number; allDay?: boolean; overdue?: boolean; sub?: boolean };
 export type SnapshotBlock = { rows?: SnapshotRow[]; value?: number; locked?: boolean };
-export type WidgetSnapshot = { updatedAt: number; blocks: Record<string, SnapshotBlock> };
+/** `complete`: made from a complete read of the notes (see decideSnapshot). */
+export type WidgetSnapshot = { updatedAt: number; complete?: boolean; blocks: Record<string, SnapshotBlock> };
 
 const DAY_MS = 86_400_000;
 const MAX_ROW = 80;
@@ -261,29 +262,62 @@ const isEmptyBlock = (block: SnapshotBlock | undefined) =>
     !block || (!block.locked && (block.rows ? block.rows.length === 0 : !block.value));
 
 /**
- * While some notes are still locked (their key not loaded) or the list is not
- * known to be complete yet (`uncertain`: the first read after start and its
- * sync), a block that comes out empty may only be missing them: keep what the
- * widget showed. Returns the snapshot to write, or null when nothing changed
- * for the better.
+ * How far a fresh read of the notes can be trusted:
+ *  - `complete`: the key is loaded, every note and version was decrypted and
+ *    no sync was writing: an empty block really means "nothing";
+ *  - `partial`: nothing is changing, but some notes cannot be decrypted (damaged
+ *    or foreign ciphertext; this can last): what was read is shown, but a block
+ *    that showed something never becomes empty;
+ *  - `unsettled`: the key is not loaded, notes are still locked, a sync is
+ *    writing or the database could not be read: what the widget shows stays.
  */
-export const mergeWhileLocked = (
+export type ReadCertainty = 'complete' | 'partial' | 'unsettled';
+
+export type NotesRead = {
+    /** The end-to-end key's state (EncryptionContext). */
+    encryptionStatus: string | null;
+    /** The notes could not be read at all. */
+    failed: boolean;
+    /** Rows that could not be decrypted because the key is not loaded. */
+    locked: number;
+    /** Rows that could not be decrypted otherwise ("[Encrypted]", versions left out). */
+    unreadable: number;
+    /** A sync was running when the read started or ended. */
+    syncing: boolean;
+};
+
+export const readCertainty = (read: NotesRead): ReadCertainty => {
+    if (read.failed || read.syncing || read.locked > 0 || !snapshotsAllowed(read.encryptionStatus)) return 'unsettled';
+    return read.unreadable > 0 ? 'partial' : 'complete';
+};
+
+/**
+ * The snapshot to write after a read, or null to leave the widget as it is.
+ * Only a `complete` read may make a block that showed something empty; an
+ * `unsettled` one changes no block that showed something. The written
+ * snapshot says whether it is complete: the home screen side
+ * (AiWidgetStore.saveSnapshot) applies the same rule to whatever it is given.
+ */
+export const decideSnapshot = (
     previous: WidgetSnapshot | null,
     next: WidgetSnapshot | null,
-    notes: SnapshotNote[],
-    uncertain = false,
+    certainty: ReadCertainty,
 ): WidgetSnapshot | null => {
-    if (!next || !previous || (!uncertain && !notes.some(note => note.locked && !note.deleted))) return next;
-    const blocks: Record<string, SnapshotBlock> = {};
-    let kept = 0;
-    for (const [id, block] of Object.entries(next.blocks)) {
-        if (isEmptyBlock(block) && !isEmptyBlock(previous.blocks[id])) {
-            blocks[id] = previous.blocks[id];
-            kept++;
-        } else {
-            blocks[id] = block;
-        }
+    if (!next) return null;
+    if (certainty === 'complete') return { ...next, complete: true };
+    if (!previous) {
+        // Nothing shown yet: an unsettled read that found nothing would only say "nothing" too early.
+        if (certainty === 'unsettled' && Object.values(next.blocks).every(isEmptyBlock)) return null;
+        return { ...next, complete: false };
     }
-    if (kept === Object.keys(next.blocks).length) return null;
-    return { updatedAt: next.updatedAt, blocks };
+    const blocks: Record<string, SnapshotBlock> = {};
+    let changed = false;
+    for (const [id, block] of Object.entries(next.blocks)) {
+        const before = previous.blocks[id];
+        const keep = !isEmptyBlock(before) && (certainty === 'unsettled' || isEmptyBlock(block));
+        blocks[id] = keep ? before! : block;
+        if (!keep && JSON.stringify(block) !== JSON.stringify(before)) changed = true;
+    }
+    if (!changed) return null;
+    return { updatedAt: next.updatedAt, complete: false, blocks };
 };

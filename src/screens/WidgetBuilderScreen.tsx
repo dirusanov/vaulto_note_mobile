@@ -242,7 +242,7 @@ export const WidgetBuilderScreen = () => {
             await saveWidget({ id: current.id, schema: current.schema, prompt: current.prompt, createdAt: current.createdAt });
             setDraft({ ...current, saved: true });
             // Note blocks are filled at once, not at the next change of a note.
-            if (usesNoteData(current.schema)) void refreshWidgetSnapshots(getAllNotes(), userId);
+            if (usesNoteData(current.schema)) void refreshWidgetSnapshots(userId);
             // Rates, weather, news: asked for at once through the Vaulto server, then shown here too.
             if (usesServerData(current.schema)) {
                 void refreshWidgetData({ force: true }).then(() => getWidgetData(current.id)).then(setDraftData);

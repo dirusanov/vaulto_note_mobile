@@ -15,10 +15,12 @@ import { richContentToPlainText, richContentToTaskAwarePlainText } from '../util
 import { stripStoredTitleMarkdown } from '../utils/markdownUtils';
 import { getWidgetSnapshot, homeScreenWidgetsAvailable, listWidgets, pushWidgetStrings, setWidgetSnapshot, takeWidgetTicks } from './widgetBridge';
 import { checkChecklistItemByText } from '../utils/checklistVoiceCommand';
-import { buildWidgetSnapshot, isMeetingText, mergeWhileLocked, snapshotsAllowed, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
+import { buildWidgetSnapshot, decideSnapshot, isMeetingText, readCertainty, snapshotsAllowed, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
 import { usesNoteData } from './widgetSchema';
 import { refreshWidgetData } from './widgetDataService';
 import { syncService } from '../services/SyncService';
+import { readNotesChecked } from '../services/DatabaseService';
+import { subscribeMasterKey } from '../crypto/e2ee';
 
 const DATA_POLL_MS = 15 * 60 * 1000;
 
@@ -73,31 +75,60 @@ const readReminders = async (userId: string | null): Promise<SnapshotReminder[]>
 };
 
 let running: Promise<void> = Promise.resolve();
+let queued = false;
+let queuedUser: string | null = null;
 /** The end-to-end key's state (EncryptionContext), set by useHomeWidgets. */
 let encryptionStatus: string | null = null;
 
-/**
- * Whether the notes list may still be missing notes: some could not be
- * decrypted (useNotes leaves locked notes out of the list and only counts
- * them), or the first read and sync after start are not finished. Set by
- * useHomeWidgets. While true, no block that showed something is made empty.
- */
-let listUncertain = true;
+/** Hidden notes never reach widgets (the notes list leaves them out too). */
+const forWidgets = (note: Note) => note.privacy !== 'hidden';
 
-/** Writes the snapshot of every saved widget that shows note data. */
-export const refreshWidgetSnapshots = (notes: Note[], userId: string | null): Promise<void> => {
+/**
+ * Writes the snapshot of every saved widget that shows note data, from a
+ * fresh read of the notes database (not the screen's list, which can lag
+ * behind or be half-read while the key loads and a sync writes). How far the
+ * read can be trusted is decided once for the read (readCertainty) and decides
+ * whether a block may become empty (decideSnapshot). Calls made while one runs
+ * are folded into one more pass after it.
+ */
+export const refreshWidgetSnapshots = (forUser: string | null): Promise<void> => {
+    queuedUser = forUser;
+    if (queued) return running;
+    queued = true;
     running = running.then(async () => {
-        if (!homeScreenWidgetsAvailable() || !snapshotsAllowed(encryptionStatus)) return;
+        queued = false;
+        const userId = queuedUser;
+        if (!userId || !homeScreenWidgetsAvailable() || !snapshotsAllowed(encryptionStatus)) return;
         const widgets = (await listWidgets()).filter(widget => usesNoteData(widget.schema));
         if (!widgets.length) return;
-        const appLocked = userId ? await storage.getBiometricsEnabled(userId) : false;
+        const syncingBefore = syncService.isSyncInProgress();
+        const passesBefore = syncService.syncPassesStarted();
+        const status = encryptionStatus;
+        let read: Awaited<ReturnType<typeof readNotesChecked>> | null = null;
+        try {
+            read = await readNotesChecked(userId);
+        } catch {
+            read = null;
+        }
+        const certainty = readCertainty({
+            encryptionStatus: status === encryptionStatus ? status : null,
+            failed: !read,
+            locked: read?.locked ?? 0,
+            unreadable: read?.unreadable ?? 0,
+            syncing: syncingBefore || syncService.isSyncInProgress() || passesBefore !== syncService.syncPassesStarted(),
+        });
+        const appLocked = await storage.getBiometricsEnabled(userId);
         const reminders = await readReminders(userId);
-        const prepared = notes.map(toSnapshotNote);
+        const prepared = (read?.notes ?? []).filter(forWidgets).map(toSnapshotNote);
         const now = Date.now();
         for (const widget of widgets) {
             const fresh = buildWidgetSnapshot(widget.schema, prepared, reminders, { now, appLocked });
-            const snapshot = mergeWhileLocked(await getWidgetSnapshot(widget.id), fresh, prepared, listUncertain);
-            if (snapshot || !fresh) await setWidgetSnapshot(widget.id, snapshot).catch(() => undefined);
+            if (!fresh) {
+                await setWidgetSnapshot(widget.id, null).catch(() => undefined);
+                continue;
+            }
+            const snapshot = decideSnapshot(await getWidgetSnapshot(widget.id), fresh, certainty);
+            if (snapshot) await setWidgetSnapshot(widget.id, snapshot).catch(() => undefined);
         }
     }).catch(() => undefined);
     return running;
@@ -147,22 +178,10 @@ export const applyWidgetTicks = async (notes: Note[], writers: TickWriters): Pro
     return applied;
 };
 
-export type NotesListState = {
-    /** Notes that could not be decrypted and are left out of `notes` (useNotes lockedCount). */
-    lockedCount: number;
-    /** The first read and sync after start (or sign-in) are done. */
-    initialSyncComplete: boolean;
-};
-
 export function useHomeWidgets(
     notes: Note[], hydrated: boolean, userId: string | null, writers?: TickWriters, encryption?: string,
-    listState: NotesListState = { lockedCount: 0, initialSyncComplete: true },
 ) {
     encryptionStatus = encryption ?? null;
-    // Before the key is restored every note is locked and left out of `notes`; after it, the
-    // list is re-read (slowly while the first sync writes): until both are done an empty
-    // block means "not read yet", not "no notes" (seen as "Nothing planned" for ~10 s).
-    listUncertain = listState.lockedCount > 0 || !listState.initialSyncComplete;
     useEffect(() => {
         if (!homeScreenWidgetsAvailable()) return;
         void pushWidgetStrings();
@@ -197,48 +216,42 @@ export function useHomeWidgets(
         if (note.locked) locked++;
         textLength += (note.content?.length ?? 0) + (note.title?.length ?? 0);
     }
-    const fingerprint = `${userId}:${notes.length}:${newest}:${locked}:${textLength}:${encryption}:${listState.lockedCount}:${listState.initialSyncComplete}`;
+    const fingerprint = `${userId}:${notes.length}:${newest}:${locked}:${textLength}:${encryption}`;
 
     useEffect(() => {
         if (!hydrated || !homeScreenWidgetsAvailable()) return;
         const timer = setTimeout(() => {
-            void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
+            void refreshWidgetSnapshots(latest.current.userId);
         }, DEBOUNCE_MS);
         return () => clearTimeout(timer);
     }, [fingerprint, hydrated]);
 
+    // Not on timers: React Native pauses them while the app is in the background,
+    // which is when a sync started at launch often ends (seen: the widget stayed
+    // as the half-read list left it until the app was opened again).
     useEffect(() => {
         if (!homeScreenWidgetsAvailable()) return;
+        const refresh = () => {
+            if (hydrated) void refreshWidgetSnapshots(latest.current.userId);
+        };
         const subscription = AppState.addEventListener('change', state => {
-            if (state === 'background' && hydrated) {
-                void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
-            }
-            // Back in the app: ticks go into notes; rates, weather and news that are due are asked for.
+            if (state === 'background') refresh();
+            // Back in the app: a pass the background missed; ticks go into notes;
+            // rates, weather and news that are due are asked for.
             if (state === 'active') {
+                refresh();
                 if (hydrated && snapshotsAllowed(encryptionStatus)) applyTicks();
                 void refreshWidgetData();
             }
         });
-        return () => subscription.remove();
-    }, [hydrated]);
-
-    // A finished sync re-reads the notes (useNotes); write the snapshot after that read even
-    // when the app is already in the background (no render may follow there to change the
-    // fingerprint). Twice: the re-read can take a few seconds while the database is busy.
-    useEffect(() => {
-        if (!homeScreenWidgetsAvailable()) return;
-        const timers: ReturnType<typeof setTimeout>[] = [];
-        const unsubscribe = syncService.subscribe(() => {
-            if (!hydrated) return;
-            for (const delay of [DEBOUNCE_MS * 2, DEBOUNCE_MS * 6]) {
-                timers.push(setTimeout(() => {
-                    void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
-                }, delay));
-            }
-        });
+        // A sync pass is over (no note is being written): the read is complete now.
+        const unsubscribeSync = syncService.onSyncEnd(refresh);
+        // The key arrived: locked notes can be read.
+        const unsubscribeKey = subscribeMasterKey(available => { if (available) refresh(); });
         return () => {
-            unsubscribe();
-            timers.forEach(clearTimeout);
+            subscription.remove();
+            unsubscribeSync();
+            unsubscribeKey();
         };
     }, [hydrated]);
 

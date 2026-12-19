@@ -374,19 +374,67 @@ test('snapshot timing: nothing is written before the key is loaded; locked notes
     assert.equal(snap.snapshotsAllowed(null), false);
     assert.equal(snap.snapshotsAllowed('ready'), true);
     assert.equal(snap.snapshotsAllowed('uninitialized'), true, 'no encryption yet: plain notes');
-    const previous = { updatedAt: 1, blocks: { m: { rows: [{ text: 'Planning', href: 'x' }] }, s: { value: 3 } } };
-    const lockedNotes = [note('a', { locked: true }), note('b')];
+});
+
+test('read certainty: only a settled, fully decrypted read is complete', () => {
+    const read = { encryptionStatus: 'ready', failed: false, locked: 0, unreadable: 0, syncing: false };
+    assert.equal(snap.readCertainty(read), 'complete');
+    assert.equal(snap.readCertainty({ ...read, encryptionStatus: 'uninitialized' }), 'complete', 'no encryption yet: plain notes');
+    assert.equal(snap.readCertainty({ ...read, syncing: true }), 'unsettled', 'a sync is writing notes');
+    assert.equal(snap.readCertainty({ ...read, locked: 2 }), 'unsettled', 'the key is not loaded for some rows');
+    assert.equal(snap.readCertainty({ ...read, failed: true }), 'unsettled', 'the database could not be read');
+    assert.equal(snap.readCertainty({ ...read, encryptionStatus: 'loading' }), 'unsettled');
+    assert.equal(snap.readCertainty({ ...read, unreadable: 1 }), 'partial', 'a damaged note: shown data may change, never to empty');
+});
+
+test('decide snapshot: blocks become empty only after a complete read', () => {
+    const previous = { updatedAt: 1, complete: true, blocks: { m: { rows: [{ text: 'Planning', href: 'x' }] }, s: { value: 3 } } };
     const empty = { updatedAt: 2, blocks: { m: { rows: [] }, s: { value: 0 } } };
-    assert.equal(snap.mergeWhileLocked(previous, empty, lockedNotes), null, 'all empty while locked: keep the widget as it is');
     const partly = { updatedAt: 2, blocks: { m: { rows: [] }, s: { value: 5 } } };
-    assert.deepEqual(snap.mergeWhileLocked(previous, partly, lockedNotes), { updatedAt: 2, blocks: { m: previous.blocks.m, s: { value: 5 } } });
-    assert.deepEqual(snap.mergeWhileLocked(previous, empty, [note('b')]), empty, 'nothing locked: empty is the truth');
-    assert.deepEqual(snap.mergeWhileLocked(null, empty, lockedNotes), empty);
-    // First read after start / sync not finished: nothing listed as locked, yet the list may be incomplete.
-    assert.equal(snap.mergeWhileLocked(previous, empty, [note('b')], true), null, 'list not known complete: keep the widget');
-    assert.deepEqual(snap.mergeWhileLocked(previous, partly, [], true).blocks.m, previous.blocks.m);
+    assert.equal(snap.decideSnapshot(previous, empty, 'unsettled'), null, 'all empty while unsettled: the widget stays');
+    assert.equal(snap.decideSnapshot(previous, partly, 'unsettled'), null, 'unsettled: no block that showed something changes');
+    assert.deepEqual(snap.decideSnapshot(previous, partly, 'partial'), { updatedAt: 2, complete: false, blocks: { m: previous.blocks.m, s: { value: 5 } } });
+    assert.equal(snap.decideSnapshot(previous, empty, 'partial'), null);
+    assert.deepEqual(snap.decideSnapshot(previous, empty, 'complete'), { ...empty, complete: true }, 'complete: empty is the truth');
+    assert.equal(snap.decideSnapshot(null, empty, 'unsettled'), null, 'nothing shown yet: do not say "nothing" too early');
+    assert.deepEqual(snap.decideSnapshot(null, partly, 'unsettled'), { ...partly, complete: false });
+    const filled = { updatedAt: 2, blocks: { m: { rows: [{ text: 'New', href: 'y' }] }, s: { value: 3 } } };
+    const fromEmpty = { updatedAt: 1, blocks: { m: { rows: [] }, s: { value: 0 } } };
+    assert.deepEqual(snap.decideSnapshot(fromEmpty, filled, 'unsettled').blocks, filled.blocks, 'an empty block may be filled any time');
     const privacy = { updatedAt: 2, blocks: { m: { locked: true }, s: { value: 0 } } };
-    assert.deepEqual(snap.mergeWhileLocked(previous, privacy, lockedNotes).blocks.m, { locked: true }, 'privacy lock is not "empty"');
+    assert.deepEqual(snap.decideSnapshot(previous, privacy, 'partial').blocks.m, { locked: true }, 'privacy lock is not "empty"');
+});
+
+test('snapshot after a cold start: a list read while notes are locked, half-decrypted or synced never empties the widget', () => {
+    const plan = widget([{ type: 'agenda', range: 'today' }, { type: 'meetings', limit: 2 }]);
+    const yesterday = new Date(NOW - DAY);
+    const due = `${String(yesterday.getDate()).padStart(2, '0')}.${String(yesterday.getMonth() + 1).padStart(2, '0')}`;
+    const full = [note('n1', { meeting: true, title: 'Weekly planning #meeting', taskText: `- [ ] Pay rent ${due}\n- [ ] Send notes to team` })];
+    const build = notes => snap.buildWidgetSnapshot(plan, notes, [], { now: NOW, appLocked: false });
+    const settled = { encryptionStatus: 'ready', failed: false, locked: 0, unreadable: 0, syncing: false };
+    const shown = snap.decideSnapshot(null, build(full), snap.readCertainty(settled));
+    assert.equal(shown.complete, true);
+    assert.equal(shown.blocks.b1.rows.length, 1);
+    assert.equal(shown.blocks.b2.rows.length, 3);
+    // The key is restored but the notes are still locked: they read as locked and are left out.
+    const locked = [note('n1', { locked: true, title: '', taskText: '' })];
+    assert.equal(snap.decideSnapshot(shown, build(locked), snap.readCertainty({ ...settled, locked: 1 })), null);
+    // The list is empty for a moment while the first sync rewrites the notes.
+    assert.equal(snap.decideSnapshot(shown, build([]), snap.readCertainty({ ...settled, syncing: true })), null);
+    // Title decrypted, the shown version not yet (its key row still locked): no tasks.
+    const half = [note('n1', { meeting: true, title: 'Weekly planning #meeting', taskText: '' })];
+    assert.equal(snap.decideSnapshot(shown, build(half), snap.readCertainty({ ...settled, locked: 1 })), null);
+    // The version is damaged for good ("[Encrypted]"): what can be read is shown, the plan is not emptied.
+    const damaged = snap.decideSnapshot(shown, build(half), snap.readCertainty({ ...settled, unreadable: 1 }));
+    assert.deepEqual(damaged.blocks.b1, shown.blocks.b1);
+    assert.equal(damaged.complete, false);
+    // The database could not be read.
+    assert.equal(snap.decideSnapshot(shown, build([]), snap.readCertainty({ ...settled, failed: true })), null);
+    // Rent paid, read complete: the plan is empty for real.
+    const paid = [note('n1', { meeting: true, title: 'Weekly planning #meeting', taskText: `- [x] Pay rent ${due}\n- [ ] Send notes to team` })];
+    const after = snap.decideSnapshot(shown, build(paid), snap.readCertainty(settled));
+    assert.deepEqual(after.blocks.b1, { rows: [] });
+    assert.equal(after.blocks.b2.rows.length, 2);
 });
 
 // ─── server data (POST /widgets/data, mocked answers) ───────────────────────
@@ -464,6 +512,12 @@ test('the size class follows the room a widget has', () => {
     assert.equal(layoutSizeFor(320, 400), 'large');
     // Not measured yet (0): never tiny.
     assert.equal(layoutSizeFor(0, 0), 'small');
+});
+    assert.equal(isSparse(planBlocks(rate, 'large'), 'large'), true, 'one rate on a 4×4');
+    assert.equal(isSparse(planBlocks(rate, 'small'), 'small'), false);
+    assert.equal(isSparse(planBlocks(rate, 'tiny'), 'tiny'), false);
+    const { schema: list } = ok({ blocks: [{ type: 'tasks', limit: 8 }] });
+    assert.equal(isSparse(planBlocks(list, 'large'), 'large'), false);
 });
 
 test('one widget fits every size: tiny shows the main thing, large everything', () => {

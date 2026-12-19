@@ -152,10 +152,45 @@ object AiWidgetStore {
     fun snapshot(context: Context, schemaId: String): JSONObject? =
         parse(prefs(context).getString(SNAPSHOT + schemaId, null))
 
+    private fun isEmptyBlock(block: JSONObject?): Boolean {
+        if (block == null) return true
+        if (block.optBoolean("locked", false)) return false
+        val rows = block.optJSONArray("rows")
+        return if (rows != null) rows.length() == 0 else block.optDouble("value", 0.0) == 0.0
+    }
+
+    /**
+     * A snapshot not made from a complete read of the notes ("complete" is not
+     * true: the key was loading, a sync was writing, a note could not be
+     * decrypted) never makes a block that showed something empty: that block
+     * keeps what it showed. Returns the snapshot to store and whether a block was kept.
+     */
+    internal fun keepShownBlocks(previous: JSONObject?, next: JSONObject): Pair<JSONObject, Boolean> {
+        if (next.optBoolean("complete", false) || previous == null) return next to false
+        val nextBlocks = next.optJSONObject("blocks") ?: return next to false
+        val shown = previous.optJSONObject("blocks") ?: return next to false
+        var kept = false
+        nextBlocks.keys().asSequence().toList().forEach { id ->
+            val before = shown.optJSONObject(id)
+            if (isEmptyBlock(nextBlocks.optJSONObject(id)) && !isEmptyBlock(before)) {
+                nextBlocks.put(id, before)
+                kept = true
+            }
+        }
+        return next to kept
+    }
+
     fun saveSnapshot(context: Context, schemaId: String, snapshot: String?) {
         val p = prefs(context)
         val editor = p.edit()
-        if (snapshot == null) editor.remove(SNAPSHOT + schemaId) else editor.putString(SNAPSHOT + schemaId, snapshot)
+        val next = snapshot?.let { parse(it) }
+        val (stored, kept) = if (next == null) null to false else keepShownBlocks(parse(p.getString(SNAPSHOT + schemaId, null)), next)
+        if (stored == null) editor.remove(SNAPSHOT + schemaId) else editor.putString(SNAPSHOT + schemaId, stored.toString())
+        if (kept) {
+            // Rows kept from before: their ticks are not in the notes' text yet as far as this snapshot knows.
+            editor.apply()
+            return
+        }
         // A fresh snapshot already reflects ticks the app wrote into notes; keep only those still waiting.
         val waiting = pendingTicks(context).let { list -> (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("t") }.toSet() }
         val prefix = "$STATE$schemaId:"

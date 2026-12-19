@@ -104,6 +104,8 @@ class SyncService {
     private currentVaultGeneration = 0;
     private syncTimeout: NodeJS.Timeout | null = null;
     private listeners: SyncListener[] = [];
+    private endListeners: SyncListener[] = [];
+    private passesStarted = 0;
     private isAuthenticated = false;
     private currentUserId: string | null = null;
     private syncEnabled = false;
@@ -172,6 +174,26 @@ class SyncService {
         return () => {
             this.listeners = this.listeners.filter(l => l !== listener);
         };
+    }
+
+    /**
+     * Called once a sync pass is over and nothing writes notes any more
+     * (`subscribe` listeners also run mid-pass, after the pull is saved).
+     */
+    public onSyncEnd(listener: SyncListener) {
+        this.endListeners.push(listener);
+        return () => {
+            this.endListeners = this.endListeners.filter(l => l !== listener);
+        };
+    }
+
+    public isSyncInProgress(): boolean {
+        return this.isSyncing;
+    }
+
+    /** Counts sync passes started: a read that saw it change may have seen a pass writing. */
+    public syncPassesStarted(): number {
+        return this.passesStarted;
     }
 
     /** Lets EncryptionContext reconcile when the server reports a mode mismatch. */
@@ -591,6 +613,7 @@ class SyncService {
         }
 
         console.log(`[SyncService] Starting sync for user ${this.currentUserId}. Reason: ${reason}`);
+        this.passesStarted++;
         this.followUpRequested = false;
         let changedDuringSync = false;
         // Stamp the generation the ciphertext was produced under. Plaintext
@@ -1011,6 +1034,7 @@ class SyncService {
             if (throwOnError) throw e;
         } finally {
             this.isSyncing = false;
+            this.endListeners.forEach((l) => { try { l(); } catch { /* a listener must not break sync */ } });
         }
 
         // An edit made during the pass asked for a sync that was ignored as
