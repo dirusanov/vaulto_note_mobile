@@ -1864,6 +1864,7 @@
       "small": "Small",
       "medium": "Medium",
       "large": "Large"
-    }
+    },
+    "errorSignIn": "Creating a widget in words with Vaulto AI needs an account. Sign in, pick a template below (no AI needed), or download the on-device AI in Settings."
   }
 }

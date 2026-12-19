@@ -223,6 +223,8 @@ export const normalizeUrl = (value: unknown): string | null => {
 export const normalizePackage = (value: unknown): string | null => {
     if (typeof value !== 'string') return null;
     const pkg = value.trim();
+    // com.example.* is a placeholder the AI writes when it does not know the app: such a button opens nothing.
+    if (/^com\.example(\.|$)/i.test(pkg)) return null;
     return pkg.length <= 120 && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(pkg) ? pkg : null;
 };
 
@@ -300,9 +302,14 @@ const defaultIcon = (action: WidgetAction): WidgetIcon => {
 
 // ─── blocks ──────────────────────────────────────────────────────────────────
 
+const PINNED_TAG = /^(pinned|pin|закреп\S*|избран\S*|favou?rites?|starred)$/i;
+const MADE_UP_TAG = /^(inbox|all|notes?|important|заметки|важное)$/i;
+
 const BLOCK_ALIASES: Record<string, WidgetBlockType> = {
     header: 'header', title: 'header', heading: 'header',
     text: 'text', label: 'text', paragraph: 'text',
+    // Small models invent an "unsupported" block for a refusal: shown as text, its words also become `unsupported`.
+    unsupported: 'text', not_supported: 'text', unavailable: 'text',
     clock: 'clock', time: 'clock', date: 'clock',
     countdown: 'countdown', days_until: 'countdown', days_since: 'countdown', timer: 'countdown',
     counter: 'counter', habit: 'counter', tracker: 'counter',
@@ -454,10 +461,15 @@ const blockFrom = (raw: BlockDraft, type: WidgetBlockType, issues: ValidationIss
             return buttons.length ? { type, buttons } : null;
         }
         case 'notes': {
-            const tag = normalizeTag(raw.tag);
+            const rawTag = normalizeTag(raw.tag);
+            // "pinned" is a flag, not a tag: a made-up tag would leave the list empty.
+            const pinnedTag = !!rawTag && PINNED_TAG.test(rawTag);
+            const pinned = raw.pinned === true || pinnedTag;
+            const tag = pinned && (pinnedTag || MADE_UP_TAG.test(rawTag ?? '')) ? undefined : rawTag;
+            if (rawTag && !tag) issues.push({ path: `${path}.tag`, code: 'made_up_tag' });
             return {
                 type, ...(tag ? { tag } : {}),
-                pinned: raw.pinned === true,
+                pinned,
                 limit: clampInt(raw.limit, 1, LIMITS.listRows, 4),
                 ...(raw.voice === true || raw.audio === true ? { voice: true } : {}),
             };
@@ -465,6 +477,8 @@ const blockFrom = (raw: BlockDraft, type: WidgetBlockType, issues: ValidationIss
         case 'agenda': {
             const tasks = raw.tasks !== false;
             const events = raw.events !== false;
+            // Neither tasks nor meetings: nothing to show (it used to become a task list nobody asked for).
+            if (!tasks && !events) return null;
             return {
                 type, range: oneOf(raw.range ?? raw.when, ['today', 'tomorrow', 'week'] as const, 'today'),
                 tasks: tasks || !events, events,
@@ -567,6 +581,7 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
     const usedIds = new Set<string>();
     // The AI's own ids (as written) to the ids kept, for "compact".
     const idOf = new Map<string, string>();
+    let refusalText = '';
     rawBlocks.forEach((raw, index) => {
         const path = `blocks.${index}`;
         if (!isObject(raw)) {
@@ -582,7 +597,13 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
             warnings.push({ path, code: 'unknown_block' });
             return;
         }
-        const block = blockFrom(raw, type, warnings, path);
+        const refusal = /^(unsupported|not_supported|unavailable)$/.test(String(raw.type ?? '').toLowerCase().replace(/[\s-]/g, '_'));
+        const words = refusal ? cleanText(raw.text ?? raw.message ?? raw.reason ?? raw.description ?? raw.label, LIMITS.text) : '';
+        if (refusal) {
+            warnings.push({ path, code: 'refusal_block' });
+            if (words && !refusalText) refusalText = words;
+        }
+        const block = blockFrom(refusal ? { ...raw, text: words } : raw, type, warnings, path);
         if (!block) {
             warnings.push({ path, code: 'empty_block' });
             return;
@@ -606,7 +627,7 @@ export const validateWidgetSchema = (input: unknown): ValidationResult => {
 
     const header = blocks.find((block): block is HeaderBlock => block.type === 'header');
     const title = cleanText(root.title ?? root.name, LIMITS.title) || header?.text || '';
-    const unsupported = cleanText(root.unsupported, 240);
+    const unsupported = cleanText(root.unsupported, 240) || cleanText(refusalText, 240);
     const compact: string[] = [];
     if (Array.isArray(root.compact)) {
         root.compact.forEach((value, index) => {

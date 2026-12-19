@@ -39,6 +39,14 @@ export const WIDGET_INSTRUCTION_LINES = [
     'If part of the request is impossible (live data that needs a key or login, other apps\' data, text input on the widget, animations, photos, notifications), build the closest useful widget and explain briefly in "unsupported", in the language of the description. Never claim something works when it does not. Leave "unsupported" out when everything asked is built; do not use it for assumptions or tips.',
     'Examples: "my meetings today and tasks" -> agenda range today (tasks+events); "plan for the week" -> agenda range week, size large; "what did we discuss at the last meeting" -> meetings with actions; "next meeting" -> events range next with record.',
     'Add a buttons block ONLY when the description asks for a button, an action or quick recording; never add buttons, links or actions on your own (a countdown, counter or list needs none). Do not invent tags.',
+    '"unsupported" is never a block type: it is only the top-level string. When nothing asked can be built, return one {"type":"text"} block that says so in a few words; never fake it with a stat, counter or placeholder ("—"), and never suggest connecting accounts, watches or integrations the app does not have.',
+    'Exchange rates are shown against the person\'s own currency (Home currency below): with RUB, "курс доллара" means {"base":"USD","symbols":["RUB"]} and "курс евро" {"base":"EUR","symbols":["RUB"]}; "yen to dollar" means base "USD" symbols ["JPY"]. Never use EUR as a default target.',
+    '"tag" only when the person names a tag (#work, "tagged work"); pinned notes are {"pinned":true} with no tag; never write "pinned", "inbox" or other made-up tags.',
+    '"compact" lists only ids you wrote in the blocks\' "id" fields (strings), never numbers or objects; leave it out for one block.',
+    'No explanatory text blocks ("updates automatically", "open the app", tips, slogans): every block must show data or do something.',
+    '"agenda" already has the day\'s tasks and meetings: do not add "tasks" or "events" blocks for the same range next to it.',
+    'Checklist and counter items are the person\'s own words ("vitamins", "read 20 pages"); do not split them or add items they did not name.',
+    'Use "app" actions only for a package you know exactly; never "com.example...".',
 ];
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -50,8 +58,15 @@ const LANGUAGE_NAMES: Record<string, string> = {
 export const languageName = (code: string | null | undefined): string =>
     LANGUAGE_NAMES[(code || 'en').toLowerCase().split(/[-_]/)[0]] ?? 'English';
 
-export const buildWidgetInstruction = (now: Date, appLanguage = 'en'): string =>
-    [...WIDGET_INSTRUCTION_LINES, `App language: ${languageName(appLanguage)}. All texts of the widget must be in ${languageName(appLanguage)}.`, `Today is ${isoDay(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Resolve dates like "new year" or "my birthday on 3 May" to the next such date.`].join('\n');
+/** The person's currency for exchange rates: from the phone's region, else by the app language. */
+export const homeCurrencyFor = (currencyCode: string | null | undefined, appLanguage: string): string | null => {
+    if (currencyCode && /^[A-Z]{3}$/.test(currencyCode)) return currencyCode;
+    return ({ ru: 'RUB', ja: 'JPY', zh: 'CNY', hi: 'INR', pt: 'BRL' } as Record<string, string>)[(appLanguage || 'en').toLowerCase().split(/[-_]/)[0]] ?? null;
+};
+
+export const buildWidgetInstruction = (now: Date, appLanguage = 'en', homeCurrency?: string | null): string =>
+    [...WIDGET_INSTRUCTION_LINES, `App language: ${languageName(appLanguage)}. All texts of the widget must be in ${languageName(appLanguage)}.`,
+        ...(homeCurrency ? [`Home currency: ${homeCurrency}.`] : []), `Today is ${isoDay(now)} (${now.toLocaleDateString('en-US', { weekday: 'long' })}). Resolve dates like "new year" or "my birthday on 3 May" to the next such date.`].join('\n');
 
 /** The user's words, and the current widget when they ask to change it. */
 export const buildWidgetRequest = (description: string, current?: WidgetSchema, appLanguage?: string): string => {
@@ -61,85 +76,69 @@ export const buildWidgetRequest = (description: string, current?: WidgetSchema, 
     return `Current widget:\n${JSON.stringify({ ...current, unsupported: undefined })}\n\nChange it as asked and return the whole new widget. Keep the block ids of blocks that stay. Do not add blocks or buttons that were not asked for.\nRequest: ${text}${language}`;
 };
 
+const str = { type: 'string' };
+const int = { type: 'integer' };
+const num = { type: 'number' };
+const bool = { type: 'boolean' };
+const strings = (maxItems: number) => ({ type: 'array', maxItems, items: str });
+const oneOfStr = (...values: string[]) => ({ type: 'string', enum: values });
+const reset = oneOfStr('never', 'daily', 'weekly', 'monthly');
+
+const ACTION_SCHEMA = {
+    type: 'object',
+    properties: {
+        kind: oneOfStr('record', 'new', 'ask', 'digest', 'tag', 'url', 'app'),
+        tag: str, question: str, url: str, package: str,
+    },
+    required: ['kind'],
+};
+
+/** One schema per block type, with what that type cannot do without (mirrors blockFrom in widgetSchema.ts). */
+const block = (type: string, properties: Record<string, object>, required: string[] = []) => ({
+    type: 'object',
+    properties: { type: { type: 'string', enum: [type] }, id: str, ...properties },
+    required: ['type', ...required],
+});
+
+export const WIDGET_BLOCK_SCHEMAS = [
+    block('header', { text: str }, ['text']),
+    block('text', { text: str, size: oneOfStr('s', 'm', 'l'), align: oneOfStr('start', 'center') }, ['text']),
+    block('clock', { show: oneOfStr('time', 'date', 'time_date') }),
+    block('countdown', { date: str, mode: oneOfStr('until', 'since'), repeat: oneOfStr('none', 'yearly'), label: str }, ['date']),
+    block('counter', { label: str, step: int, goal: num, unit: str, reset }, ['label']),
+    block('checklist', { title: str, items: strings(8), reset }, ['items']),
+    block('quote', { items: strings(30), rotate: oneOfStr('daily', 'tap') }, ['items']),
+    block('buttons', {
+        buttons: {
+            type: 'array', minItems: 1, maxItems: 4,
+            items: { type: 'object', properties: { label: str, icon: { type: 'string', enum: [...WIDGET_ICONS] }, action: ACTION_SCHEMA }, required: ['action'] },
+        },
+    }, ['buttons']),
+    block('notes', { tag: str, pinned: bool, voice: bool, limit: int }),
+    block('tasks', { tag: str, due: oneOfStr('any', 'today', 'overdue', 'week'), limit: int }),
+    block('agenda', { range: oneOfStr('today', 'tomorrow', 'week'), tasks: bool, events: bool, limit: int }, ['range']),
+    block('events', { range: oneOfStr('next', 'today', 'tomorrow', 'week'), limit: int, record: bool }, ['range']),
+    block('meetings', { limit: int, actions: bool }),
+    block('stat', { metric: { type: 'string', enum: [...STAT_METRICS] }, label: str }, ['metric']),
+    block('data', {
+        source: { type: 'string', enum: [...DATA_SOURCES] },
+        lat: num, lon: num, place: str, units: oneOfStr('metric', 'imperial'),
+        base: str, symbols: strings(3), ids: strings(3), vs: str, url: str, limit: int, label: str,
+    }, ['source']),
+];
+
 /** Constrained-sampling schema for the on-device model: valid JSON of the right shape. */
 export const WIDGET_JSON_SCHEMA = {
     type: 'object',
     properties: {
-        v: { type: 'integer' },
-        title: { type: 'string' },
-        size: { type: 'string', enum: ['small', 'medium', 'large'] },
-        background: { type: 'string', enum: ['auto', 'light', 'dark', 'accent'] },
-        accent: { type: 'string' },
-        unsupported: { type: 'string' },
-        compact: { type: 'array', maxItems: 6, items: { type: 'string' } },
-        blocks: {
-            type: 'array',
-            minItems: 1,
-            maxItems: 6,
-            items: {
-                type: 'object',
-                properties: {
-                    id: { type: 'string' },
-                    type: { type: 'string', enum: ['header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'agenda', 'events', 'meetings', 'stat', 'data'] },
-                    text: { type: 'string' },
-                    label: { type: 'string' },
-                    title: { type: 'string' },
-                    date: { type: 'string' },
-                    mode: { type: 'string', enum: ['until', 'since'] },
-                    repeat: { type: 'string', enum: ['none', 'yearly'] },
-                    show: { type: 'string', enum: ['time', 'date', 'time_date'] },
-                    step: { type: 'integer' },
-                    goal: { type: 'integer' },
-                    reset: { type: 'string', enum: ['never', 'daily', 'weekly', 'monthly'] },
-                    items: { type: 'array', maxItems: 30, items: { type: 'string' } },
-                    rotate: { type: 'string', enum: ['daily', 'tap'] },
-                    tag: { type: 'string' },
-                    due: { type: 'string', enum: ['any', 'today', 'overdue', 'week'] },
-                    range: { type: 'string', enum: ['next', 'today', 'tomorrow', 'week'] },
-                    tasks: { type: 'boolean' },
-                    events: { type: 'boolean' },
-                    record: { type: 'boolean' },
-                    actions: { type: 'boolean' },
-                    voice: { type: 'boolean' },
-                    limit: { type: 'integer' },
-                    metric: { type: 'string', enum: [...STAT_METRICS] },
-                    source: { type: 'string', enum: [...DATA_SOURCES] },
-                    lat: { type: 'number' },
-                    lon: { type: 'number' },
-                    place: { type: 'string' },
-                    units: { type: 'string', enum: ['metric', 'imperial'] },
-                    base: { type: 'string' },
-                    symbols: { type: 'array', maxItems: 3, items: { type: 'string' } },
-                    ids: { type: 'array', maxItems: 3, items: { type: 'string' } },
-                    vs: { type: 'string' },
-                    url: { type: 'string' },
-                    buttons: {
-                        type: 'array',
-                        maxItems: 4,
-                        items: {
-                            type: 'object',
-                            properties: {
-                                label: { type: 'string' },
-                                icon: { type: 'string', enum: [...WIDGET_ICONS] },
-                                action: {
-                                    type: 'object',
-                                    properties: {
-                                        kind: { type: 'string', enum: ['record', 'new', 'ask', 'digest', 'tag', 'url', 'app'] },
-                                        tag: { type: 'string' },
-                                        question: { type: 'string' },
-                                        url: { type: 'string' },
-                                        package: { type: 'string' },
-                                    },
-                                    required: ['kind'],
-                                },
-                            },
-                            required: ['action'],
-                        },
-                    },
-                },
-                required: ['type'],
-            },
-        },
+        v: int,
+        title: str,
+        size: oneOfStr('small', 'medium', 'large'),
+        background: oneOfStr('auto', 'light', 'dark', 'accent'),
+        accent: str,
+        unsupported: str,
+        compact: strings(6),
+        blocks: { type: 'array', minItems: 1, maxItems: 6, items: { anyOf: WIDGET_BLOCK_SCHEMAS } },
     },
     required: ['title', 'size', 'blocks'],
 };

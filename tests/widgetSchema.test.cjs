@@ -303,7 +303,15 @@ test('the prompt carries the description and the current widget, never notes', (
     assert.match(request, /Request: добавь кнопку записи$/);
     assert.equal(prompt.buildWidgetRequest('x'), 'Description: x');
     // The schema for the on-device model is itself valid JSON Schema-ish and lists every block type.
-    assert.deepEqual(prompt.WIDGET_JSON_SCHEMA.properties.blocks.items.properties.type.enum, schema.WIDGET_BLOCK_TYPES);
+    const variants = prompt.WIDGET_JSON_SCHEMA.properties.blocks.items.anyOf;
+    assert.deepEqual(variants.map(v => v.properties.type.enum[0]), schema.WIDGET_BLOCK_TYPES);
+    variants.forEach(v => assert.equal(v.required[0], 'type'));
+    const counter = variants.find(v => v.properties.type.enum[0] === 'counter');
+    assert.deepEqual(Object.keys(counter.properties).filter(k => ['unit', 'goal', 'step', 'reset'].includes(k)).sort(), ['goal', 'reset', 'step', 'unit']);
+    assert.equal(counter.properties.goal.type, 'number');
+    const text = variants.find(v => v.properties.type.enum[0] === 'text');
+    assert.deepEqual(text.properties.size.enum, ['s', 'm', 'l']);
+    assert.deepEqual(variants.find(v => v.properties.type.enum[0] === 'countdown').required, ['type', 'date']);
 });
 
 test('a block list under a misnamed key (small models) is still found', () => {
@@ -509,4 +517,63 @@ test('a countdown label that already says "days" is not repeated', () => {
     assert.equal(runtime.countdownCaption('days', 'until New Year'), 'days · until New Year');
     assert.equal(runtime.countdownCaption('days', 'Days until New Year'), 'Days until New Year');
     assert.equal(runtime.countdownCaption('дней', ''), 'дней');
+});
+
+// ─── safeguards for what small models get wrong (reports 2026-12-19) ───────
+
+test('an invented "unsupported" block becomes text and the refusal', () => {
+    const { schema: s, warnings } = ok({ title: 'Tesla', blocks: [{ type: 'unsupported', text: 'Stock prices need an account the app does not have' }] });
+    assert.equal(s.blocks[0].type, 'text');
+    assert.equal(s.blocks[0].text, 'Stock prices need an account the app does not have');
+    assert.equal(s.unsupported, 'Stock prices need an account the app does not have');
+    assert.ok(warnings.some(w => w.code === 'refusal_block'));
+    // An explicit top-level refusal wins.
+    const { schema: t } = ok({ unsupported: 'No stocks', blocks: [{ type: 'unsupported', message: 'x' }, { type: 'clock' }] });
+    assert.equal(t.unsupported, 'No stocks');
+});
+
+test('an agenda without tasks and meetings is dropped, not turned into tasks', () => {
+    const result = validateWidgetSchema({ blocks: [{ type: 'agenda', tasks: false, events: false }] });
+    assert.equal(result.ok, false);
+    const { schema: s } = ok({ blocks: [{ type: 'agenda', tasks: false, events: false }, { type: 'clock' }] });
+    assert.deepEqual(s.blocks.map(b => b.type), ['clock']);
+});
+
+test('pinned notes get no made-up tag; a "pinned" tag means pinned', () => {
+    const { schema: a } = ok({ blocks: [{ type: 'notes', pinned: true, tag: 'закреплённые' }] });
+    assert.equal(a.blocks[0].tag, undefined);
+    assert.equal(a.blocks[0].pinned, true);
+    const { schema: b } = ok({ blocks: [{ type: 'notes', tag: 'pinned' }] });
+    assert.equal(b.blocks[0].tag, undefined);
+    assert.equal(b.blocks[0].pinned, true);
+    const { schema: c } = ok({ blocks: [{ type: 'notes', pinned: true, tag: 'inbox' }] });
+    assert.equal(c.blocks[0].tag, undefined);
+    // A real tag the person named stays.
+    const { schema: d } = ok({ blocks: [{ type: 'notes', pinned: true, tag: 'work' }] });
+    assert.equal(d.blocks[0].tag, 'work');
+});
+
+test('buttons for placeholder apps (com.example.*) are dropped', () => {
+    assert.equal(schema.normalizePackage('com.example.app'), null);
+    assert.equal(schema.normalizePackage('com.spotify.music'), 'com.spotify.music');
+    const { schema: s } = ok({ blocks: [{ type: 'clock' }, { type: 'buttons', buttons: [{ label: 'X', action: { kind: 'app', package: 'com.example.app' } }] }] });
+    assert.deepEqual(s.blocks.map(b => b.type), ['clock']);
+});
+
+test('widget requests ask the gateway for the larger model; other requests do not', () => {
+    const body = require('../.test-build/widgets/services/aiRequestBody.js');
+    assert.deepEqual(JSON.parse(body.buildInstructionBody('Description: x', 'P', true, body.WIDGET_CLOUD_MODEL)),
+        { text: 'Description: x', prompt: 'P', json_mode: true, model: 'gpt-5.4-mini' });
+    assert.deepEqual(JSON.parse(body.buildInstructionBody('t', 'p', false)), { text: 't', prompt: 'p', json_mode: false });
+});
+
+test('exchange rates go against the home currency', () => {
+    assert.equal(prompt.homeCurrencyFor('EUR', 'ru'), 'EUR');
+    assert.equal(prompt.homeCurrencyFor(null, 'ru-RU'), 'RUB');
+    assert.equal(prompt.homeCurrencyFor(undefined, 'en'), null);
+    const instruction = prompt.buildWidgetInstruction(new Date(2026, 11, 19), 'ru', 'RUB');
+    assert.match(instruction, /Home currency: RUB\./);
+    assert.match(instruction, /"unsupported" is never a block type/);
+    assert.match(instruction, /never "com\.example/);
+    assert.doesNotMatch(prompt.buildWidgetInstruction(new Date(2026, 11, 19), 'en'), /Home currency: /);
 });

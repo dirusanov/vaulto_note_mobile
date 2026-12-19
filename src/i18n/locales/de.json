@@ -1859,6 +1859,7 @@
       "small": "Klein",
       "medium": "Mittel",
       "large": "Groß"
-    }
+    },
+    "errorSignIn": "Um ein Widget in Worten mit Vaulto AI zu erstellen, brauchst du ein Konto. Melde dich an, wähle unten eine Vorlage (ohne KI) oder lade die KI auf dem Gerät in den Einstellungen herunter."
   }
 }

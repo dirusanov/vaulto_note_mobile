@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { buildInstructionBody, WIDGET_CLOUD_MODEL } from './aiRequestBody';
 import { buildTaskExtractionPrompt, parseExtractedTasks, type ExtractedTask } from '../utils/taskExtraction';
 import { API_URL } from '../utils/env';
 import { getOpenAIApiKey, getOpenAIBaseUrl, getOpenAIModel } from '../utils/storage';
@@ -361,7 +362,8 @@ async function refuseKnownLimit(announce: boolean): Promise<void> {
 }
 
 /** A non-OK answer of the AI endpoint, without the server's own words. */
-const aiRequestFailed = (status: number): Error => new Error(`LLM API error: ${status}`);
+/** `status` lets callers tell "sign in first" (401, e.g. a guest without an account) from other failures. */
+const aiRequestFailed = (status: number): Error => Object.assign(new Error(`LLM API error: ${status}`), { status });
 
 async function improveViaBackend(text: string, option: AIImprovementOption): Promise<string> {
     const baseUrl = BACKEND_IMPROVE_URL;
@@ -434,11 +436,18 @@ const ASK_NOTES_INSTRUCTION = [
 async function runInstruction(
     instruction: string,
     text: string,
-    { json = false, jsonSchema, maxTokens, onDeviceOnly = false, announceLimit = true }: {
+    { json = false, jsonSchema, maxTokens, onDeviceOnly = false, announceLimit = true, model: cloudModel, localSystemPrompt }: {
         json?: boolean;
         jsonSchema?: object;
         maxTokens?: number;
         onDeviceOnly?: boolean;
+        /**
+         * Vaulto AI only: a model the gateway allows (it ignores names it does not know and
+         * picks by length). Ignored for the person's own key and on the device.
+         */
+        model?: string;
+        /** On the device: the instruction as the system prompt instead of the writing-assistant one. */
+        localSystemPrompt?: boolean;
         /** False when the caller shows the limit itself (Ask your notes answers inline). */
         announceLimit?: boolean;
     } = {},
@@ -448,7 +457,8 @@ async function runInstruction(
 
     if (provider === 'local_llm' || provider === 'local') {
         // Small models are kept to the shape by constrained sampling, not by asking.
-        return (await generateWithLocalLLM(`${instruction}\n\n${text}`, {
+        return (await generateWithLocalLLM(localSystemPrompt ? text : `${instruction}\n\n${text}`, {
+            ...(localSystemPrompt ? { systemPrompt: instruction } : {}),
             jsonSchema: json ? jsonSchema : undefined,
             maxTokens: maxTokens ?? 512,
         })).trim();
@@ -467,7 +477,7 @@ async function runInstruction(
                     'Authorization': `Bearer ${token}`,
                     'Idempotency-Key': idempotencyKey,
                 },
-                body: JSON.stringify({ text, prompt: instruction, json_mode: json }),
+                body: buildInstructionBody(text, instruction, json, cloudModel),
             };
         });
         if (response.status === 412) forgetCloudAIProvider();
@@ -582,6 +592,8 @@ export async function generateWidgetJson(
         jsonSchema: options.jsonSchema,
         maxTokens: 1500,
         onDeviceOnly: options.onDeviceOnly,
+        model: WIDGET_CLOUD_MODEL,
+        localSystemPrompt: true,
     });
 }
 

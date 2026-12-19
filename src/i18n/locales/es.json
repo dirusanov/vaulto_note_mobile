@@ -1866,6 +1866,7 @@
       "small": "Pequeño",
       "medium": "Mediano",
       "large": "Grande"
-    }
+    },
+    "errorSignIn": "Para crear un widget con palabras mediante Vaulto AI necesitas una cuenta. Inicia sesión, elige una plantilla abajo (sin IA) o descarga la IA del teléfono en Ajustes."
   }
 }

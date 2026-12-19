@@ -7,12 +7,13 @@ import { generateWidgetJson } from '../services/AIService';
 import { getEffectiveAIProvider, isLocalLLMReady } from '../services/effectiveProvider';
 import { getErrorMessage } from '../utils/errorMessage';
 import i18n from 'i18next';
-import { buildWidgetInstruction, buildWidgetRequest, WIDGET_JSON_SCHEMA } from './widgetPrompt';
+import { getLocales } from 'expo-localization';
+import { buildWidgetInstruction, buildWidgetRequest, homeCurrencyFor, WIDGET_JSON_SCHEMA } from './widgetPrompt';
 import { parseWidgetReply, type ValidationIssue, type WidgetSchema } from './widgetSchema';
 
 export type WidgetGeneration =
     | { ok: true; schema: WidgetSchema; warnings: ValidationIssue[]; onDevice: boolean }
-    | { ok: false; reason: 'invalid' | 'consent' | 'failed'; message: string; canTryOnDevice: boolean };
+    | { ok: false; reason: 'invalid' | 'consent' | 'signin' | 'failed'; message: string; canTryOnDevice: boolean };
 
 const isLocal = (provider: unknown) => provider === 'local' || provider === 'local_llm';
 
@@ -25,7 +26,13 @@ export async function generateWidget(
     const canTryOnDevice = !onDevice && (await isLocalLLMReady());
     // The app's language, not the description's: the widget is read in the app's words.
     const language = i18n.language || 'en';
-    const instruction = buildWidgetInstruction(new Date(), language);
+    let currencyCode: string | null = null;
+    try {
+        currencyCode = getLocales()[0]?.currencyCode ?? null;
+    } catch {
+        // No locale info: fall back to the app language.
+    }
+    const instruction = buildWidgetInstruction(new Date(), language, homeCurrencyFor(currencyCode, language));
     const request = buildWidgetRequest(description, options.current, language);
     let lastError = '';
     // A reply that is not a usable widget is asked for once more: small models slip.
@@ -34,10 +41,11 @@ export async function generateWidget(
         try {
             raw = await generateWidgetJson(instruction, request, { jsonSchema: WIDGET_JSON_SCHEMA, onDeviceOnly: onDevice });
         } catch (error) {
-            const name = (error as { name?: string } | null)?.name;
+            const { name, status } = (error ?? {}) as { name?: string; status?: number };
             return {
                 ok: false,
-                reason: name === 'CloudAIConsentRequired' ? 'consent' : 'failed',
+                // 401: Vaulto AI needs an account (a guest without one); templates and the on-device model do not.
+                reason: name === 'CloudAIConsentRequired' ? 'consent' : status === 401 ? 'signin' : 'failed',
                 message: getErrorMessage(error),
                 canTryOnDevice,
             };

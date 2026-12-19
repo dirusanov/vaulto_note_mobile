@@ -1867,6 +1867,7 @@
       "small": "Petit",
       "medium": "Moyen",
       "large": "Grand"
-    }
+    },
+    "errorSignIn": "Créer un widget avec vos mots via Vaulto AI nécessite un compte. Connectez-vous, choisissez un modèle ci-dessous (sans IA) ou téléchargez l’IA sur l’appareil dans les Réglages."
   }
 }
