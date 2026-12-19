@@ -35,7 +35,7 @@
       </dict>
     </array>
     <key>CFBundleVersion</key>
-    <string>125</string>
+	<string>126</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
     <key>LSRequiresIPhoneOS</key>
@@ -51,6 +51,8 @@
     <string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
     <key>NSCameraUsageDescription</key>
     <string>Vaulto Note uses your camera to scan a recovery key QR code when you restore access to your encrypted notes.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Vaulto Note lets you choose photos to add to drawings or import an image of your recovery key QR code to unlock encrypted notes.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Vaulto Note adds tasks from your notes to your calendar when you ask it to.</string>
     <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
