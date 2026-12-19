@@ -374,6 +374,9 @@ test('snapshot timing: nothing is written before the key is loaded; locked notes
     assert.deepEqual(snap.mergeWhileLocked(previous, partly, lockedNotes), { updatedAt: 2, blocks: { m: previous.blocks.m, s: { value: 5 } } });
     assert.deepEqual(snap.mergeWhileLocked(previous, empty, [note('b')]), empty, 'nothing locked: empty is the truth');
     assert.deepEqual(snap.mergeWhileLocked(null, empty, lockedNotes), empty);
+    // First read after start / sync not finished: nothing listed as locked, yet the list may be incomplete.
+    assert.equal(snap.mergeWhileLocked(previous, empty, [note('b')], true), null, 'list not known complete: keep the widget');
+    assert.deepEqual(snap.mergeWhileLocked(previous, partly, [], true).blocks.m, previous.blocks.m);
     const privacy = { updatedAt: 2, blocks: { m: { locked: true }, s: { value: 0 } } };
     assert.deepEqual(snap.mergeWhileLocked(previous, privacy, lockedNotes).blocks.m, { locked: true }, 'privacy lock is not "empty"');
 });

@@ -261,16 +261,19 @@ const isEmptyBlock = (block: SnapshotBlock | undefined) =>
     !block || (!block.locked && (block.rows ? block.rows.length === 0 : !block.value));
 
 /**
- * While some notes are still locked (their key not loaded), a block that
- * comes out empty may only be missing them: keep what the widget showed.
- * Returns the snapshot to write, or null when nothing changed for the better.
+ * While some notes are still locked (their key not loaded) or the list is not
+ * known to be complete yet (`uncertain`: the first read after start and its
+ * sync), a block that comes out empty may only be missing them: keep what the
+ * widget showed. Returns the snapshot to write, or null when nothing changed
+ * for the better.
  */
 export const mergeWhileLocked = (
     previous: WidgetSnapshot | null,
     next: WidgetSnapshot | null,
     notes: SnapshotNote[],
+    uncertain = false,
 ): WidgetSnapshot | null => {
-    if (!next || !previous || !notes.some(note => note.locked && !note.deleted)) return next;
+    if (!next || !previous || (!uncertain && !notes.some(note => note.locked && !note.deleted))) return next;
     const blocks: Record<string, SnapshotBlock> = {};
     let kept = 0;
     for (const [id, block] of Object.entries(next.blocks)) {

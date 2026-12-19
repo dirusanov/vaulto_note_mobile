@@ -33,12 +33,12 @@ const takeLaunchUrl = Platform.OS === 'android'
 
 export const RootNavigator = () => {
     const { scheme } = useTheme();
-    const { createNote, getAllNotes, isHydrated, updateNoteWith, updateImprovement } = useNotesContext();
+    const { createNote, getAllNotes, isHydrated, isInitialSyncComplete, lockedCount, updateNoteWith, updateImprovement } = useNotesContext();
     useNoteShortcutLabels(getAllNotes(), isHydrated);
     const { userId } = useAuth();
     // Widgets built in the app: their words follow the language, note blocks get fresh snapshots.
     const { status: encryptionStatus } = useEncryption();
-    useHomeWidgets(getAllNotes(), isHydrated, userId, { updateNoteWith, updateImprovement }, encryptionStatus);
+    useHomeWidgets(getAllNotes(), isHydrated, userId, { updateNoteWith, updateImprovement }, encryptionStatus, { lockedCount, initialSyncComplete: isInitialSyncComplete });
     const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
     const theme = {
         ...base,

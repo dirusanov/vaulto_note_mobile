@@ -61,7 +61,8 @@
             android:padding="10dp"
             android:src="@drawable/ic_aiw_minus" />
 
-        <View
+        <!-- Spacer: RemoteViews inflate only allowed classes (no bare View or Space before API 31). -->
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
