@@ -12,7 +12,7 @@ the repository is public, so never commit them back.
 
 ## Releasing to Google Play
 
-The app is built locally; nobody types signing passwords.
+The app can be built in GitHub Actions or locally. EAS supplies the upload key.
 
 0. **Clean tree.** `git status` must be empty in this repo and in every repo the
    release depends on (gateway, worktrees). Finish and commit unfinished edits, or ask
@@ -58,15 +58,35 @@ The app is built locally; nobody types signing passwords.
    version goes live automatically once Google approves. Always get the user's explicit
    go-ahead (track and rollout %) before sending for review.
 
-Alternative without the Mac: GitHub Actions → "Release AAB" → Run workflow on `master`
-(`.github/workflows/release-aab.yml`). It runs `npm test`, builds the signed bundle, checks the upload-key
-SHA-256 and attaches `build-1.0.N.aab` to the run as an artifact. Needs the `EXPO_TOKEN` secret (or the
-`ANDROID_UPLOAD_KEYSTORE_*` secrets described at the top of the workflow).
-
 Alternative: plain `./gradlew bundleRelease` works only with `android/keystore.properties`
 or `credentials.json` (both gitignored, not present by default). `credentials.json` can be
 restored with `npx eas-cli credentials -p android` → production → Download (interactive
 terminal only).
+
+### GitHub Actions release
+
+Follow steps 0–3 above, including any required backend deployment. Run
+**Android Google Play release** from `master` with the merged `versionName`.
+Use `build-only` to validate the signed AAB or `internal` to submit an update to
+internal testing. Internal testing uses rollout 0. For production, dispatch
+with `production` and the explicitly agreed rollout percentage (1–100).
+Supply both Play release notes (`en-US` and `ru-RU`, up to 500 characters each).
+
+For production, download the signed AAB from the run and perform the smoke test
+from step 5 before approving the `google-play-production` job. The workflow
+submits the bundle and notes to Play for review after approval. Check the
+submission in Play Console and inspect the publishing status before retrying
+a failed submission. If this version code was already uploaded to internal
+testing, promote the existing release in Play Console instead of re-uploading
+the same version code.
+
+One-time GitHub setup: set the repository secret `EXPO_TOKEN`. Restrict both
+`google-play-internal` and `google-play-production` environments to the
+`master` branch, and require a reviewer for production. Add
+`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` separately to each environment. Enable the
+Google Play Developer API in Google Cloud, and grant the service accounts
+permissions for their respective tracks in Play Console for
+`com.vaultonotemobile`.
 
 ## Testing notes
 

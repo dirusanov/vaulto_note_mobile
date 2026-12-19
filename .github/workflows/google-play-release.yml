@@ -1,0 +1,161 @@
+name: Android Google Play release
+run-name: Android · ${{ inputs.target }} · Vaulto ${{ inputs.version }} · rollout ${{ inputs.rollout }}%
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build only, upload to internal testing, or submit to production
+        type: choice
+        options: [build-only, internal, production]
+        default: build-only
+      version:
+        description: Expected versionName from the release commit (for example, 1.0.126)
+        type: string
+        required: true
+      rollout:
+        description: Production rollout percentage (1–100). Use 0 for build-only or internal.
+        type: number
+        default: 0
+      notes_en:
+        description: What's new (en-US, up to 500 characters)
+        type: string
+      notes_ru:
+        description: What's new (ru-RU, up to 500 characters)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-google-play-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test and build signed AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      version_code: ${{ steps.release.outputs.version_code }}
+      release_status: ${{ steps.release.outputs.release_status }}
+      rollout_fraction: ${{ steps.release.outputs.rollout_fraction }}
+    steps:
+      - name: Require the default branch
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+            echo "::error::Run Android releases from master."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check the release parameters and version
+        id: release
+        env:
+          TARGET: ${{ inputs.target }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          ROLLOUT: ${{ inputs.rollout }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_RU: ${{ inputs.notes_ru }}
+        run: python3 .github/scripts/android-release-inputs.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Build the release AAB using the EAS upload key
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [[ -z "$EXPO_TOKEN" ]]; then
+            echo "::error::Set the repository secret EXPO_TOKEN."
+            exit 1
+          fi
+          npx --yes eas-cli@28.5.0 build --platform android --profile production \
+            --local --non-interactive --output "$RUNNER_TEMP/vaulto.aab"
+
+      - name: Verify the Google Play upload certificate
+        env:
+          UPLOAD_KEY_SHA256: BF:6B:4E:CB:B0:51:DA:CA:97:06:00:7F:C5:25:FE:3D:F4:69:95:F1:BF:51:15:EE:B7:23:A1:7E:4E:AC:32:00
+        run: |
+          jarsigner -verify "$RUNNER_TEMP/vaulto.aab"
+          keytool -J-Duser.language=en -printcert -jarfile "$RUNNER_TEMP/vaulto.aab" > "$RUNNER_TEMP/cert.txt"
+          if ! grep -Fq "SHA256: $UPLOAD_KEY_SHA256" "$RUNNER_TEMP/cert.txt"; then
+            echo "::error::The AAB is missing the Google Play upload signature."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaulto-android-aab
+          path: ${{ runner.temp }}/vaulto.aab
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  submit:
+    name: Submit Vaulto ${{ inputs.version }} to ${{ inputs.target }} · rollout ${{ inputs.rollout }}%
+    if: inputs.target == 'production' || inputs.target == 'internal'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: google-play-${{ inputs.target }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vaulto-android-aab
+          path: ${{ runner.temp }}/android-release
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4'
+
+      - name: Install Fastlane
+        run: gem install fastlane --version 2.243.0 --no-document
+
+      - name: Upload the signed bundle and localized notes
+        env:
+          FASTLANE_SKIP_UPDATE_CHECK: '1'
+          FASTLANE_OPT_OUT_USAGE: '1'
+          SUPPLY_SKIP_UPLOAD_METADATA: 'true'
+          SUPPLY_SKIP_UPLOAD_IMAGES: 'true'
+          SUPPLY_SKIP_UPLOAD_SCREENSHOTS: 'true'
+          SUPPLY_RESCUE_CHANGES_NOT_SENT_FOR_REVIEW: 'false'
+          SUPPLY_JSON_KEY_DATA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_RU: ${{ inputs.notes_ru }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          TARGET: ${{ inputs.target }}
+          RELEASE_STATUS: ${{ needs.build.outputs.release_status }}
+          ROLLOUT_FRACTION: ${{ needs.build.outputs.rollout_fraction }}
+        run: |
+          if [[ -z "$SUPPLY_JSON_KEY_DATA" ]]; then
+            echo "::error::Set GOOGLE_PLAY_SERVICE_ACCOUNT_JSON on the Google Play environment for this track."
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/android-release"
+          mkdir -p metadata/{en-US,ru-RU}/changelogs
+          printf '%s\n' "$NOTES_EN" > "metadata/en-US/changelogs/$VERSION_CODE.txt"
+          printf '%s\n' "$NOTES_RU" > "metadata/ru-RU/changelogs/$VERSION_CODE.txt"
+
+          rollout_args=()
+          if [[ "$RELEASE_STATUS" == inProgress ]]; then
+            rollout_args=(--rollout "$ROLLOUT_FRACTION")
+          fi
+          fastlane supply --package_name com.vaultonotemobile --aab vaulto.aab \
+            --track "$TARGET" --release_status "$RELEASE_STATUS" --version_name "$RELEASE_VERSION" \
+            --metadata_path metadata "${rollout_args[@]}"
