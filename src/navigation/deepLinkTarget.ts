@@ -33,3 +33,28 @@ export const deepLinkStackAction = (
     // A new note: only an identical new note that is still blank (no id yet) is reused.
     return !focusedId && sameParams(target.params, focused.params) ? 'navigate' : 'push';
 };
+
+// ─── parameters of widget links (vaultonote://record?tag=…, tag/<tag>) ───
+
+export const safeDecode = (value: string) => {
+    try {
+        return decodeURIComponent(value.replace(/\+/g, ' '));
+    } catch {
+        return value;
+    }
+};
+
+export const queryParams = (query: string | undefined): Record<string, string> => {
+    const params: Record<string, string> = {};
+    for (const part of (query ?? '').split('&')) {
+        const [key, ...value] = part.split('=');
+        if (key) params[safeDecode(key)] = safeDecode(value.join('='));
+    }
+    return params;
+};
+
+/** A #tag from a link: letters, digits, _ and - only, as in the notes. */
+export const cleanTag = (value: string | undefined): string | undefined => {
+    const tag = (value ?? '').trim().replace(/^#+/, '');
+    return /^[\p{L}\p{N}_][\p{L}\p{N}_-]{0,39}$/u.test(tag) ? tag.toLowerCase() : undefined;
+};

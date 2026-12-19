@@ -1,7 +1,7 @@
 import { StackActions, createNavigationContainerRef } from '@react-navigation/native';
 import i18n from 'i18next';
 import type { RootStackParamList } from './types';
-import { deepLinkStackAction } from './deepLinkTarget';
+import { cleanTag, deepLinkStackAction, queryParams, safeDecode } from './deepLinkTarget';
 
 /**
  * Deep links from outside the app: the home-screen widget, the Quick Settings
@@ -27,29 +27,6 @@ export type DeepLinkAction =
     | { screen: 'NoteEdit'; params: RootStackParamList['NoteEdit'] }
     | { screen: 'AskNotes'; params?: RootStackParamList['AskNotes'] }
     | { screen: 'Widgets'; params?: RootStackParamList['Widgets'] };
-
-const safeDecode = (value: string) => {
-    try {
-        return decodeURIComponent(value.replace(/\+/g, ' '));
-    } catch {
-        return value;
-    }
-};
-
-const queryParams = (query: string | undefined): Record<string, string> => {
-    const params: Record<string, string> = {};
-    for (const part of (query ?? '').split('&')) {
-        const [key, ...value] = part.split('=');
-        if (key) params[safeDecode(key)] = safeDecode(value.join('='));
-    }
-    return params;
-};
-
-/** A #tag from a link: letters, digits, _ and - only, as in the notes. */
-const cleanTag = (value: string | undefined): string | undefined => {
-    const tag = (value ?? '').trim().replace(/^#+/, '');
-    return /^[\p{L}\p{N}_][\p{L}\p{N}_-]{0,39}$/u.test(tag) ? tag.toLowerCase() : undefined;
-};
 
 export const parseDeepLink = (url: string, now: number = Date.now()): DeepLinkAction | null => {
     const match = url.match(/^vaultonote:\/\/+([^?#]*)(?:\?([^#]*))?/i);

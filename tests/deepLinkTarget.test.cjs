@@ -42,3 +42,17 @@ test('list, record and chat links keep navigating back to their screen', () => {
     assert.equal(deepLinkStackAction({ name: 'NotesList' }, note), 'navigate');
     assert.equal(deepLinkStackAction({ name: 'AskNotes' }, note), 'navigate');
 });
+
+const { queryParams, cleanTag, safeDecode } = require('../.test-build/deepLinkTarget/deepLinkTarget.js');
+
+test('widget links: query parameters are decoded, tags kept to letters, digits, _ and -', () => {
+    assert.deepEqual(queryParams('tag=%D0%BF%D0%BE%D0%BA%D1%83%D0%BF%D0%BA%D0%B8&q=What+%26+why%3F'), { tag: 'покупки', q: 'What & why?' });
+    assert.deepEqual(queryParams(undefined), {});
+    assert.deepEqual(queryParams('bad=%E0%A4%A'), { bad: '%E0%A4%A' });
+    assert.equal(cleanTag('#Work'), 'work');
+    assert.equal(cleanTag('идеи_2026'), 'идеи_2026');
+    assert.equal(cleanTag('two words'), undefined);
+    assert.equal(cleanTag('<script>'), undefined);
+    assert.equal(cleanTag(''), undefined);
+    assert.equal(safeDecode('a%20b'), 'a b');
+});

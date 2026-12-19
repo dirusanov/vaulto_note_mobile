@@ -115,7 +115,12 @@ object AiWidgetWeb {
     }
 
     fun format(value: Any?, decimals: Int): String? = when (value) {
-        is Number -> if (decimals >= 0) String.format(Locale.US, "%.${decimals}f", value.toDouble()) else value.toString()
+        is Number -> when {
+            decimals >= 0 -> String.format(Locale.US, "%.${decimals}f", value.toDouble())
+            // 21.0 reads as 21, as JSON.stringify would write it.
+            value.toDouble() == Math.floor(value.toDouble()) && Math.abs(value.toDouble()) < 1e15 -> value.toLong().toString()
+            else -> value.toString()
+        }
         is String -> value.trim().take(40).ifEmpty { null }
         is Boolean -> value.toString()
         else -> null
