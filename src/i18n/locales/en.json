@@ -1710,6 +1710,7 @@
     "errorFailed": "Could not create the widget.",
     "tryOnDevice": "Try with the AI on this phone",
     "sizeGrown": "Made bigger so everything fits.",
+    "refusalHint": "Nothing of this can be shown on a widget. Describe it differently or pick a template below.",
     "privacyTitle": "Privacy on the home screen",
     "privacyHint": "Anyone holding your phone sees the widget. Notes update when you open Vaulto.",
     "countsOnly": "Numbers only, no note titles",

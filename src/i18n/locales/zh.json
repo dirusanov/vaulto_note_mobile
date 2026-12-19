@@ -1696,6 +1696,7 @@
     "errorFailed": "无法创建小组件。",
     "tryOnDevice": "尝试使用本机 AI",
     "sizeGrown": "已放大以容纳全部内容。",
+    "refusalHint": "这无法显示在小组件上。请换一种描述，或在下方选择模板。",
     "privacyTitle": "主屏幕隐私",
     "privacyHint": "拿着你手机的人都能看到小组件。打开 Vaulto 时笔记才会更新。",
     "countsOnly": "只显示数字，不显示笔记标题",

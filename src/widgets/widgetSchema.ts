@@ -697,6 +697,13 @@ export const parseWidgetReply = (raw: string): ValidationResult => {
 export const usesNoteData = (schema: WidgetSchema): boolean =>
     schema.blocks.some(block => NOTE_DATA_BLOCKS.includes(block.type));
 
+/**
+ * The AI could build nothing asked (e.g. "my Gmail inbox"): the widget would
+ * only be its refusal in words. Such a widget is not offered for the home screen.
+ */
+export const isRefusalOnly = (schema: WidgetSchema): boolean =>
+    !!schema.unsupported && schema.blocks.every(block => block.type === 'text' || block.type === 'header');
+
 // ─── deep links of actions ───────────────────────────────────────────────────
 
 /**

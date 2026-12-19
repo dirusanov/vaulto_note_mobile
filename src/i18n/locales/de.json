@@ -1705,6 +1705,7 @@
     "errorFailed": "Widget konnte nicht erstellt werden.",
     "tryOnDevice": "Mit der KI auf diesem Telefon versuchen",
     "sizeGrown": "Vergrößert, damit alles passt.",
+    "refusalHint": "Das lässt sich auf einem Widget nicht anzeigen. Beschreibe es anders oder wähle unten eine Vorlage.",
     "privacyTitle": "Privatsphäre auf dem Startbildschirm",
     "privacyHint": "Wer dein Telefon in der Hand hat, sieht das Widget. Notizen werden aktualisiert, wenn du Vaulto öffnest.",
     "countsOnly": "Nur Zahlen, keine Notiztitel",

@@ -589,6 +589,10 @@ test('an invented "unsupported" block becomes text and the refusal', () => {
     // An explicit top-level refusal wins.
     const { schema: t } = ok({ unsupported: 'No stocks', blocks: [{ type: 'unsupported', message: 'x' }, { type: 'clock' }] });
     assert.equal(t.unsupported, 'No stocks');
+    // Only the refusal in words: not offered for the home screen; a widget that also does something is.
+    assert.equal(schema.isRefusalOnly(s), true);
+    assert.equal(schema.isRefusalOnly(t), false);
+    assert.equal(schema.isRefusalOnly(ok({ blocks: [{ type: 'text', text: 'Stay calm' }] }).schema), false, 'a text widget asked for');
 });
 
 test('an agenda without tasks and meetings is dropped, not turned into tasks', () => {

@@ -1712,6 +1712,7 @@
     "errorFailed": "Impossible de créer le widget.",
     "tryOnDevice": "Essayer avec l’IA de ce téléphone",
     "sizeGrown": "Agrandi pour que tout tienne.",
+    "refusalHint": "Cela ne peut pas s’afficher sur un widget. Décrivez-le autrement ou choisissez un modèle ci-dessous.",
     "privacyTitle": "Confidentialité sur l’écran d’accueil",
     "privacyHint": "Toute personne qui tient votre téléphone voit le widget. Les notes se mettent à jour quand vous ouvrez Vaulto.",
     "countsOnly": "Chiffres seulement, sans titres de notes",

@@ -31,10 +31,10 @@ import {
 } from '../widgets/widgetBridge';
 import { generateWidget } from '../widgets/widgetGeneration';
 import { buildFromTemplate, WIDGET_TEMPLATES, type WidgetTemplate } from '../widgets/widgetTemplates';
-import { usesCalendar, usesNoteData, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
+import { isRefusalOnly, usesCalendar, usesNoteData, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
 import { buildWidgetSnapshot, type WidgetSnapshot } from '../widgets/widgetSnapshot';
 import { refreshWidgetSnapshots, toSnapshotNote } from '../widgets/useHomeWidgets';
-import { refreshWidgetData } from '../widgets/widgetDataService';
+import { previewWidgetData, refreshWidgetData } from '../widgets/widgetDataService';
 import { usesServerData } from '../widgets/widgetData';
 import { isLiveTranscriptionSupported, startLiveSession, type LiveSession } from '../services/liveTranscription';
 
@@ -154,6 +154,20 @@ export const WidgetBuilderScreen = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [draft, snapshotNotes, appLocked],
     );
+
+    // Rates, weather, news of a widget not saved yet: asked once for the preview
+    // (a saved one shows what the home screen has).
+    const draftDataKey = draft && !draft.saved && usesServerData(draft.schema) ? JSON.stringify(draft.schema.blocks) : null;
+    useEffect(() => {
+        if (!draft || !draftDataKey) return;
+        let cancelled = false;
+        setDraftData({ blocks: {} });
+        void previewWidgetData({ id: draft.id, schema: draft.schema }).then(next => {
+            if (!cancelled) setDraftData(next);
+        });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [draftDataKey]);
 
     // ─── actions ───────────────────────────────────────────────────────────
 
@@ -403,7 +417,8 @@ export const WidgetBuilderScreen = () => {
 
     const renderEditor = () => (
         <>
-            {!draft && (
+            {/* A refusal is not a widget: the description stays to be put differently. */}
+            {(!draft || (!draft.saved && isRefusalOnly(draft.schema))) && (
                 <View style={styles.card}>
                     <Text style={styles.cardTitle}>{t('widgets.describeTitle', 'Describe your widget')}</Text>
                     <View style={styles.inputRow}>
@@ -441,7 +456,19 @@ export const WidgetBuilderScreen = () => {
                 </View>
             )}
 
-            {draft && (
+            {draft && isRefusalOnly(draft.schema) && (
+                <View style={[styles.card, styles.failureCard]}>
+                    <Text style={styles.failureText}>{draft.schema.unsupported}</Text>
+                    <Text style={styles.hint}>{t('widgets.refusalHint', 'Nothing of this can be shown on a widget. Describe it differently or pick a template below.')}</Text>
+                    {draft.saved && (
+                        <TouchableOpacity onPress={() => removeWidget(draft)} style={styles.secondaryButton} accessibilityRole="button">
+                            <Text style={[styles.secondaryButtonText, { color: colors.error }]}>{t('common.delete', 'Delete')}</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+            )}
+
+            {draft && !isRefusalOnly(draft.schema) && (
                 <View style={styles.card}>
                     <View style={styles.previewWrap}>
                         <WidgetPreview schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} systemDark={systemDark} maxWidth={320} size={pinSize ?? draft.schema.size} />
