@@ -52,8 +52,8 @@ class AiWidgetConfigureActivity : Activity() {
         setResult(if (bound != null) RESULT_OK else RESULT_CANCELED, resultIntent())
         setContentView(buildContent(bound))
         // The app theme's status bar is white: here it follows the screen, dark at night.
-        window.statusBarColor = background
-        window.navigationBarColor = background
+        window.statusBarColor = screenColor
+        window.navigationBarColor = screenColor
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (night) 0 else
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or (if (android.os.Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
@@ -72,7 +72,7 @@ class AiWidgetConfigureActivity : Activity() {
     private val night get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private val textColor get() = if (night) Color.parseColor("#ECEEF1") else Color.parseColor("#1A1A1A")
     private val secondaryColor get() = if (night) Color.parseColor("#9AA3AD") else Color.parseColor("#66707A")
-    private val background get() = if (night) Color.parseColor("#101214") else Color.parseColor("#F4F5F7")
+    private val screenColor get() = if (night) Color.parseColor("#101214") else Color.parseColor("#F4F5F7")
     private val accentColor get() = if (night) Color.parseColor("#6EA4FF") else Color.parseColor("#0066FF")
 
     /** The size this widget is drawn in: its real room once placed, else the size picked in the list. */
@@ -129,7 +129,7 @@ class AiWidgetConfigureActivity : Activity() {
         widgets.forEach { (id, schema, _) -> column.addView(option(id, schema, size, id == bound)) }
 
         return ScrollView(this).apply {
-            setBackgroundColor(background)
+            setBackgroundColor(screenColor)
             fitsSystemWindows = true
             addView(column)
         }
