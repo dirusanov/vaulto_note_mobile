@@ -58,6 +58,11 @@ The app is built locally; nobody types signing passwords.
    version goes live automatically once Google approves. Always get the user's explicit
    go-ahead (track and rollout %) before sending for review.
 
+Alternative without the Mac: GitHub Actions → "Release AAB" → Run workflow on `master`
+(`.github/workflows/release-aab.yml`). It runs `npm test`, builds the signed bundle, checks the upload-key
+SHA-256 and attaches `build-1.0.N.aab` to the run as an artifact. Needs the `EXPO_TOKEN` secret (or the
+`ANDROID_UPLOAD_KEYSTORE_*` secrets described at the top of the workflow).
+
 Alternative: plain `./gradlew bundleRelease` works only with `android/keystore.properties`
 or `credentials.json` (both gitignored, not present by default). `credentials.json` can be
 restored with `npx eas-cli credentials -p android` → production → Download (interactive
