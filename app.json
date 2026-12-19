@@ -12,9 +12,10 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "125",
+      "buildNumber": "126",
       "infoPlist": {
         "NSCameraUsageDescription": "Vaulto Note uses your camera to scan a recovery key QR code when you restore access to your encrypted notes.",
+        "NSPhotoLibraryUsageDescription": "Vaulto Note lets you choose photos to add to drawings or import an image of your recovery key QR code to unlock encrypted notes.",
         "NSMicrophoneUsageDescription": "This app needs access to the microphone to record voice notes.",
         "NSSpeechRecognitionUsageDescription": "Vaulto Note shows your words as you speak. Speech is recognized on this device only.",
         "UIApplicationSceneManifest": {
