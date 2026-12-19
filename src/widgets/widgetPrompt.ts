@@ -3,7 +3,7 @@
  * the widget being changed) is sent - never note text or tag lists. Pure, so
  * the prompt is unit-tested.
  */
-import { STAT_METRICS, WIDGET_ICONS, type WidgetSchema } from './widgetSchema';
+import { DATA_SOURCES, STAT_METRICS, WIDGET_ICONS, type WidgetSchema } from './widgetSchema';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const isoDay = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -25,7 +25,11 @@ export const WIDGET_INSTRUCTION_LINES = [
     '- {"type":"notes","tag":string (optional),"pinned":boolean,"limit":1..6} - titles of the user\'s recent Vaulto notes, optionally with a #tag',
     '- {"type":"tasks","tag":string (optional),"due":"any"|"today"|"overdue"|"week","limit":1..6} - open checklist tasks from the user\'s notes',
     `- {"type":"stat","metric":${STAT_METRICS.map(metric => `"${metric}"`).join('|')},"label":string} - a number from the user's notes`,
-    '- {"type":"web","url":"https://...","path":"dot.path.to.value","label":string,"prefix":string,"suffix":string,"decimals":0..4} - ONE value from a public JSON API that needs no key, refreshed every 30 minutes. Weather: https://api.open-meteo.com/v1/forecast?latitude=LAT&longitude=LON&current=temperature_2m with path current.temperature_2m and suffix "°C" (use the city\'s real coordinates). Exchange rates: https://open.er-api.com/v6/latest/USD with path rates.EUR. Crypto: https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd with path bitcoin.usd. Use only APIs you are sure exist and are free without keys.',
+    '- {"type":"data","source":"weather","lat":number,"lon":number,"place":string,"units":"metric"|"imperial","label":string} - current weather with today\'s min/max (use the city\'s real coordinates)',
+    '- {"type":"data","source":"fx","base":"USD","symbols":["EUR","RUB"] (1-3 ISO codes),"label":string} - exchange rates',
+    '- {"type":"data","source":"crypto","ids":["bitcoin","ethereum"] (1-3 CoinGecko ids),"vs":"usd","label":string} - crypto prices with the 24h change',
+    '- {"type":"data","source":"news","url":"https://... RSS or Atom feed","limit":1..5,"label":string} - latest headlines of a feed; only feeds you are sure exist',
+    'Data blocks are refreshed by the Vaulto server about every 30 minutes; no other live data (stocks with keys, sports scores, traffic) is available.',
     'ACTION: {"kind":"record","tag":string optional} voice note | {"kind":"new","tag":optional} new note | {"kind":"ask","question":optional} ask about notes | {"kind":"tag","tag":string} open notes with a tag | {"kind":"url","url":"https://..."} | {"kind":"app","package":"com.example.app"} open an installed app by its Android package name.',
     'Rules: write all texts in the language of the description. Tags without "#", lowercase. Keep it small: a 2x2 widget fits about 4 rows, 4x2 about 5, 4x4 about 11.',
     'If part of the request is impossible (live data that needs a key or login, other apps\' data, text input on the widget, animations, photos, notifications), build the closest useful widget and explain briefly in "unsupported", in the language of the description. Never claim something works when it does not. Leave "unsupported" out when everything asked is built; do not use it for assumptions or tips.',
@@ -59,7 +63,7 @@ export const WIDGET_JSON_SCHEMA = {
             items: {
                 type: 'object',
                 properties: {
-                    type: { type: 'string', enum: ['header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'stat', 'web'] },
+                    type: { type: 'string', enum: ['header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'stat', 'data'] },
                     text: { type: 'string' },
                     label: { type: 'string' },
                     title: { type: 'string' },
@@ -76,6 +80,16 @@ export const WIDGET_JSON_SCHEMA = {
                     due: { type: 'string', enum: ['any', 'today', 'overdue', 'week'] },
                     limit: { type: 'integer' },
                     metric: { type: 'string', enum: [...STAT_METRICS] },
+                    source: { type: 'string', enum: [...DATA_SOURCES] },
+                    lat: { type: 'number' },
+                    lon: { type: 'number' },
+                    place: { type: 'string' },
+                    units: { type: 'string', enum: ['metric', 'imperial'] },
+                    base: { type: 'string' },
+                    symbols: { type: 'array', maxItems: 3, items: { type: 'string' } },
+                    ids: { type: 'array', maxItems: 3, items: { type: 'string' } },
+                    vs: { type: 'string' },
+                    url: { type: 'string' },
                     buttons: {
                         type: 'array',
                         maxItems: 4,

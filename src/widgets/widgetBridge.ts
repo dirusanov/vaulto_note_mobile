@@ -19,6 +19,8 @@ type NativeAiWidgets = {
     requestPin(id: string, size: string): Promise<boolean>;
     bindWidget(appWidgetId: number, id: string): Promise<boolean>;
     setSnapshot(id: string, snapshot: string | null): Promise<boolean>;
+    setData(id: string, data: string | null): Promise<boolean>;
+    getData(id: string): Promise<string | null>;
     clearSnapshots(): Promise<boolean>;
 };
 
@@ -164,6 +166,25 @@ export async function setWidgetSnapshot(id: string, snapshot: object | null): Pr
     await native.setSnapshot(id, snapshot ? JSON.stringify(snapshot) : null);
 }
 
+/** Rates, weather, news ready to show: { blocks: { <blockId>: DataView } }. */
+export async function getWidgetData(id: string): Promise<{ blocks: Record<string, unknown> }> {
+    try {
+        const raw = native ? await native.getData(id) : await AsyncStorage.getItem(`${STORAGE_KEY}:data:${id}`);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed === 'object' && parsed.blocks ? parsed : { blocks: {} };
+    } catch {
+        return { blocks: {} };
+    }
+}
+
+export async function setWidgetData(id: string, data: { blocks: Record<string, unknown> }): Promise<void> {
+    if (native) {
+        await native.setData(id, JSON.stringify(data));
+        return;
+    }
+    await AsyncStorage.setItem(`${STORAGE_KEY}:data:${id}`, JSON.stringify(data));
+}
+
 /** Sign-out, encryption reset: no note text stays on the home screen. */
 export async function clearWidgetSnapshots(): Promise<void> {
     if (!native) return;
@@ -174,7 +195,7 @@ export async function clearWidgetSnapshots(): Promise<void> {
     }
 }
 
-const NATIVE_KEYS = ['setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated'] as const;
+const NATIVE_KEYS = ['setup', 'missing', 'today', 'reset', 'openApp', 'countsOnly', 'noTasks', 'noNotes', 'updated', 'loadData'] as const;
 
 /** Words the widgets show, in the app's language (the home screen cannot ask i18next). */
 export async function pushWidgetStrings(): Promise<void> {

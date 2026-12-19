@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import type { WidgetBlock, WidgetIcon, WidgetSchema } from './widgetSchema';
 import { countdownDays, periodKey, quoteIndex } from './widgetRuntime';
 import type { WidgetSnapshot } from './widgetSnapshot';
+import type { DataView } from './widgetData';
 
 const SIZES: Record<WidgetSchema['size'], { width: number; height: number }> = {
     small: { width: 168, height: 168 },
@@ -45,12 +46,14 @@ type Props = {
     /** Tap state stored natively ("<block>:v" etc.), when known. */
     state?: Record<string, unknown>;
     snapshot?: WidgetSnapshot | null;
+    /** Server data ready to show, as stored for the home screen. */
+    data?: { blocks: Record<string, unknown> };
     systemDark: boolean;
     /** Fit into this width (the list shows smaller copies). */
     maxWidth?: number;
 };
 
-export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, systemDark, maxWidth }) => {
+export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, data, systemDark, maxWidth }) => {
     const { t, i18n } = useTranslation();
     const palette = paletteOf(schema, systemDark);
     const size = SIZES[schema.size];
@@ -192,14 +195,35 @@ export const WidgetPreview: React.FC<Props> = ({ schema, state = {}, snapshot, s
                     </View>
                 );
             }
-            case 'web': {
-                const value = state[`${block.id}:web`];
+            case 'data': {
+                const view = data?.blocks[block.id] as DataView | undefined;
+                const label = block.place || block.label;
+                if (!view || (!view.value && !view.rows)) {
+                    return (
+                        <View key={block.id} style={styles.blockGap}>
+                            <Text style={[styles.big, { color: palette.accent }]}>—</Text>
+                            <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>
+                                {[label, t('widgets.native.loadData', 'Open Vaulto to load')].filter(Boolean).join(' · ')}
+                            </Text>
+                        </View>
+                    );
+                }
+                const time = new Date(view.fetchedAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
                 return (
                     <View key={block.id} style={styles.blockGap}>
-                        <Text style={[styles.big, { color: palette.accent }]} numberOfLines={1}>
-                            {typeof value === 'string' ? `${block.prefix ?? ''}${value}${block.suffix ?? ''}` : '—'}
-                        </Text>
-                        <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{block.label}</Text>
+                        {view.value ? (
+                            <>
+                                <Text style={[styles.big, { color: palette.accent }]} numberOfLines={1}>{view.value}</Text>
+                                {!!view.caption && <Text style={{ color: palette.secondary, fontSize: 13 }} numberOfLines={2}>{view.caption}</Text>}
+                            </>
+                        ) : !!view.caption && <Text style={[styles.header, { color: palette.text }]} numberOfLines={1}>{view.caption}</Text>}
+                        {view.rows?.map((row, index) => (
+                            <View key={index} style={[styles.row, styles.listRow]}>
+                                <MaterialIcons name="circle" size={8} color={palette.accent} style={{ marginHorizontal: 6 }} />
+                                <Text style={{ color: palette.text, fontSize: 14, marginStart: 8, flex: 1 }} numberOfLines={1}>{row.text}</Text>
+                            </View>
+                        ))}
+                        <Text style={{ color: palette.secondary, fontSize: 10, textAlign: 'right' }}>{[view.attribution, time].filter(Boolean).join(' · ')}</Text>
                     </View>
                 );
             }

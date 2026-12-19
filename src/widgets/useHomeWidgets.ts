@@ -16,6 +16,9 @@ import { stripStoredTitleMarkdown } from '../utils/markdownUtils';
 import { homeScreenWidgetsAvailable, listWidgets, pushWidgetStrings, setWidgetSnapshot } from './widgetBridge';
 import { buildWidgetSnapshot, type SnapshotNote, type SnapshotReminder } from './widgetSnapshot';
 import { usesNoteData } from './widgetSchema';
+import { refreshWidgetData } from './widgetDataService';
+
+const DATA_POLL_MS = 15 * 60 * 1000;
 
 // Same key as services/notifications.ts (task reminders registry), read-only here.
 const TASK_REMINDERS_KEY = 'vaulto_task_reminders';
@@ -117,7 +120,18 @@ export function useHomeWidgets(notes: Note[], hydrated: boolean, userId: string 
             if (state === 'background' && hydrated) {
                 void refreshWidgetSnapshots(latest.current.notes, latest.current.userId);
             }
+            // Back in the app: rates, weather and news that are due are asked for.
+            if (state === 'active') void refreshWidgetData();
         });
         return () => subscription.remove();
     }, [hydrated]);
+
+    // Rates, weather, news: at start and every 15 minutes while the app stays open
+    // (each block waits at least as long as the server asks, 15 minutes or more).
+    useEffect(() => {
+        if (!homeScreenWidgetsAvailable() || !userId) return;
+        void refreshWidgetData();
+        const timer = setInterval(() => { void refreshWidgetData(); }, DATA_POLL_MS);
+        return () => clearInterval(timer);
+    }, [userId]);
 }

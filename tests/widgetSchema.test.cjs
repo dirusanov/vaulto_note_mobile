@@ -108,20 +108,26 @@ test('the size grows when the blocks do not fit', () => {
     assert.equal(fitSize([{ type: 'text', size: 'm' }], 'large'), 'large');
 });
 
-test('app actions need a package name, web blocks need https and a plain path', () => {
-    const { schema: s } = ok({ blocks: [
+test('app actions need a package name; data blocks are checked per source', () => {
+    const { schema: s, warnings } = ok({ blocks: [
         { type: 'buttons', buttons: [
             { label: 'Spotify', action: { kind: 'app', package: 'com.spotify.music' } },
             { label: 'bad', action: { kind: 'app', package: 'rm -rf /' } },
         ] },
-        { type: 'web', url: 'https://api.open-meteo.com/v1/forecast?latitude=55.75&longitude=37.62&current=temperature_2m', path: '$.current.temperature_2m', suffix: '°C', decimals: 0 },
-        { type: 'web', url: 'http://insecure.example.com/x.json', path: 'a' },
-        { type: 'web', url: 'https://example.com/x.json', path: 'a; drop' },
+        { type: 'weather', lat: '55.7558', lon: 37.6173, place: 'Москва' },
+        { type: 'data', source: 'fx', base: 'usd', symbols: ['eur', 'RUB', 'USD', 'x', 'GBP', 'JPY'] },
+        { type: 'data', source: 'crypto', ids: 'bitcoin, ethereum' },
+        { type: 'data', source: 'news', url: 'http://insecure.example.com/rss' },
+        { type: 'data', source: 'weather', lat: 200, lon: 0 },
     ] });
     assert.equal(s.blocks[0].buttons.length, 1);
-    assert.equal(s.blocks[1].type, 'web');
-    assert.equal(s.blocks[1].path, 'current.temperature_2m');
-    assert.equal(s.blocks.length, 2);
+    assert.deepEqual(s.blocks[1], { type: 'data', source: 'weather', label: '', lat: 55.7558, lon: 37.6173, units: 'metric', place: 'Москва', id: 'b2' });
+    assert.deepEqual(s.blocks[2].symbols, ['EUR', 'RUB', 'GBP']);
+    assert.equal(s.blocks[2].base, 'USD');
+    assert.deepEqual(s.blocks[3].ids, ['bitcoin', 'ethereum']);
+    assert.equal(s.blocks[3].vs, 'usd');
+    assert.equal(s.blocks.length, 4);
+    assert.equal(warnings.filter(w => w.code === 'bad_data_source').length, 2);
 });
 
 test('replies wrapped in text or code fences are parsed', () => {
@@ -187,17 +193,6 @@ test('quotes: one per day in turn, or the next one on tap', () => {
     assert.equal(runtime.quoteIndex(block, at(2026, 12, 20)), (first + 1) % 3);
     assert.equal(runtime.quoteIndex({ items: ['a', 'b', 'c'], rotate: 'tap' }, at(2026, 12, 19), 4), 1);
     assert.equal(runtime.quoteIndex({ items: ['a'], rotate: 'daily' }, at(2026, 12, 19)), 0);
-});
-
-test('web values: a path into JSON, numbers formatted', () => {
-    const data = { current: { temperature_2m: -3.46 }, list: [{ name: 'x' }] };
-    assert.equal(runtime.readJsonPath(data, 'current.temperature_2m'), -3.46);
-    assert.equal(runtime.readJsonPath(data, 'list.0.name'), 'x');
-    assert.equal(runtime.readJsonPath(data, 'list.x'), undefined);
-    assert.equal(runtime.readJsonPath(data, '__proto__.polluted'), undefined);
-    assert.equal(runtime.formatWebValue(-3.46, 0), '-3');
-    assert.equal(runtime.formatWebValue(-3.46), '-3.46');
-    assert.equal(runtime.formatWebValue({}), null);
 });
 
 // ─── templates (no AI) ──────────────────────────────────────────────────────
@@ -310,4 +305,62 @@ test('the prompt carries the description and the current widget, never notes', (
 test('a block list under a misnamed key (small models) is still found', () => {
     const { schema: s } = ok({ title: 'x', blocks: 2, blocks_list: [{ type: 'text', text: 'a' }, { type: 'clock' }] });
     assert.equal(s.blocks.length, 2);
+});
+
+// ─── server data (POST /widgets/data, mocked answers) ───────────────────────
+
+const data = require('../.test-build/widgets/widgets/widgetData.js');
+
+const dataWidget = () => ({ id: 'w1', schema: widget([
+    { type: 'data', id: 'wx', source: 'weather', lat: 55.75, lon: 37.62, place: 'Moscow' },
+    { type: 'data', id: 'fx', source: 'fx', base: 'USD', symbols: ['EUR', 'RUB'] },
+    { type: 'data', id: 'btc', source: 'crypto', ids: ['bitcoin'] },
+    { type: 'data', id: 'news', source: 'news', url: 'https://example.com/feed.xml', limit: 2 },
+]) });
+
+test('data: due blocks become request items in the server contract', () => {
+    const items = data.dueDataItems([dataWidget()], {}, NOW);
+    assert.deepEqual(items.map(i => i.key), ['w1:wx', 'w1:fx', 'w1:btc', 'w1:news']);
+    assert.deepEqual(items[0], { key: 'w1:wx', source: 'weather', params: { lat: 55.75, lon: 37.62, units: 'metric' } });
+    assert.deepEqual(items[1].params, { base: 'USD', symbols: ['EUR', 'RUB'] });
+    assert.deepEqual(items[2].params, { ids: ['bitcoin'], vs: 'usd' });
+    const later = data.dueDataItems([dataWidget()], { 'w1:wx': { triedAt: NOW, nextAt: NOW + 1000 } }, NOW);
+    assert.equal(later.length, 3);
+    assert.equal(data.dueDataItems([dataWidget()], { 'w1:wx': { triedAt: NOW, nextAt: NOW + 1000 } }, NOW, true).length, 4);
+});
+
+test('data: 404 (endpoint not deployed), errors and junk read as unavailable; retry in 15 min', () => {
+    assert.deepEqual(data.parseDataResponse(404, { detail: 'Not Found' }), { items: [], unavailable: true });
+    assert.equal(data.parseDataResponse(0, null).unavailable, true);
+    assert.equal(data.parseDataResponse(200, { nope: 1 }).unavailable, true);
+    const parsed = data.parseDataResponse(200, { items: [
+        { key: 'a', ok: true, data: {}, fetched_at: '2026-12-19T10:00:00Z', refresh_after_s: 60 },
+        { key: 'b', ok: false, error: 'rate_limited' },
+        { nokey: true },
+    ], server_time: 'x' });
+    assert.equal(parsed.items.length, 2);
+    assert.equal(data.nextRefreshAt(parsed.items[0], NOW), NOW + 15 * 60 * 1000, 'never sooner than 15 minutes');
+    assert.equal(data.nextRefreshAt(parsed.items[1], NOW), NOW + 15 * 60 * 1000);
+    assert.equal(data.nextRefreshAt({ key: 'c', ok: true, data: {} }, NOW), NOW + 30 * 60 * 1000);
+});
+
+test('data: weather, rates, crypto and news become the lines the widget shows', () => {
+    const blocks = dataWidget().schema.blocks;
+    const wx = data.formatDataView(blocks[0], { current: { temperature: -3.4, weather_code: 71 }, daily: { temperature_min: [-8.2], temperature_max: [-1.6] } }, NOW, 'en');
+    assert.equal(wx.value, '❄️ -3°C');
+    assert.equal(wx.caption, 'Moscow · -8…-2°C');
+    assert.equal(wx.attribution, 'Open-Meteo');
+    const fx = data.formatDataView(blocks[1], { base: 'USD', rates: { EUR: 0.9213, RUB: 99.5 } }, NOW, 'en');
+    assert.deepEqual(fx.rows.map(r => r.text), ['1 USD = 0.9213 EUR', '1 USD = 99.5 RUB']);
+    const btc = data.formatDataView(blocks[2], { prices: { bitcoin: { usd: 97123.4, change_24h: 2.345 } } }, NOW, 'en', true);
+    assert.equal(btc.value, '97,123 USD');
+    assert.equal(btc.caption, 'bitcoin · +2.3%');
+    assert.equal(btc.stale, true);
+    const news = data.formatDataView(blocks[3], { title: 'Feed', items: [
+        { title: 'One', link: 'https://example.com/1' }, { title: 'Two', link: 'javascript:alert(1)' }, { title: 'Three' },
+    ] }, NOW, 'en');
+    assert.deepEqual(news.rows, [{ text: 'One', href: 'https://example.com/1' }, { text: 'Two' }]);
+    assert.equal(news.attribution, 'example.com');
+    assert.equal(data.formatDataView(blocks[0], { current: {} }, NOW, 'en'), null);
+    assert.equal(data.formatDataView(blocks[1], { rates: {} }, NOW, 'en'), null);
 });

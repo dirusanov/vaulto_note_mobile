@@ -25,7 +25,7 @@ import { useAuth } from '../hooks/useAuth';
 import { storage } from '../utils/storage';
 import { WidgetPreview } from '../widgets/WidgetPreview';
 import {
-    bindWidget, deleteWidget, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
+    bindWidget, deleteWidget, getWidgetData, getWidgetState, homeScreenWidgetsAvailable, isPinSupported, listWidgets,
     newWidgetId, pinWidget, saveWidget, type SavedWidget,
 } from '../widgets/widgetBridge';
 import { generateWidget } from '../widgets/widgetGeneration';
@@ -33,6 +33,8 @@ import { buildFromTemplate, WIDGET_TEMPLATES, type WidgetTemplate } from '../wid
 import { usesNoteData, type ValidationIssue, type WidgetSchema } from '../widgets/widgetSchema';
 import { buildWidgetSnapshot, type WidgetSnapshot } from '../widgets/widgetSnapshot';
 import { refreshWidgetSnapshots, toSnapshotNote } from '../widgets/useHomeWidgets';
+import { refreshWidgetData } from '../widgets/widgetDataService';
+import { usesServerData } from '../widgets/widgetData';
 import { isLiveTranscriptionSupported, startLiveSession, type LiveSession } from '../services/liveTranscription';
 
 const SUPPORT_EMAIL = 'support@vaultonote.com';
@@ -68,6 +70,7 @@ export const WidgetBuilderScreen = () => {
     const [failure, setFailure] = useState<Failure | null>(null);
     const [draft, setDraft] = useState<Draft | null>(null);
     const [draftState, setDraftState] = useState<Record<string, unknown>>({});
+    const [draftData, setDraftData] = useState<{ blocks: Record<string, unknown> }>({ blocks: {} });
     const [template, setTemplate] = useState<WidgetTemplate | null>(null);
     const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
     const [templateError, setTemplateError] = useState(false);
@@ -145,6 +148,7 @@ export const WidgetBuilderScreen = () => {
         setTemplate(null);
         setMode('edit');
         setDraftState(next.saved ? await getWidgetState(next.id) : {});
+        setDraftData(next.saved ? await getWidgetData(next.id) : { blocks: {} });
     };
 
     const startNew = () => {
@@ -213,6 +217,10 @@ export const WidgetBuilderScreen = () => {
             setDraft({ ...current, saved: true });
             // Note blocks are filled at once, not at the next change of a note.
             if (usesNoteData(current.schema)) void refreshWidgetSnapshots(getAllNotes(), userId);
+            // Rates, weather, news: asked for at once through the Vaulto server, then shown here too.
+            if (usesServerData(current.schema)) {
+                void refreshWidgetData({ force: true }).then(() => getWidgetData(current.id)).then(setDraftData);
+            }
             await reload();
             return true;
         } catch {
@@ -409,8 +417,11 @@ export const WidgetBuilderScreen = () => {
             {draft && (
                 <View style={styles.card}>
                     <View style={styles.previewWrap}>
-                        <WidgetPreview schema={draft.schema} state={draftState} snapshot={previewSnapshot} systemDark={systemDark} maxWidth={320} />
+                        <WidgetPreview schema={draft.schema} state={draftState} snapshot={previewSnapshot} data={draftData} systemDark={systemDark} maxWidth={320} />
                     </View>
+                    {usesServerData(draft.schema) && (
+                        <Text style={styles.hint}>{t('widgets.dataHint', 'Rates, weather and news come through the Vaulto server and update while the app is open. Without a connection the widget keeps the last values and their time.')}</Text>
+                    )}
                     {!!draft.schema.unsupported && (
                         <View style={styles.notice}>
                             <MaterialIcons name="info-outline" size={18} color={colors.warning} />

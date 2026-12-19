@@ -174,6 +174,22 @@ class AiWidgetsModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun setData(schemaId: String, data: String?, promise: Promise) {
+        try {
+            AiWidgetStore.saveData(context, schemaId, data?.takeIf { isJsonObject(it) })
+            AiWidgetRenderer.refresh(context, schemaId)
+            promise.resolve(true)
+        } catch (e: RuntimeException) {
+            promise.reject("AI_WIDGET_DATA_FAILED", e)
+        }
+    }
+
+    @ReactMethod
+    fun getData(schemaId: String, promise: Promise) {
+        promise.resolve(AiWidgetStore.rawData(context, schemaId))
+    }
+
+    @ReactMethod
     fun clearSnapshots(promise: Promise) {
         try {
             AiWidgetStore.clearSnapshots(context)

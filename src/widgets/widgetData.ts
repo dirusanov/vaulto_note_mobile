@@ -1,0 +1,207 @@
+/**
+ * External data of widgets (rates, crypto, weather, news) through the Vaulto
+ * server: which blocks are due, the request for POST /widgets/data, reading
+ * its answer, and the lines the home screen shows. The server is asked only
+ * while the app is open; the widget keeps the last values with their time.
+ * Pure, so the contract is unit-tested with mocked answers.
+ */
+import type { DataBlock, WidgetSchema } from './widgetSchema';
+
+export const MIN_REFRESH_S = 15 * 60;
+export const DEFAULT_REFRESH_S = 30 * 60;
+/** After a failure (offline, 404 while the endpoint is not deployed) ask again in 15 minutes. */
+export const RETRY_AFTER_S = 15 * 60;
+export const MAX_ITEMS = 10;
+
+export type DataRequestItem = { key: string; source: DataBlock['source']; params: Record<string, unknown> };
+
+export type DataResponseItem =
+    | { key: string; ok: true; data: unknown; fetched_at?: string; refresh_after_s?: number; stale?: boolean }
+    | { key: string; ok: false; error: string };
+
+/** Per block: when it was last asked for and when it may be asked again. */
+export type DataMeta = Record<string, { triedAt: number; nextAt: number }>;
+
+export const dataKey = (widgetId: string, blockId: string) => `${widgetId}:${blockId}`;
+
+export const dataParams = (block: DataBlock): Record<string, unknown> => {
+    switch (block.source) {
+        case 'fx': return { base: block.base, symbols: block.symbols };
+        case 'crypto': return { ids: block.ids, vs: block.vs };
+        case 'weather': return { lat: block.lat, lon: block.lon, units: block.units ?? 'metric' };
+        default: return { url: block.url };
+    }
+};
+
+/** Blocks whose time has come, at most MAX_ITEMS (the rest wait for the next round). */
+export const dueDataItems = (
+    widgets: { id: string; schema: WidgetSchema }[],
+    meta: DataMeta,
+    now: number,
+    force = false,
+): DataRequestItem[] => {
+    const items: DataRequestItem[] = [];
+    for (const widget of widgets) {
+        for (const block of widget.schema.blocks) {
+            if (block.type !== 'data') continue;
+            const key = dataKey(widget.id, block.id);
+            if (!force && (meta[key]?.nextAt ?? 0) > now) continue;
+            items.push({ key, source: block.source, params: dataParams(block) });
+            if (items.length >= MAX_ITEMS) return items;
+        }
+    }
+    return items;
+};
+
+/**
+ * The server's answer as items by key. A missing endpoint (404, not deployed
+ * yet), a server error or a malformed body all read as "unavailable": nothing
+ * is overwritten and the widget keeps what it had.
+ */
+export const parseDataResponse = (status: number, body: unknown): { items: DataResponseItem[]; unavailable: boolean } => {
+    if (status < 200 || status >= 300 || !body || typeof body !== 'object') return { items: [], unavailable: true };
+    const raw = (body as { items?: unknown }).items;
+    if (!Array.isArray(raw)) return { items: [], unavailable: true };
+    const items: DataResponseItem[] = [];
+    for (const item of raw) {
+        if (!item || typeof item !== 'object' || typeof (item as { key?: unknown }).key !== 'string') continue;
+        const entry = item as Record<string, unknown>;
+        if (entry.ok === true) {
+            items.push({
+                key: entry.key as string, ok: true, data: entry.data,
+                fetched_at: typeof entry.fetched_at === 'string' ? entry.fetched_at : undefined,
+                refresh_after_s: typeof entry.refresh_after_s === 'number' ? entry.refresh_after_s : undefined,
+                stale: entry.stale === true,
+            });
+        } else {
+            items.push({ key: entry.key as string, ok: false, error: typeof entry.error === 'string' ? entry.error : 'upstream_unavailable' });
+        }
+    }
+    return { items, unavailable: false };
+};
+
+export const nextRefreshAt = (item: DataResponseItem | null, now: number): number => {
+    if (!item || !item.ok) return now + RETRY_AFTER_S * 1000;
+    const seconds = Math.max(MIN_REFRESH_S, item.refresh_after_s ?? DEFAULT_REFRESH_S);
+    return now + seconds * 1000;
+};
+
+// ─── what the widget shows ──────────────────────────────────────────────────
+
+export type DataView = {
+    value?: string;
+    caption?: string;
+    rows?: { text: string; href?: string }[];
+    /** Where the numbers come from, in small print. */
+    attribution?: string;
+    fetchedAt: number;
+    stale?: boolean;
+};
+
+const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const obj = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {});
+
+const formatNumber = (value: number, locale: string, digits?: number) => {
+    const max = digits ?? (Math.abs(value) >= 1000 ? 0 : Math.abs(value) >= 1 ? 2 : 4);
+    try {
+        return value.toLocaleString(locale, { maximumFractionDigits: max, minimumFractionDigits: 0 });
+    } catch {
+        return value.toFixed(max);
+    }
+};
+
+/** WMO weather code (open-meteo) as a picture that needs no translation. */
+export const weatherEmoji = (code: number | null): string => {
+    if (code === null) return '';
+    if (code === 0) return '☀️';
+    if (code <= 2) return '🌤️';
+    if (code === 3) return '☁️';
+    if (code === 45 || code === 48) return '🌫️';
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return '🌧️';
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return '❄️';
+    if (code >= 95) return '⛈️';
+    return '';
+};
+
+const signed = (value: number, locale: string) => `${value > 0 ? '+' : ''}${formatNumber(value, locale, 1)}%`;
+
+const hostOf = (url: string | undefined) => (url ?? '').replace(/^https?:\/\//i, '').split(/[/?#]/)[0] ?? '';
+
+const safeLink = (value: unknown): string | undefined =>
+    typeof value === 'string' && /^https:\/\/[^\s]+$/i.test(value) && value.length <= 500 ? value : undefined;
+
+const clip = (text: unknown, max = 80) => {
+    const line = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+    return Array.from(line).length > max ? `${Array.from(line).slice(0, max - 1).join('')}…` : line;
+};
+
+/** The lines for one block from the server's data, or null when the data has nothing usable. */
+export const formatDataView = (block: DataBlock, data: unknown, fetchedAt: number, locale: string, stale = false): DataView | null => {
+    const d = obj(data);
+    const base = { fetchedAt, ...(stale ? { stale: true } : {}) };
+    switch (block.source) {
+        case 'fx': {
+            const rates = obj(d.rates);
+            const entries = (block.symbols ?? []).map(code => [code, num(rates[code])] as const).filter(([, rate]) => rate !== null) as [string, number][];
+            if (!entries.length) return null;
+            if (entries.length === 1) {
+                const [code, rate] = entries[0];
+                return { ...base, value: formatNumber(rate, locale), caption: block.label || `${code} / ${block.base}`, attribution: '' };
+            }
+            return { ...base, caption: block.label || block.base, rows: entries.map(([code, rate]) => ({ text: `1 ${block.base} = ${formatNumber(rate, locale)} ${code}` })) };
+        }
+        case 'crypto': {
+            const prices = obj(d.prices);
+            const vs = (block.vs ?? 'usd').toLowerCase();
+            const entries = (block.ids ?? []).map(id => {
+                const row = obj(prices[id]);
+                return { id, price: num(row[vs]), change: num(row.change_24h ?? row[`${vs}_24h_change`]) };
+            }).filter(entry => entry.price !== null);
+            if (!entries.length) return null;
+            const priceText = (price: number) => `${formatNumber(price, locale)} ${vs.toUpperCase()}`;
+            if (entries.length === 1) {
+                const { id, price, change } = entries[0];
+                return {
+                    ...base, value: priceText(price!),
+                    caption: [block.label || id, change !== null ? signed(change, locale) : ''].filter(Boolean).join(' · '),
+                    attribution: 'CoinGecko',
+                };
+            }
+            return {
+                ...base, caption: block.label || undefined, attribution: 'CoinGecko',
+                rows: entries.map(({ id, price, change }) => ({ text: `${id} ${priceText(price!)}${change !== null ? ` ${signed(change, locale)}` : ''}` })),
+            };
+        }
+        case 'weather': {
+            const current = obj(d.current);
+            const daily = obj(d.daily);
+            const temp = num(current.temperature ?? current.temperature_2m ?? current.temp);
+            if (temp === null) return null;
+            const unit = block.units === 'imperial' ? '°F' : '°C';
+            const first = (value: unknown) => (Array.isArray(value) ? num(value[0]) : num(value));
+            const min = first(daily.temperature_min ?? daily.temperature_2m_min ?? daily.min);
+            const max = first(daily.temperature_max ?? daily.temperature_2m_max ?? daily.max);
+            const emoji = weatherEmoji(num(current.weather_code ?? current.weathercode ?? current.code));
+            const range = min !== null && max !== null ? `${Math.round(min)}…${Math.round(max)}${unit}` : '';
+            return {
+                ...base,
+                value: `${emoji ? `${emoji} ` : ''}${Math.round(temp)}${unit}`,
+                caption: [block.place || block.label, range].filter(Boolean).join(' · '),
+                attribution: 'Open-Meteo',
+            };
+        }
+        case 'news': {
+            const items = Array.isArray(d.items) ? d.items : [];
+            const rows = items.map(item => obj(item))
+                .filter(item => clip(item.title))
+                .slice(0, block.limit ?? 3)
+                .map(item => ({ text: clip(item.title), ...(safeLink(item.link) ? { href: safeLink(item.link) } : {}) }));
+            if (!rows.length) return null;
+            return { ...base, caption: block.label || clip(d.title, 40) || hostOf(block.url), rows, attribution: hostOf(block.url) };
+        }
+        default:
+            return null;
+    }
+};
+
+export const usesServerData = (schema: WidgetSchema) => schema.blocks.some(block => block.type === 'data');

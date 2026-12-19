@@ -19,6 +19,7 @@ object AiWidgetStore {
     private const val BINDING = "b:"
     private const val STATE = "s:"
     private const val SNAPSHOT = "n:"
+    private const val DATA = "d:"
     private const val STRINGS = "strings"
     private const val PENDING_PIN = "pending_pin"
     private const val PENDING_PIN_AT = "pending_pin_at"
@@ -57,6 +58,7 @@ object AiWidgetStore {
         val editor = p.edit()
         editor.remove(WIDGET + schemaId)
         editor.remove(SNAPSHOT + schemaId)
+        editor.remove(DATA + schemaId)
         val statePrefix = "$STATE$schemaId:"
         p.all.keys.filter { it.startsWith(statePrefix) }.forEach { editor.remove(it) }
         editor.apply()
@@ -105,7 +107,7 @@ object AiWidgetStore {
         prefs(context).edit().remove(PENDING_PIN).remove(PENDING_PIN_AT).apply()
     }
 
-    // ─── tap state (counters, checklists, phrases, web values) ────────────
+    // ─── tap state (counters, checklists, phrases) ────────────
 
     private fun stateKey(schemaId: String, blockId: String, key: String) = "$STATE$schemaId:$blockId:$key"
 
@@ -123,13 +125,6 @@ object AiWidgetStore {
             null
         }
 
-    fun stateLong(context: Context, schemaId: String, blockId: String, key: String): Long =
-        try {
-            prefs(context).getLong(stateKey(schemaId, blockId, key), 0L)
-        } catch (e: ClassCastException) {
-            0L
-        }
-
     fun putState(context: Context, schemaId: String, blockId: String, ints: Map<String, Int>, strings: Map<String, String?> = emptyMap()) {
         val editor = prefs(context).edit()
         ints.forEach { (key, value) -> editor.putInt(stateKey(schemaId, blockId, key), value) }
@@ -138,10 +133,6 @@ object AiWidgetStore {
             else editor.putString(stateKey(schemaId, blockId, key), value)
         }
         editor.apply()
-    }
-
-    fun putStateLong(context: Context, schemaId: String, blockId: String, key: String, value: Long) {
-        prefs(context).edit().putLong(stateKey(schemaId, blockId, key), value).apply()
     }
 
     /** State of all blocks of one schema, for the in-app preview. */
@@ -171,6 +162,18 @@ object AiWidgetStore {
         val editor = p.edit()
         p.all.keys.filter { it.startsWith(SNAPSHOT) }.forEach { editor.remove(it) }
         editor.commit()
+    }
+
+    /** Rates, weather, news from the Vaulto server, as lines ready to show (written by the app). */
+    fun data(context: Context, schemaId: String): JSONObject? =
+        parse(prefs(context).getString(DATA + schemaId, null))
+
+    fun rawData(context: Context, schemaId: String): String? = prefs(context).getString(DATA + schemaId, null)
+
+    fun saveData(context: Context, schemaId: String, data: String?) {
+        val editor = prefs(context).edit()
+        if (data == null) editor.remove(DATA + schemaId) else editor.putString(DATA + schemaId, data)
+        editor.apply()
     }
 
     fun strings(context: Context): JSONObject = parse(prefs(context).getString(STRINGS, null)) ?: JSONObject()

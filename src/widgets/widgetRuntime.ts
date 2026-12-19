@@ -71,30 +71,3 @@ export const quoteIndex = (block: Pick<QuoteBlock, 'items' | 'rotate'>, now: Dat
 /** Value at the start of a period, applied the same way natively. */
 export const counterAfter = (value: number, delta: number): number =>
     Math.max(-1_000_000, Math.min(1_000_000, value + delta));
-
-/** Format a number from a web source: fixed decimals when asked, else as is. */
-export const formatWebValue = (value: unknown, decimals?: number): string | null => {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return decimals === undefined ? String(value) : value.toFixed(decimals);
-    }
-    if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 40);
-    if (typeof value === 'boolean') return String(value);
-    return null;
-};
-
-/** Reads a dot path (`current.temperature_2m`, `list.0.name`) from parsed JSON. */
-export const readJsonPath = (data: unknown, path: string): unknown => {
-    let current: unknown = data;
-    for (const part of path.split('.')) {
-        if (current === null || current === undefined) return undefined;
-        if (Array.isArray(current)) {
-            if (!/^\d+$/.test(part)) return undefined;
-            current = current[Number(part)];
-        } else if (typeof current === 'object') {
-            current = Object.prototype.hasOwnProperty.call(current, part) ? (current as Record<string, unknown>)[part] : undefined;
-        } else {
-            return undefined;
-        }
-    }
-    return current;
-};

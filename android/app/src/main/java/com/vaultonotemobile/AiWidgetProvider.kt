@@ -24,7 +24,6 @@ open class AiWidgetProvider : AppWidgetProvider() {
             }
             manager.updateAppWidget(id, AiWidgetRenderer.render(context, id))
         }
-        AiWidgetWeb.refreshDue(context, this, widgetIds)
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
@@ -43,7 +42,7 @@ class AiWidgetLargeProvider : AiWidgetProvider()
 
 /**
  * Taps inside a widget that change it in place: counter +/−/reset, checklist
- * items, the next phrase, a web value refresh. Handled here without starting
+ * items, the next phrase. Handled here without starting
  * React Native, so they work even when the app was never opened since boot.
  * Also binds a widget placed from the app to its schema.
  */
@@ -62,10 +61,6 @@ class AiWidgetActionReceiver : BroadcastReceiver() {
             AiWidgetRenderer.ACTION_TAP -> {
                 val blockId = intent.getStringExtra(AiWidgetRenderer.EXTRA_BLOCK) ?: return
                 val op = intent.getStringExtra(AiWidgetRenderer.EXTRA_OP) ?: return
-                if (op == "fetch") {
-                    AiWidgetWeb.fetchNow(context, goAsync(), schemaId, blockId)
-                    return
-                }
                 applyTap(context, schemaId, blockId, op)
                 AiWidgetRenderer.refresh(context, schemaId)
             }

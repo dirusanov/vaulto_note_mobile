@@ -61,20 +61,33 @@ export type TasksBlock = { type: 'tasks'; id: string; tag?: string; due: 'any' |
 export const STAT_METRICS = ['notes_today', 'notes_week', 'voice_minutes_week', 'open_tasks', 'tasks_due_today', 'streak_days'] as const;
 export type StatMetric = typeof STAT_METRICS[number];
 export type StatBlock = { type: 'stat'; id: string; metric: StatMetric; label: string };
-/** A value read from a public JSON URL (no keys), refreshed natively at most every 30 minutes. */
-export type WebBlock = {
-    type: 'web'; id: string; url: string;
-    /** Dot path to the field, e.g. current.temperature_2m or list.0.name. */
-    path: string; label: string; prefix?: string; suffix?: string; decimals?: number;
+/**
+ * Rates, crypto prices, weather, news: fetched through the Vaulto server
+ * (POST /widgets/data), never from the phone straight to third parties. The
+ * app refreshes them while it is open; the widget always shows the last
+ * values with their time, so it keeps working, only the data gets older.
+ */
+export const DATA_SOURCES = ['fx', 'crypto', 'weather', 'news'] as const;
+export type DataSource = typeof DATA_SOURCES[number];
+export type DataBlock = {
+    type: 'data'; id: string; source: DataSource; label: string;
+    /** fx: ISO currency codes. */
+    base?: string; symbols?: string[];
+    /** crypto: CoinGecko ids and the currency to price in. */
+    ids?: string[]; vs?: string;
+    /** weather: coordinates of the place, and its name to show. */
+    lat?: number; lon?: number; units?: 'metric' | 'imperial'; place?: string;
+    /** news: an RSS/Atom feed address. */
+    url?: string; limit?: number;
 };
 
 export type WidgetBlock =
     | HeaderBlock | TextBlock | ClockBlock | CountdownBlock | CounterBlock | ChecklistBlock
-    | QuoteBlock | ButtonsBlock | NotesBlock | TasksBlock | StatBlock | WebBlock;
+    | QuoteBlock | ButtonsBlock | NotesBlock | TasksBlock | StatBlock | DataBlock;
 export type WidgetBlockType = WidgetBlock['type'];
 
 export const WIDGET_BLOCK_TYPES: WidgetBlockType[] = [
-    'header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'stat', 'web',
+    'header', 'text', 'clock', 'countdown', 'counter', 'checklist', 'quote', 'buttons', 'notes', 'tasks', 'stat', 'data',
 ];
 
 /** Blocks that show note text or numbers from notes, filled by the app. */
@@ -196,12 +209,6 @@ export const normalizePackage = (value: unknown): string | null => {
     return pkg.length <= 120 && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(pkg) ? pkg : null;
 };
 
-const normalizePath = (value: unknown): string | null => {
-    if (typeof value !== 'string') return null;
-    const path = value.trim().replace(/^\$\.?/, '').replace(/\[(\d+)\]/g, '.$1');
-    return path.length > 0 && path.length <= LIMITS.path && /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(path) ? path : null;
-};
-
 const cleanItems = (value: unknown, maxItems: number, maxLength: number): string[] => {
     const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : [];
     return list.map(item => cleanText(isObject(item) ? item.text ?? item.title ?? item.label : item, maxLength))
@@ -285,7 +292,64 @@ const BLOCK_ALIASES: Record<string, WidgetBlockType> = {
     notes: 'notes', note_list: 'notes', recent_notes: 'notes',
     tasks: 'tasks', task_list: 'tasks',
     stat: 'stat', stats: 'stat', metric: 'stat',
-    web: 'web', json: 'web', fetch: 'web',
+    data: 'data', web: 'data', weather: 'data', fx: 'data', currency: 'data', rates: 'data', crypto: 'data', news: 'data', rss: 'data',
+};
+
+const SOURCE_ALIASES: Record<string, DataSource> = {
+    fx: 'fx', currency: 'fx', rates: 'fx', exchange: 'fx', crypto: 'crypto', coin: 'crypto', bitcoin: 'crypto',
+    weather: 'weather', forecast: 'weather', news: 'news', rss: 'news', feed: 'news',
+};
+
+const codeList = (value: unknown, pattern: RegExp, max: number, upper: boolean): string[] => {
+    const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,\s]+/) : [];
+    const seen = new Set<string>();
+    for (const item of list) {
+        if (typeof item !== 'string') continue;
+        const code = upper ? item.trim().toUpperCase() : item.trim().toLowerCase();
+        if (pattern.test(code)) seen.add(code);
+        if (seen.size >= max) break;
+    }
+    return [...seen];
+};
+
+const coordinate = (value: unknown, limit: number): number | null => {
+    const n = typeof value === 'string' ? Number(value) : value;
+    return typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= limit ? Math.round(n * 10000) / 10000 : null;
+};
+
+export const dataBlockFrom = (raw: Record<string, unknown>): Omit<DataBlock, 'id'> | null => {
+    const source = SOURCE_ALIASES[String(raw.source ?? raw.kind ?? raw.type ?? '').toLowerCase()];
+    const label = cleanText(raw.label ?? raw.title, LIMITS.label);
+    switch (source) {
+        case 'fx': {
+            const base = codeList([raw.base ?? 'USD'], /^[A-Z]{3}$/, 1, true)[0];
+            const symbols = codeList(raw.symbols ?? raw.currencies, /^[A-Z]{3}$/, 4, true).filter(code => code !== base).slice(0, 3);
+            return base && symbols.length ? { type: 'data', source, label, base, symbols } : null;
+        }
+        case 'crypto': {
+            const ids = codeList(raw.ids ?? raw.coins, /^[a-z0-9-]{1,40}$/, 3, false);
+            const vs = codeList([raw.vs ?? raw.currency ?? 'usd'], /^[a-z]{3,4}$/, 1, false)[0] ?? 'usd';
+            return ids.length ? { type: 'data', source, label, ids, vs } : null;
+        }
+        case 'weather': {
+            const lat = coordinate(raw.lat ?? raw.latitude, 90);
+            const lon = coordinate(raw.lon ?? raw.longitude, 180);
+            if (lat === null || lon === null) return null;
+            const place = cleanText(raw.place ?? raw.city, LIMITS.label);
+            return {
+                type: 'data', source, label, lat, lon,
+                units: oneOf(raw.units, ['metric', 'imperial'] as const, 'metric'),
+                ...(place ? { place } : {}),
+            };
+        }
+        case 'news': {
+            const url = normalizeUrl(raw.url ?? raw.feed);
+            if (!url || !url.toLowerCase().startsWith('https://')) return null;
+            return { type: 'data', source, label, url, limit: clampInt(raw.limit, 1, 5, 3) };
+        }
+        default:
+            return null;
+    }
 };
 
 type BlockDraft = Record<string, unknown>;
@@ -386,23 +450,10 @@ const blockFrom = (raw: BlockDraft, type: WidgetBlockType, issues: ValidationIss
             const metric = oneOf(raw.metric, STAT_METRICS, 'notes_week');
             return { type, metric, label: cleanText(raw.label ?? raw.text, LIMITS.label) };
         }
-        case 'web': {
-            const url = normalizeUrl(raw.url);
-            const valuePath = normalizePath(raw.path ?? raw.field);
-            if (!url || !valuePath || !url.toLowerCase().startsWith('https://')) {
-                issues.push({ path, code: 'bad_web_source' });
-                return null;
-            }
-            const prefix = cleanText(raw.prefix, 8);
-            const suffix = cleanText(raw.suffix ?? raw.unit, 12);
-            const decimals = clampInt(raw.decimals, 0, 4, -1);
-            return {
-                type, url, path: valuePath,
-                label: cleanText(raw.label ?? raw.title, LIMITS.label),
-                ...(prefix ? { prefix } : {}),
-                ...(suffix ? { suffix } : {}),
-                ...(decimals >= 0 ? { decimals } : {}),
-            };
+        case 'data': {
+            const block = dataBlockFrom(raw);
+            if (!block) issues.push({ path, code: 'bad_data_source' });
+            return block;
         }
         default:
             return null;
@@ -426,6 +477,10 @@ export const blockWeight = (block: WidgetBlock): number => {
         case 'notes':
         case 'tasks':
             return block.limit;
+        case 'data':
+            if (block.source === 'news') return (block.limit ?? 3) + 1;
+            if ((block.symbols?.length ?? block.ids?.length ?? 1) > 1) return (block.symbols?.length ?? block.ids?.length ?? 1) + 1;
+            return 2;
         default:
             return 2;
     }
